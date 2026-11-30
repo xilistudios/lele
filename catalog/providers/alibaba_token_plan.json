@@ -36,7 +36,7 @@
       "id": "kimi-k2.7-code",
       "name": "Kimi K2.7 Code",
       "context_window": 262144,
-      "max_output": 262144,
+      "max_output": 16384,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -167,11 +167,25 @@
       "tool_call": true
     },
     {
+      "id": "qwen4-max",
+      "name": "Qwen4 Max",
+      "context_window": 1000000,
+      "max_output": 262144,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "deepseek-v4-flash-0731",
       "name": "DeepSeek V4 Flash 0731",
       "context_window": 1000000,
       "max_output": 384000,
       "thinking_levels": [
+        "low",
         "high"
       ],
       "reasoning": true,
@@ -194,6 +208,7 @@
       "context_window": 1000000,
       "max_output": 384000,
       "thinking_levels": [
+        "low",
         "high"
       ],
       "reasoning": true,

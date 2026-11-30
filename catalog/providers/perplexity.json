@@ -22,7 +22,7 @@
       "id": "anthropic/claude-sonnet-4-6",
       "name": "Claude Sonnet 4.6",
       "context_window": 200000,
-      "max_output": 64000,
+      "max_output": 128000,
       "vision": true,
       "thinking_levels": [
         "low",
