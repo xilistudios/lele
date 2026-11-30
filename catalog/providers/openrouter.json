@@ -465,7 +465,7 @@
       "id": "x-ai/grok-4.3",
       "name": "Grok 4.3",
       "context_window": 1000000,
-      "max_output": 900000,
+      "max_output": 30000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -479,7 +479,7 @@
       "id": "x-ai/grok-4.5",
       "name": "Grok 4.5",
       "context_window": 500000,
-      "max_output": 450000,
+      "max_output": 500000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -493,7 +493,7 @@
       "id": "x-ai/grok-4.6",
       "name": "Grok 4.6",
       "context_window": 500000,
-      "max_output": 450000,
+      "max_output": 500000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -507,7 +507,7 @@
       "id": "x-ai/grok-4.7",
       "name": "Grok 4.7",
       "context_window": 500000,
-      "max_output": 450000,
+      "max_output": 500000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -521,7 +521,7 @@
       "id": "moonshotai/kimi-k2.5",
       "name": "Kimi K2.5",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 131072,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -535,7 +535,7 @@
       "id": "moonshotai/kimi-k2.6",
       "name": "Kimi K2.6",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 262144,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -549,7 +549,7 @@
       "id": "moonshotai/kimi-k2.7-code",
       "name": "Kimi K2.7 Code",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 262144,
       "vision": true,
       "thinking_levels": [
         "low",
