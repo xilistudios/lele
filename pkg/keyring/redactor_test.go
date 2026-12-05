@@ -268,7 +268,6 @@ type brokenKeyProvider struct{ err error }
 
 func (p brokenKeyProvider) GetKey() ([]byte, error) { return nil, p.err }
 func (p brokenKeyProvider) Backend() string         { return "broken" }
-func (p brokenKeyProvider) Available() bool         { return false }
 
 func TestRedact_DisabledKeyringPassesThrough(t *testing.T) {
 	resetRedactorWarnings()

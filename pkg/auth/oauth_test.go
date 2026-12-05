@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -1436,7 +1437,7 @@ func TestDoTokenRequestWire(t *testing.T) {
 			captured = capture{}
 			mu.Unlock()
 
-			resp, err := doTokenRequest(tc.cfg, endpoint, params)
+			resp, err := doTokenRequest(context.Background(), tc.cfg, endpoint, params)
 			if err != nil {
 				t.Fatalf("doTokenRequest() error: %v", err)
 			}
@@ -1516,8 +1517,8 @@ func TestOAuthHTTPClientUsesConfig(t *testing.T) {
 		t.Errorf("requested path = %q, want /oauth/token", path)
 	}
 
-	if oauthHTTPClient(OAuthProviderConfig{}) != http.DefaultClient {
-		t.Error("oauthHTTPClient with nil HTTPClient should return http.DefaultClient")
+	if client := oauthHTTPClient(OAuthProviderConfig{}); client == http.DefaultClient || client.Timeout <= 0 {
+		t.Error("oauthHTTPClient with nil HTTPClient should return a bounded client, not http.DefaultClient")
 	}
 	if oauthHTTPClient(cfg) != cfg.HTTPClient {
 		t.Error("oauthHTTPClient should return cfg.HTTPClient when set")
@@ -1556,7 +1557,7 @@ func TestFormBodyParityWithPostForm(t *testing.T) {
 	}
 	endpoint := server.URL + "/oauth/token"
 
-	resp, err := doTokenRequest(OAuthProviderConfig{}, endpoint, params)
+	resp, err := doTokenRequest(context.Background(), OAuthProviderConfig{}, endpoint, params)
 	if err != nil {
 		t.Fatalf("doTokenRequest() error: %v", err)
 	}
@@ -1756,6 +1757,7 @@ type deviceFlowServer struct {
 	deviceStatus int
 	deviceBody   string
 	pollStatuses []int
+	pollBodies   []string
 	tokenStatus  int
 	tokenBody    string
 
@@ -1825,13 +1827,20 @@ func newDeviceFlowServer(t *testing.T) *deviceFlowServer {
 			status = s.pollStatuses[0]
 			s.pollStatuses = s.pollStatuses[1:]
 		}
+		payload := ""
+		if len(s.pollBodies) > 0 {
+			payload = s.pollBodies[0]
+			s.pollBodies = s.pollBodies[1:]
+		}
 		s.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		if status == http.StatusOK {
 			_, _ = io.WriteString(w, `{"authorization_code":"ac-1","code_challenge":"cc","code_verifier":"cv"}`)
+			return
 		}
+		_, _ = io.WriteString(w, payload)
 	})
 
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {

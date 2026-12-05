@@ -345,6 +345,8 @@ func parseFlexibleInt(raw json.RawMessage) (int, error) {
 
 var loginDeviceCodeOut io.Writer = os.Stdout
 
+var errDeviceCodePending = errors.New("device authorization pending")
+
 func legacyDeviceEndpoints(cfg OAuthProviderConfig) (deviceCodeURL, deviceTokenURL, verifyURL string) {
 	deviceCodeURL = cfg.LegacyDeviceCodeURL
 	if deviceCodeURL == "" {
@@ -371,7 +373,10 @@ func LoginDeviceCode(cfg OAuthProviderConfig) (*AuthCredential, error) {
 		"client_id": cfg.ClientID,
 	})
 
-	req, err := http.NewRequest(http.MethodPost, deviceCodeURL, strings.NewReader(string(reqBody)))
+	ctx, cancel := oauthRequestContext(context.Background())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, deviceCodeURL, strings.NewReader(string(reqBody)))
 	if err != nil {
 		return nil, fmt.Errorf("creating device code request: %w", err)
 	}
@@ -413,8 +418,11 @@ func LoginDeviceCode(cfg OAuthProviderConfig) (*AuthCredential, error) {
 			return nil, fmt.Errorf("device code authentication timed out after 15 minutes")
 		case <-ticker.C:
 			cred, err := pollDeviceCode(cfg, deviceResp.DeviceAuthID, deviceResp.UserCode)
-			if err != nil {
+			if errors.Is(err, errDeviceCodePending) {
 				continue
+			}
+			if err != nil {
+				return nil, err
 			}
 			if cred != nil {
 				return cred, nil
@@ -431,7 +439,10 @@ func pollDeviceCode(cfg OAuthProviderConfig, deviceAuthID, userCode string) (*Au
 		"user_code":      userCode,
 	})
 
-	req, err := http.NewRequest(http.MethodPost, deviceTokenURL, strings.NewReader(string(reqBody)))
+	ctx, cancel := oauthRequestContext(context.Background())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, deviceTokenURL, strings.NewReader(string(reqBody)))
 	if err != nil {
 		return nil, fmt.Errorf("creating device token request: %w", err)
 	}
@@ -439,17 +450,17 @@ func pollDeviceCode(cfg OAuthProviderConfig, deviceAuthID, userCode string) (*Au
 
 	resp, err := oauthHTTPClient(cfg).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errDeviceCodePending, err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("pending")
-	}
-
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response body: %w", err)
+		return nil, fmt.Errorf("%w: reading device token response: %v", errDeviceCodePending, err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, devicePollStatusError(resp.StatusCode, body)
 	}
 
 	var tokenResp struct {
@@ -462,7 +473,22 @@ func pollDeviceCode(cfg OAuthProviderConfig, deviceAuthID, userCode string) (*Au
 	}
 
 	redirectURI := cfg.Issuer + "/deviceauth/callback"
-	return exchangeCodeForTokens(cfg, tokenResp.AuthorizationCode, tokenResp.CodeVerifier, redirectURI)
+	cred, err := exchangeCodeForTokens(cfg, tokenResp.AuthorizationCode, tokenResp.CodeVerifier, redirectURI)
+	if err != nil {
+		return nil, fmt.Errorf("device code exchange failed: %w", err)
+	}
+	return cred, nil
+}
+
+func devicePollStatusError(status int, body []byte) error {
+	var parsed rfc8628TokenError
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Error == "" {
+		return fmt.Errorf("%w: device token request returned status %d", errDeviceCodePending, status)
+	}
+	if terminal := deviceAuthorizationTerminalError(parsed); terminal != nil {
+		return terminal
+	}
+	return fmt.Errorf("%w: %s", errDeviceCodePending, parsed.Error)
 }
 
 func refreshScope(cfg OAuthProviderConfig) string {
@@ -512,8 +538,11 @@ func RefreshAccessToken(cred *AuthCredential, cfg OAuthProviderConfig) (*AuthCre
 		tokenURL = cfg.TokenURL
 	}
 
+	ctx, cancel := oauthRequestContext(context.Background())
+	defer cancel()
+
 	performRefresh := func(params url.Values) (int, []byte, error) {
-		resp, err := doTokenRequest(cfg, tokenURL, params)
+		resp, err := doTokenRequest(ctx, cfg, tokenURL, params)
 		if err != nil {
 			return 0, nil, fmt.Errorf("refreshing token: %w", err)
 		}
@@ -608,11 +637,20 @@ func buildAuthorizeURL(cfg OAuthProviderConfig, pkce PKCECodes, state, redirectU
 	return endpoint + "?" + params.Encode()
 }
 
+var oauthRequestTimeout = 30 * time.Second
+
 func oauthHTTPClient(cfg OAuthProviderConfig) *http.Client {
 	if cfg.HTTPClient != nil {
 		return cfg.HTTPClient
 	}
-	return http.DefaultClient
+	return &http.Client{Timeout: oauthRequestTimeout}
+}
+
+func oauthRequestContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, oauthRequestTimeout)
 }
 
 func tokenRequest(cfg OAuthProviderConfig, params url.Values) (body io.Reader, contentType string, authorization string) {
@@ -643,9 +681,9 @@ func tokenRequest(cfg OAuthProviderConfig, params url.Values) (body io.Reader, c
 	}
 }
 
-func doTokenRequest(cfg OAuthProviderConfig, endpoint string, params url.Values) (*http.Response, error) {
+func doTokenRequest(ctx context.Context, cfg OAuthProviderConfig, endpoint string, params url.Values) (*http.Response, error) {
 	body, contentType, authorization := tokenRequest(cfg, params)
-	req, err := http.NewRequest(http.MethodPost, endpoint, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return nil, err
 	}
@@ -715,7 +753,10 @@ func exchangeCodeForTokensWithParams(cfg OAuthProviderConfig, p exchangeParams) 
 		provider = "openai"
 	}
 
-	resp, err := doTokenRequest(cfg, tokenURL, data)
+	ctx, cancel := oauthRequestContext(context.Background())
+	defer cancel()
+
+	resp, err := doTokenRequest(ctx, cfg, tokenURL, data)
 	if err != nil {
 		return nil, fmt.Errorf("exchanging code for tokens: %w", err)
 	}

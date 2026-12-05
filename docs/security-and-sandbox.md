@@ -335,10 +335,29 @@ Hardening that needs no migration:
 - back up the vault **without** `keyring.key` (a backup of both is a backup of the plaintext), and keep the
   key off remote or cloud backups;
 - full-disk encryption on the host, and a `$HOME` that is not inside a world-readable path;
-- prefer a keychain backend where one is available (`keyring.backend: "auto"` uses it when present), so the
-  master key lives in the OS secret service instead of the filesystem;
+- prefer a keychain backend where one is available (`keyring.backend: "auto"`, the default, uses it when
+  present), so the master key lives in the OS secret service instead of the filesystem. `auto` never swaps
+  backends behind your back: once `<LeleDir>/keyring.key` exists that file key keeps opening the vault, and a
+  keychain that is locked or unreachable while a vault exists is reported as an error instead of minting a
+  new file key;
 - rotate on suspicion: delete `keyring.key` after re-entering the stored secrets, and treat anything that
   ever read the key as compromised.
+
+**Recovering a vault that a stray `keyring.key` shadows.** A host that ran an older lele can end up with
+*both* a vault encrypted with the keychain key *and* a `keyring.key` minted by the pre-fix fallback (the
+keychain was locked or unreachable at the wrong moment, and the old code created a file key instead of
+reporting it). `auto` deliberately trusts an existing `keyring.key` — that is what stops a backend flip — so
+such a host keeps failing with `keyring: open vault with "file" backend: keyring: decrypt vault (master key
+may have changed)` even while the keychain is healthy and holds the right key, and the failure names the
+backend it used for exactly that reason. Two ways out, neither of which rewrites the vault:
+
+- pin `keyring.backend: "keychain"`: the keychain key opens the vault again and the stray file is ignored
+  from then on. Leave the file in place if another vault on the host still needs it;
+- or delete the stray `<LeleDir>/keyring.key` — **safe only when no vault was ever written under that file
+  key**. If the vault on disk was last written with it, deleting the key makes the vault permanently
+  undecryptable. Tell the two cases apart before deleting: pin `keyring.backend: "file"` first — a vault
+  that opens under it belongs to the file key, so the key must stay (pin `"keychain"` instead); a vault that
+  still fails belongs to the keychain key, so the file key is spent and can be removed.
 
 > **Follow-up note (not part of this change):** relocating the master key to the OS keychain for the *file*
 > backend — or moving it out of `LeleDir` — cannot be done without a migration for existing vaults, so it
