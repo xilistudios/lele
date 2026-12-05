@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +17,15 @@ var providerEnvOverrides = []providerEnvOverride{
 	{suffix: "PROXY", apply: func(p *NamedProviderConfig, value string) { p.Proxy = value }},
 	{suffix: "AUTH_METHOD", apply: func(p *NamedProviderConfig, value string) { p.AuthMethod = value }},
 	{suffix: "CONNECT_MODE", apply: func(p *NamedProviderConfig, value string) { p.ConnectMode = value }},
+	{suffix: "WEB_SEARCH", apply: applyWebSearchEnv},
+}
+
+func applyWebSearchEnv(p *NamedProviderConfig, value string) {
+	enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+	if err != nil {
+		return
+	}
+	p.WebSearch = &enabled
 }
 
 func providerEnvVar(name, suffix string) string {

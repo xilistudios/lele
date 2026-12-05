@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,5 +105,76 @@ func TestProviderEnvOverridesAreNotPersisted(t *testing.T) {
 	parsed := readSavedJSON(t, path)
 	if keys := sortedKeys(t, parsed); !reflect.DeepEqual(keys, []string{"gateway"}) {
 		t.Fatalf("saved top-level keys = %v, want exactly [gateway]: env provider overrides must not be persisted", keys)
+	}
+}
+func TestProviderEnvOverridesOpenAIWebSearch(t *testing.T) {
+	const envName = "LELE_PROVIDERS_OPENAI_WEB_SEARCH"
+	falseValue, trueValue := false, true
+
+	cases := []struct {
+		name  string
+		file  string
+		env   string
+		unset bool
+		want  *bool
+	}{
+		{
+			name: "disabled without an openai entry",
+			file: `{"providers":{"anthropic":{"api_key":"sk-file"}}}`,
+			env:  "false",
+			want: &falseValue,
+		},
+		{
+			name: "disabled over an openai entry that does not set web_search",
+			file: `{"providers":{"openai":{"api_key":"sk-file"}}}`,
+			env:  "false",
+			want: &falseValue,
+		},
+		{
+			name: "enabled over an openai entry that disabled it",
+			file: `{"providers":{"openai":{"api_key":"sk-file","web_search":false}}}`,
+			env:  "true",
+			want: &trueValue,
+		},
+		{
+			name:  "file value kept when the variable is unset",
+			file:  `{"providers":{"openai":{"api_key":"sk-file","web_search":false}}}`,
+			unset: true,
+			want:  &falseValue,
+		},
+		{
+			name:  "unset and absent stays nil",
+			file:  `{"providers":{"openai":{"api_key":"sk-file"}}}`,
+			unset: true,
+			want:  nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envName, "placeholder")
+			if tc.unset {
+				os.Unsetenv(envName)
+			} else {
+				t.Setenv(envName, tc.env)
+			}
+
+			path := writeSaveFixture(t, tc.file)
+			cfg, err := LoadConfig(path)
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+
+			named, ok := cfg.Providers.GetNamed("openai")
+			if !ok {
+				t.Fatal("GetNamed(openai) reported no entry")
+			}
+			if (named.WebSearch == nil) != (tc.want == nil) {
+				t.Fatalf("web_search = %v, want %v", named.WebSearch, tc.want)
+			}
+			if tc.want != nil && *named.WebSearch != *tc.want {
+				t.Fatalf("web_search = %v, want %v", *named.WebSearch, *tc.want)
+			}
+		})
 	}
 }

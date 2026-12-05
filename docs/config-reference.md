@@ -497,6 +497,7 @@ character outside `A-Z0-9` turned into `_` (`openai` → `OPENAI`,
 - `PROXY`
 - `AUTH_METHOD`
 - `CONNECT_MODE`
+- `WEB_SEARCH` (`true`/`false`; only the OpenAI-family types read it)
 
 For example `LELE_PROVIDERS_ANTHROPIC_API_KEY=sk-…` gives the `anthropic`
 provider its key without putting it in `config.json`, and
@@ -506,6 +507,12 @@ works whether or not `config.json` carries that provider. A variable that is set
 wins over the value in the file; like every other `LELE_*` override it is never
 written back on save.
 `LELE_PROVIDERS_OPENAI_WEB_SEARCH` (`true`/`false`) toggles OpenAI web search.
+It is an ordinary member of the family: it sets that provider's `web_search`, so
+it wins over the file and applies whether or not `config.json` carries an
+`openai` entry (an entry without `web_search` would otherwise leave the
+transport default, on). Unset keeps the file's value. `WEB_SEARCH` on any other
+provider is accepted and stored but has no effect — only the OpenAI-family
+transports read it.
 
 Environment overrides are applied whether or not `config.json` exists: a
 deployment that configures lele entirely through the environment (no mounted
