@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSettings } from '../../../contexts/SettingsContext'
 import { getErrorForPath, isDirtyPath } from '../../../hooks/useSettingsHelpers'
+import { useStableListKeys } from '../../../hooks/useStableListKeys'
+import { findConfigShapeError } from '../../../lib/configShape'
 import type { EditableConfig } from '../../../lib/types'
 import { AddButton } from '../../atoms/AddButton'
 import { RemoveButton } from '../../atoms/RemoveButton'
@@ -40,32 +42,45 @@ export function AdvancedSettings() {
     isInternalChange.current = false
   }, [showRawJson, draftConfig])
 
+  const parseRawJson = useCallback(
+    (value: string): EditableConfig | null => {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(value)
+      } catch (err) {
+        setJsonParseError(err instanceof SyntaxError ? err.message : 'Invalid JSON')
+        return null
+      }
+
+      const shapeError = findConfigShapeError(parsed, draftConfig)
+      if (shapeError) {
+        setJsonParseError(shapeError)
+        return null
+      }
+
+      setJsonParseError(null)
+      return parsed as EditableConfig
+    },
+    [draftConfig],
+  )
+
   const handleJsonChange = useCallback(
     (value: string) => {
       isInternalChange.current = true
       setRawJsonText(value)
-      try {
-        const parsed = JSON.parse(value) as EditableConfig
-        replaceDraft(parsed)
-        setJsonParseError(null)
-      } catch (err) {
-        const message = err instanceof SyntaxError ? err.message : 'Invalid JSON'
-        setJsonParseError(message)
-      }
+      const parsed = parseRawJson(value)
+      if (parsed) replaceDraft(parsed)
     },
-    [replaceDraft],
+    [parseRawJson, replaceDraft],
   )
 
   const handleFormatJson = useCallback(() => {
-    try {
-      const parsed = JSON.parse(rawJsonText)
-      const formatted = JSON.stringify(parsed, null, 2)
-      isInternalChange.current = true
-      setRawJsonText(formatted)
-      setJsonParseError(null)
-      replaceDraft(parsed as EditableConfig)
-    } catch {}
-  }, [rawJsonText, replaceDraft])
+    const parsed = parseRawJson(rawJsonText)
+    if (!parsed) return
+    isInternalChange.current = true
+    setRawJsonText(JSON.stringify(parsed, null, 2))
+    replaceDraft(parsed)
+  }, [parseRawJson, rawJsonText, replaceDraft])
 
   const handleCopyJson = useCallback(async () => {
     try {
@@ -90,18 +105,14 @@ export function AdvancedSettings() {
         requestAnimationFrame(() => {
           textarea.selectionStart = textarea.selectionEnd = start + 2
         })
-        try {
-          const parsed = JSON.parse(newValue) as EditableConfig
-          replaceDraft(parsed)
-          setJsonParseError(null)
-        } catch (err) {
-          const message = err instanceof SyntaxError ? err.message : 'Invalid JSON'
-          setJsonParseError(message)
-        }
+        const parsed = parseRawJson(newValue)
+        if (parsed) replaceDraft(parsed)
       }
     },
-    [rawJsonText, replaceDraft],
+    [parseRawJson, rawJsonText, replaceDraft],
   )
+
+  const bindingKeys = useStableListKeys(draftConfig?.bindings?.length ?? 0, 'binding')
 
   if (!draftConfig) return null
   const bindings = draftConfig.bindings || []
@@ -174,7 +185,7 @@ export function AdvancedSettings() {
             },
             index: number,
           ) => (
-            <div key={`${binding.agent_id}-${binding.match.channel}-${index}`} className={CARD_CLS}>
+            <div key={bindingKeys[index]} className={CARD_CLS}>
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-xs font-medium text-text-secondary">
                   {t('settings.sections.bindings')} #{index + 1}
@@ -203,7 +214,7 @@ export function AdvancedSettings() {
                 >
                   <TextInput
                     id={`bindings.${index}.match.channel`}
-                    value={binding.match.channel}
+                    value={binding.match?.channel ?? ''}
                     onChange={(v) => updateField(`bindings.${index}.match.channel`, v)}
                   />
                 </SettingsField>

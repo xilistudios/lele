@@ -152,7 +152,7 @@ export function GroupsSettings() {
                         )}
                       </div>
                       <span className="text-text-tertiary text-xs sm:text-sm truncate">
-                        {group.strategy} · {group.participants.length}{' '}
+                        {group.strategy} · {(group.participants || []).length}{' '}
                         {t('groups.participants').toLowerCase()}
                       </span>
                     </div>

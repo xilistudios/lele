@@ -83,6 +83,12 @@ describe('GroupsSettings — the profile ID field keeps focus while typing', () 
     expect(document.activeElement).toBe(idInput())
   })
 
+  test('a profile without a participants array still renders', async () => {
+    await renderGroups([{ id: 'team', strategy: 'round_robin' }])
+
+    expect(idInput()?.value).toBe('team')
+  })
+
   test('editing the id of an existing profile keeps the field focused', async () => {
     await renderGroups([{ id: 'team', participants: [], strategy: 'round_robin' }])
 
