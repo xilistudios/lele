@@ -18,6 +18,12 @@ import (
 const codexDefaultModel = "gpt-5.2"
 const codexDefaultInstructions = "You are Codex, a coding assistant."
 
+const (
+	codexEventCompleted  = "response.completed"
+	codexEventFailed     = "response.failed"
+	codexEventIncomplete = "response.incomplete"
+)
+
 type CodexProvider struct {
 	client          *openai.Client
 	accountID       string
@@ -87,13 +93,15 @@ func (p *CodexProvider) Chat(ctx context.Context, messages []Message, tools []To
 	defer stream.Close()
 
 	var resp *responses.Response
+	var terminalEvent string
 	for stream.Next() {
 		evt := stream.Current()
-		if evt.Type == "response.completed" || evt.Type == "response.failed" || evt.Type == "response.incomplete" {
+		if evt.Type == codexEventCompleted || evt.Type == codexEventFailed || evt.Type == codexEventIncomplete {
 			evtResp := evt.Response
 			if evtResp.ID != "" {
 				copy := evtResp
 				resp = &copy
+				terminalEvent = evt.Type
 			}
 		}
 	}
@@ -136,7 +144,48 @@ func (p *CodexProvider) Chat(ctx context.Context, messages []Message, tools []To
 		return nil, fmt.Errorf("codex API call: stream ended without completed response")
 	}
 
+	if err := codexTerminalEventError(terminalEvent, resp); err != nil {
+		logger.ErrorCF("provider.codex", "Codex response terminated without an answer", map[string]interface{}{
+			"requested_model": model,
+			"resolved_model":  resolvedModel,
+			"terminal_event":  terminalEvent,
+			"response_id":     resp.ID,
+			"response_status": resp.Status,
+			"error_code":      string(resp.Error.Code),
+			"incomplete":      resp.IncompleteDetails.Reason,
+			"error":           err.Error(),
+		})
+		return nil, err
+	}
+
 	return parseCodexResponse(resp), nil
+}
+
+func codexTerminalEventError(terminalEvent string, resp *responses.Response) error {
+	switch terminalEvent {
+	case codexEventFailed:
+		code := string(resp.Error.Code)
+		message := resp.Error.Message
+		switch {
+		case code != "" && message != "":
+			return fmt.Errorf("codex API call: response failed: %s: %s", code, message)
+		case message != "":
+			return fmt.Errorf("codex API call: response failed: %s", message)
+		case code != "":
+			return fmt.Errorf("codex API call: response failed: %s", code)
+		default:
+			return fmt.Errorf("codex API call: response failed without an error code or message")
+		}
+	case codexEventIncomplete:
+		if resp.IncompleteDetails.Reason == "max_output_tokens" {
+			return nil
+		}
+		if resp.IncompleteDetails.Reason == "" {
+			return fmt.Errorf("codex API call: response incomplete without a reason")
+		}
+		return fmt.Errorf("codex API call: response incomplete: %s", resp.IncompleteDetails.Reason)
+	}
+	return nil
 }
 
 func (p *CodexProvider) GetDefaultModel() string {
