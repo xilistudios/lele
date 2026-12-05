@@ -24,6 +24,9 @@ type ToolFunctionDefinition = protocoltypes.ToolFunctionDefinition
 const (
 	OptPromptCache    = protocoltypes.OptPromptCache
 	OptPromptCacheTTL = protocoltypes.OptPromptCacheTTL
+
+	FinishReasonTruncated = protocoltypes.FinishReasonTruncated
+	FinishReasonLength    = protocoltypes.FinishReasonLength
 )
 
 var (

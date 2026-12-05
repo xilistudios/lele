@@ -351,3 +351,32 @@ func TestMessageErrorDetailRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestLLMResponseTruncated(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		want   bool
+	}{
+		{name: "normalized truncation", reason: FinishReasonTruncated, want: true},
+		{name: "raw wire value", reason: FinishReasonLength, want: true},
+		{name: "complete", reason: "stop", want: false},
+		{name: "tool calls", reason: "tool_calls", want: false},
+		{name: "unknown", reason: "", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &LLMResponse{FinishReason: tc.reason}
+			if got := resp.Truncated(); got != tc.want {
+				t.Errorf("Truncated() with finish reason %q = %v, want %v", tc.reason, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLLMResponseTruncatedNilReceiver(t *testing.T) {
+	var resp *LLMResponse
+	if resp.Truncated() {
+		t.Error("Truncated() on a nil response = true, want false")
+	}
+}

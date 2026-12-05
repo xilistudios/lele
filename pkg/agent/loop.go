@@ -344,6 +344,21 @@ type processOptions struct {
 	AppliedCommand  *appliedCommand
 
 	midTurnQueue *midTurnNoticeQueue
+	signals      *turnSignals
+}
+
+type turnSignals struct {
+	truncatedResponse bool
+}
+
+func (o processOptions) markResponseTruncated() {
+	if o.signals != nil {
+		o.signals.truncatedResponse = true
+	}
+}
+
+func (o processOptions) responseTruncated() bool {
+	return o.signals != nil && o.signals.truncatedResponse
 }
 
 type appliedCommand struct {

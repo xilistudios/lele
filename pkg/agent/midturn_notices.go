@@ -8,13 +8,17 @@ const (
 	midTurnNoticeSeparator = "\n\n"
 )
 
+func systemNoticeContent(sender, content string) string {
+	return "[System: " + sender + "] " + content
+}
+
 type midTurnNotice struct {
 	content string
 	taskID  string
 }
 
 func (n midTurnNotice) messageContent() string {
-	return midTurnNoticePrefix + n.content
+	return systemNoticeContent(midTurnNoticeSender, n.content)
 }
 
 type midTurnNoticeQueue struct {

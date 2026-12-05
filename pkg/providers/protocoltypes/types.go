@@ -36,6 +36,11 @@ type ReasoningDetail struct {
 	Text string `json:"text,omitempty"`
 }
 
+const (
+	FinishReasonTruncated = "truncated"
+	FinishReasonLength    = "length"
+)
+
 type LLMResponse struct {
 	Content          string            `json:"content"`
 	ToolCalls        []ToolCall        `json:"tool_calls,omitempty"`
@@ -44,6 +49,13 @@ type LLMResponse struct {
 	ReasoningContent string            `json:"reasoning_content,omitempty"`
 	Reasoning        string            `json:"reasoning,omitempty"`
 	ReasoningDetails []ReasoningDetail `json:"reasoning_details,omitempty"`
+}
+
+func (r *LLMResponse) Truncated() bool {
+	if r == nil {
+		return false
+	}
+	return r.FinishReason == FinishReasonTruncated || r.FinishReason == FinishReasonLength
 }
 
 type UsageInfo struct {
