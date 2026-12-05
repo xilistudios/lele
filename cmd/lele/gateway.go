@@ -437,17 +437,22 @@ func gatewayCmd() {
 
 	do.Drain(ctx)
 
-	configWatcher := config.NewConfigWatcher(getConfigPath())
-	go func() {
-		if err := configWatcher.Start(ctx, func(updated *config.Config) error {
-			agentLoop.ReloadRegistry(updated)
-			if err := channelManager.ReloadConfig(updated); err != nil {
-				return err
-			}
+	reload := runtimeConfigReload{
+		channels: channelManager.ReloadConfig,
+		agents:   agentLoop.ReloadRegistry,
+		heartbeat: func(updated *config.Config) {
 			heartbeatService.UpdateConfig(updated.Heartbeat.Interval, updated.Heartbeat.Enabled)
+		},
+		devices: func(updated *config.Config) {
 			deviceService.UpdateConfig(devices.Config{Enabled: updated.Devices.Enabled, MonitorUSB: updated.Devices.MonitorUSB})
-			return nil
-		}); err != nil {
+		},
+	}
+	configWatcher := config.NewConfigWatcher(getConfigPath())
+	configWatcher.OnReloadError = func(err error) {
+		logger.WarnCF("config", "Config reload failed; keeping the previous settings", map[string]interface{}{"error": err.Error()})
+	}
+	go func() {
+		if err := configWatcher.Start(ctx, reload.apply); err != nil {
 			logger.ErrorCF("config", "Config watcher error", map[string]interface{}{"error": err.Error()})
 		}
 	}()

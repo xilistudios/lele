@@ -78,10 +78,16 @@ func startFakeWatcher(t *testing.T, path string, fake *fakeFileWatcher) (chan er
 	t.Helper()
 
 	w := NewConfigWatcher(path)
+	return startWatcher(t, w, fake, nil), w
+}
+
+func startWatcher(t *testing.T, w *ConfigWatcher, fake *fakeFileWatcher, onReload func(*Config) error) chan error {
+	t.Helper()
+
 	w.newWatcher = func() (configFileWatcher, error) { return fake, nil }
 
 	done := make(chan error, 1)
-	go func() { done <- w.Start(context.Background(), nil) }()
+	go func() { done <- w.Start(context.Background(), onReload) }()
 
 	select {
 	case <-fake.added:
@@ -91,7 +97,7 @@ func startFakeWatcher(t *testing.T, path string, fake *fakeFileWatcher) (chan er
 		t.Fatal("Start never registered the directory")
 	}
 
-	return done, w
+	return done
 }
 
 func waitStartReturn(t *testing.T, done chan error) {

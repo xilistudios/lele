@@ -260,6 +260,12 @@ func syncNamedFromTyped(p *config.ProvidersConfig, name string, pc config.Provid
 }
 
 func MergeConfig(existing, incoming *config.Config) *config.Config {
+	if existing.Providers == nil {
+		existing.Providers = &config.ProvidersConfig{}
+	}
+	if incoming.Providers == nil {
+		incoming.Providers = &config.ProvidersConfig{}
+	}
 	if existing.Providers.Anthropic.APIKey == "" {
 		existing.Providers.Anthropic = incoming.Providers.Anthropic
 		syncNamedFromTyped(existing.Providers, "anthropic", existing.Providers.Anthropic)

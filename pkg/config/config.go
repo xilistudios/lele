@@ -184,6 +184,9 @@ func (c *Config) clone() *Config {
 	cloned.rawDoc = c.rawDoc
 	cloned.base = c.base
 	cloned.gatewayHostExplicit = c.gatewayHostExplicit
+	if c.Providers != nil && cloned.Providers == nil {
+		cloned.Providers = &ProvidersConfig{}
+	}
 	return &cloned
 }
 
@@ -534,11 +537,11 @@ type ProvidersConfig struct {
 }
 
 type ProviderConfig struct {
-	APIKey      string            `json:"api_key" env:"LELE_PROVIDERS_{{.Name}}_API_KEY"`
-	APIBase     string            `json:"api_base" env:"LELE_PROVIDERS_{{.Name}}_API_BASE"`
-	Proxy       string            `json:"proxy,omitempty" env:"LELE_PROVIDERS_{{.Name}}_PROXY"`
-	AuthMethod  string            `json:"auth_method,omitempty" env:"LELE_PROVIDERS_{{.Name}}_AUTH_METHOD"`
-	ConnectMode string            `json:"connect_mode,omitempty" env:"LELE_PROVIDERS_{{.Name}}_CONNECT_MODE"`
+	APIKey      string            `json:"api_key"`
+	APIBase     string            `json:"api_base"`
+	Proxy       string            `json:"proxy,omitempty"`
+	AuthMethod  string            `json:"auth_method,omitempty"`
+	ConnectMode string            `json:"connect_mode,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
 }
 
@@ -1491,10 +1494,10 @@ func LoadConfig(path string) (*Config, error) {
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return cfg, nil
+		if !os.IsNotExist(err) {
+			return nil, err
 		}
-		return nil, err
+		return finishConfigLoad(cfg, map[string]json.RawMessage{})
 	}
 
 	var tree interface{}
@@ -1513,15 +1516,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	sessionEphemeralConfigured := false
-	providersConfigured := false
 	if sessionRaw, ok := rawDoc["session"]; ok {
 		var rawSession map[string]json.RawMessage
 		if err := json.Unmarshal(sessionRaw, &rawSession); err == nil {
 			_, sessionEphemeralConfigured = rawSession["ephemeral"]
 		}
-	}
-	if providersRaw, ok := rawDoc["providers"]; ok && len(providersRaw) > 2 {
-		providersConfigured = true
 	}
 
 	if err := json.Unmarshal(expanded, cfg); err != nil {
@@ -1537,17 +1536,17 @@ func LoadConfig(path string) (*Config, error) {
 		cfg.Session.CompactionThresholdPercent = DefaultCompactionThresholdPercent
 	}
 
-	if !providersConfigured {
-		cfg.Providers = nil
-	}
+	cfg.gatewayHostExplicit = gatewayHostExplicitlyConfigured(rawDoc)
+	return finishConfigLoad(cfg, rawDoc)
+}
 
+func finishConfigLoad(cfg *Config, rawDoc map[string]json.RawMessage) (*Config, error) {
 	if err := env.Parse(cfg); err != nil {
 		return nil, err
 	}
-
-	cfg.gatewayHostExplicit = gatewayHostExplicitlyConfigured(rawDoc)
-	cfg.base = cfg.clone()
+	cfg.applyProviderEnvOverrides()
 	cfg.rawDoc = rawDoc
+	cfg.base = cfg.clone()
 	return cfg, nil
 }
 

@@ -448,10 +448,23 @@ load → modify → save diffs the runtime object against the file, so an untouc
 `{{ENV_…}}` / `{{SECRET:…}}` stays a placeholder on disk, and the Web UI settings
 document round-trips the reference (see `docs/client-api.md`, **Config**), never
 the resolved value. That holds for every save, including the first one over an
-empty `{}` file: a runtime persist (a `/verbose` toggle, the TUI provider editor,
-`lele auth`) writes only what changed, so a credential supplied through the
-environment or the keyring never lands in a file that did not carry it. Only a
-save that creates a missing `config.json` writes the whole runtime document.
+empty `{}` file and the save that creates a missing `config.json`: a runtime
+persist (a `/verbose` toggle, the TUI provider editor, `lele auth`) writes only
+what changed, so a credential supplied through the environment or the keyring
+never lands in a file that did not carry it. Only a config object that never
+loaded a document at all — built in memory, as `lele setup` does — writes the
+whole runtime tree, because there is nothing to diff against.
+
+The Web UI settings document (`GET /api/v1/config`) follows the same rule from
+the other side. When `config.json` does not exist it is seeded from the built-in
+defaults, not from the env-applied runtime: nothing is stored, so nothing is
+offered as stored, and the page shows the default value of every field even
+where the environment supplies a different one — those values are in effect for
+the running instance only. A save over the missing file therefore creates it
+with the fields the page changed and no env-provided value. Once the file
+exists, the document reflects the env-applied configuration (a credential coming
+from the environment reads as stored and masked), and a save still writes only
+the delta against the file.
 
 ## Environment Variables
 
@@ -472,6 +485,39 @@ Examples:
 - `LELE_CHANNELS_NATIVE_RATE_LIMIT_WS_MESSAGES_PER_MINUTE`
 - `LELE_TOOLS_CRON_EXEC_TIMEOUT_MINUTES`
 - `LELE_LOGS_PATH`
+
+Providers have their own family. `LELE_PROVIDERS_<NAME>_<FIELD>` overrides one
+field of one provider, where `<NAME>` is the provider key upper-cased with every
+character outside `A-Z0-9` turned into `_` (`openai` → `OPENAI`,
+`alibaba_coding_plan` → `ALIBABA_CODING_PLAN`, a custom `my-proxy` →
+`MY_PROXY`) and `<FIELD>` is one of:
+
+- `API_KEY`
+- `API_BASE`
+- `PROXY`
+- `AUTH_METHOD`
+- `CONNECT_MODE`
+- `WEB_SEARCH` (`true`/`false`; only the OpenAI-family types read it)
+
+For example `LELE_PROVIDERS_ANTHROPIC_API_KEY=sk-…` gives the `anthropic`
+provider its key without putting it in `config.json`, and
+`LELE_PROVIDERS_OLLAMA_API_BASE=http://192.168.1.50:11434/v1` points `ollama` at
+another host. The variable applies to the provider table the runtime reads, so it
+works whether or not `config.json` carries that provider. A variable that is set
+wins over the value in the file; like every other `LELE_*` override it is never
+written back on save.
+`LELE_PROVIDERS_OPENAI_WEB_SEARCH` (`true`/`false`) toggles OpenAI web search.
+It is an ordinary member of the family: it sets that provider's `web_search`, so
+it wins over the file and applies whether or not `config.json` carries an
+`openai` entry (an entry without `web_search` would otherwise leave the
+transport default, on). Unset keeps the file's value. `WEB_SEARCH` on any other
+provider is accepted and stored but has no effect — only the OpenAI-family
+transports read it.
+
+Environment overrides are applied whether or not `config.json` exists: a
+deployment that configures lele entirely through the environment (no mounted
+config file) starts with those values, exactly as it would with an empty `{}`
+file.
 
 ## Related Docs
 

@@ -2,6 +2,8 @@ package config
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"path/filepath"
 	"sync"
 	"time"
@@ -37,6 +39,8 @@ type ConfigWatcher struct {
 	stop       chan struct{}
 	stopOnce   sync.Once
 	newWatcher func() (configFileWatcher, error)
+
+	OnReloadError func(error)
 }
 
 func NewConfigWatcher(path string) *ConfigWatcher {
@@ -73,9 +77,12 @@ func (w *ConfigWatcher) Start(ctx context.Context, onReload func(*Config) error)
 		}
 		cfg, err := LoadConfig(w.path)
 		if err != nil {
+			w.reportReloadError(fmt.Errorf("reload %s: %w", w.path, err))
 			return
 		}
-		_ = onReload(cfg)
+		if err := onReload(cfg); err != nil {
+			w.reportReloadError(fmt.Errorf("apply %s: %w", w.path, err))
+		}
 	}
 
 	stopTimer := func() {
@@ -124,6 +131,14 @@ func (w *ConfigWatcher) Start(ctx context.Context, onReload func(*Config) error)
 			trigger()
 		}
 	}
+}
+
+func (w *ConfigWatcher) reportReloadError(err error) {
+	if w.OnReloadError != nil {
+		w.OnReloadError(err)
+		return
+	}
+	log.Printf("config: %v", err)
 }
 
 func (w *ConfigWatcher) Stop() {

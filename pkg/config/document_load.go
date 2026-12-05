@@ -6,15 +6,12 @@ import (
 )
 
 func LoadEditableDocument(path string) (*EditableDocument, *DocumentMetadata, error) {
-	runtimeCfg, err := LoadConfig(path)
+	source, err := documentSourceConfig(path)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return nil, nil, err
-		}
-		runtimeCfg = DefaultConfig()
+		return nil, nil, err
 	}
 
-	doc := editableDocumentFromConfig(runtimeCfg)
+	doc := editableDocumentFromConfig(source)
 	secretsByPath := make(map[string]string)
 
 	data, readErr := os.ReadFile(path)
@@ -39,6 +36,18 @@ func LoadEditableDocument(path string) (*EditableDocument, *DocumentMetadata, er
 	}
 
 	return doc, meta, nil
+}
+
+func documentSourceConfig(path string) (*Config, error) {
+	_, err := os.Stat(path)
+	switch {
+	case err == nil:
+		return LoadConfig(path)
+	case os.IsNotExist(err):
+		return DefaultConfig(), nil
+	default:
+		return nil, err
+	}
 }
 
 func overlaySecretsFromRaw(doc *EditableDocument, data []byte, secretsByPath map[string]string) error {
