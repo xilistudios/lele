@@ -7,7 +7,7 @@ import { AppLogicContext, type AppLogicContextValue } from '../../contexts/AppLo
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext'
 import i18n from '../../i18n'
 import { stubApi } from '../../test/appLogicHarness'
-import { AgentFilesPage } from './AgentFilesPage'
+import { AgentFilesRoute } from './AgentFilesPage'
 
 const tr = (key: string, options?: Record<string, unknown>) => i18n.t(key, options) as string
 
@@ -79,7 +79,8 @@ function renderPage(
           <>
             <LocationProbe />
             <Link to="/chat">chat-link</Link>
-            <AgentFilesPage />
+            <Link to="/settings/agent/other/AGENTS.md">other-agent-link</Link>
+            <AgentFilesRoute />
           </>
         ),
       },
@@ -107,12 +108,25 @@ function renderPage(
       (button) => button.textContent === text,
     ) as HTMLButtonElement | undefined
 
-  const chatLink = () =>
+  const chatLink = () => linkByText('chat-link')
+  const otherAgentLink = () => linkByText('other-agent-link')
+
+  const linkByText = (text: string) =>
     Array.from(utils.container.querySelectorAll('a')).find(
-      (link) => link.textContent === 'chat-link',
+      (link) => link.textContent === text,
     ) as HTMLAnchorElement
 
-  return { ...utils, api, router, path, editor, fileButton, buttonByText, chatLink }
+  return {
+    ...utils,
+    api,
+    router,
+    path,
+    editor,
+    fileButton,
+    buttonByText,
+    chatLink,
+    otherAgentLink,
+  }
 }
 
 async function waitForEditor(utils: ReturnType<typeof renderPage>, expected: string) {
@@ -236,5 +250,84 @@ describe('AgentFilesPage — unsaved file drafts survive navigation or are confi
     expect(utils.container.textContent).not.toContain(tr('agentFiles.unsavedChanges'))
     expect(utils.buttonByText(tr('agentFiles.discard'))).toBeUndefined()
     expect(utils.editor()?.value).toBe('soul instructions')
+  })
+
+  test('a draft typed while a save is in flight survives the save landing', async () => {
+    let resolveSave: (() => void) | null = null
+    const pendingSave = new Promise<void>((resolve) => {
+      resolveSave = resolve
+    })
+
+    const utils = renderPage('/settings/agent/coder/AGENTS.md', {
+      agentFileSave: async (agentId: string, fileName: string, content: string) => {
+        saves.push({ agentId, fileName, content })
+        await pendingSave
+        return {}
+      },
+    })
+
+    const editor = await waitForEditor(utils, 'agents instructions')
+    fireEvent.change(editor, { target: { value: 'agents instructions edited' } })
+    await waitFor(() => expect(utils.buttonByText(tr('agentFiles.discard'))).toBeDefined())
+
+    const saveButton = Array.from(utils.container.querySelectorAll('button')).find(
+      (button) => button.textContent === tr('common.save') && !button.hasAttribute('disabled'),
+    ) as HTMLButtonElement
+    fireEvent.click(saveButton)
+
+    fireEvent.change(utils.editor() as HTMLTextAreaElement, {
+      target: { value: 'typing while the save is in flight' },
+    })
+    fireEvent.click(utils.fileButton('SOUL.md') as HTMLButtonElement)
+    await waitFor(() => expect(utils.path()).toBe('/settings/agent/coder/SOUL.md'))
+
+    await act(async () => {
+      resolveSave?.()
+      await pendingSave
+    })
+
+    await waitFor(() => expect(saves.length).toBe(1))
+    expect(saves[0].content).toBe('agents instructions edited')
+
+    expect(utils.container.textContent).toContain(tr('agentFiles.unsavedChanges'))
+
+    fireEvent.click(utils.fileButton('AGENTS.md') as HTMLButtonElement)
+    await waitFor(() => expect(utils.path()).toBe('/settings/agent/coder/AGENTS.md'))
+    await waitFor(() => expect(utils.editor()?.value).toBe('typing while the save is in flight'))
+    expect(utils.buttonByText(tr('agentFiles.discard'))).toBeDefined()
+  })
+
+  test('discarding a leave to another agent drops the drafts of the previous agent', async () => {
+    const utils = renderPage('/settings/agent/coder/AGENTS.md', {
+      agentFile: async (agentId: string, fileName: string) => ({
+        content: `${agentId}:${fileName}`,
+      }),
+    })
+
+    const editor = await waitForEditor(utils, 'coder:AGENTS.md')
+    fireEvent.change(editor, { target: { value: 'coder AGENTS draft' } })
+    fireEvent.click(utils.fileButton('SOUL.md') as HTMLButtonElement)
+    await waitForEditor(utils, 'coder:SOUL.md')
+
+    fireEvent.click(utils.otherAgentLink())
+    await waitFor(() =>
+      expect(utils.container.textContent).toContain(tr('agentFiles.discardChangesTitle')),
+    )
+    expect(utils.path()).toBe('/settings/agent/coder/SOUL.md')
+
+    fireEvent.click(utils.buttonByText(tr('agentFiles.discardAndLeave')) as HTMLButtonElement)
+
+    await waitFor(() => expect(utils.path()).toBe('/settings/agent/other/AGENTS.md'))
+    await waitForEditor(utils, 'other:AGENTS.md')
+    expect(utils.container.textContent).not.toContain(tr('agentFiles.unsavedChanges'))
+    expect(utils.buttonByText(tr('agentFiles.discard'))).toBeUndefined()
+
+    fireEvent.click(utils.fileButton('SOUL.md') as HTMLButtonElement)
+    await waitForEditor(utils, 'other:SOUL.md')
+    expect(utils.container.querySelector(`[title="${tr('settings.modified')}"]`)).toBeNull()
+
+    fireEvent.click(utils.fileButton('AGENTS.md') as HTMLButtonElement)
+    await waitForEditor(utils, 'other:AGENTS.md')
+    expect(utils.container.textContent).not.toContain(tr('agentFiles.unsavedChanges'))
   })
 })

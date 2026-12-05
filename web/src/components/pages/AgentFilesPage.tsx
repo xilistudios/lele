@@ -11,6 +11,15 @@ import { Sidebar } from '../organisms/Sidebar'
 
 type DirtyMap = Record<string, string | null>
 
+function isSavedDraft(draft: string | null | undefined, savedContent: string): boolean {
+  return draft === undefined || draft === null || draft === savedContent
+}
+
+export function AgentFilesRoute() {
+  const { agentId } = useParams<{ agentId: string }>()
+  return <AgentFilesPage key={agentId ?? ''} />
+}
+
 export function AgentFilesPage() {
   const { agentId, fileName } = useParams<{ agentId: string; fileName?: string }>()
   const { t } = useTranslation()
@@ -122,9 +131,10 @@ export function AgentFilesPage() {
       setSaving(true)
       setError(null)
       await api.agentFileSave(agentId, savedFile, savedContent)
-      dirtyFilesRef.current = { ...dirtyFilesRef.current, [savedFile]: null }
       if (activeFileRef.current === savedFile) {
         setOriginalContent(savedContent)
+      } else if (isSavedDraft(dirtyFilesRef.current[savedFile], savedContent)) {
+        dirtyFilesRef.current = { ...dirtyFilesRef.current, [savedFile]: null }
       }
     } catch (e) {
       setError((e as Error).message || t('agentFiles.saveError'))
