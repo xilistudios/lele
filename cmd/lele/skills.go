@@ -103,14 +103,19 @@ func installBuiltinSkills(builtinFS fs.FS, sourceDir, workspace string, force bo
 		return summary, fmt.Errorf("read builtin skills from %s: %w", sourceDir, err)
 	}
 
+	skillNames := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			skillNames = append(skillNames, entry.Name())
+		}
+	}
+	if len(skillNames) == 0 {
+		return summary, fmt.Errorf("no builtin skills found in %s", sourceDir)
+	}
+
 	workspaceSkillsDir := filepath.Join(workspace, "skills")
 
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		name := entry.Name()
+	for _, name := range skillNames {
 		skillSource := sourceDir + "/" + name
 		skillTarget := filepath.Join(workspaceSkillsDir, name)
 

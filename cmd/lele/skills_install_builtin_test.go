@@ -159,6 +159,23 @@ func TestInstallBuiltinSkillsMissingSourceFails(t *testing.T) {
 	}
 }
 
+func TestInstallBuiltinSkillsWithoutSkillDirectoriesFails(t *testing.T) {
+	source := fstest.MapFS{
+		"workspace/skills/README.md": &fstest.MapFile{Data: []byte("no skills here\n")},
+	}
+
+	summary, err := installBuiltinSkills(source, builtinSkillsEmbedDir, t.TempDir(), false)
+	if err == nil {
+		t.Fatal("installBuiltinSkills() = nil error, want a no-builtin-skills failure")
+	}
+	if !strings.Contains(err.Error(), "no builtin skills found") {
+		t.Fatalf("error = %v, want it to report that the source ships no skills", err)
+	}
+	if len(summary.Installed) != 0 || len(summary.Failed) != 0 {
+		t.Fatalf("summary = %+v, want no installed and no failed skills", summary)
+	}
+}
+
 func TestSkillsInstallBuiltinCmdReportsSuccessForFreshWorkspace(t *testing.T) {
 	workspace := t.TempDir()
 
@@ -192,6 +209,27 @@ func TestSkillsInstallBuiltinCmdFailsWithoutBannerWhenNothingIsInstalled(t *test
 	}
 	if strings.Contains(out, "✓") {
 		t.Fatalf("output = %q, want no success banner when nothing was installed", out)
+	}
+}
+
+func TestSkillsInstallBuiltinCmdFailsWhenSourceShipsNoSkillDirectories(t *testing.T) {
+	source := fstest.MapFS{
+		"workspace/skills/README.md": &fstest.MapFile{Data: []byte("no skills here\n")},
+	}
+
+	code := 0
+	out := captureOutput(func() {
+		code = skillsInstallBuiltinCmd(source, t.TempDir())
+	})
+
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 when the binary ships no builtin skills\noutput:\n%s", code, out)
+	}
+	if !strings.Contains(out, "no builtin skills found") {
+		t.Fatalf("output = %q, want the honest no-builtin-skills reason", out)
+	}
+	if strings.Contains(out, "✓") || strings.Contains(out, "already present") {
+		t.Fatalf("output = %q, want no success banner and no already-present summary", out)
 	}
 }
 
