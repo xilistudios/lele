@@ -39,6 +39,7 @@ type rfc8628DeviceAuth struct {
 }
 
 type rfc8628TokenError struct {
+	AccessToken      string `json:"access_token"`
 	Error            string `json:"error"`
 	ErrorDescription string `json:"error_description"`
 }
@@ -159,11 +160,7 @@ func rfc8628Poll(ctx context.Context, cfg OAuthProviderConfig, tokenURL string, 
 		return nil, interval, fmt.Errorf("reading token response: %w", err)
 	}
 
-	var parsed struct {
-		AccessToken      string `json:"access_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
+	var parsed rfc8628TokenError
 	jsonErr := json.Unmarshal(body, &parsed)
 
 	success := resp.StatusCode >= 200 && resp.StatusCode < 300
@@ -182,20 +179,28 @@ func rfc8628Poll(ctx context.Context, cfg OAuthProviderConfig, tokenURL string, 
 		return nil, interval, fmt.Errorf("device code token request failed: status %d: %s", resp.StatusCode, rfc8628TruncateBody(body))
 	}
 
+	if parsed.Error == "slow_down" {
+		interval += rfc8628SlowDownIncrement
+	}
+	if terminal := deviceAuthorizationTerminalError(parsed); terminal != nil {
+		return nil, interval, terminal
+	}
+	return nil, interval, nil
+}
+
+func deviceAuthorizationTerminalError(parsed rfc8628TokenError) error {
 	switch parsed.Error {
-	case "authorization_pending":
-		return nil, interval, nil
-	case "slow_down":
-		return nil, interval + rfc8628SlowDownIncrement, nil
+	case "authorization_pending", "slow_down":
+		return nil
 	case "access_denied":
-		return nil, interval, fmt.Errorf("device code authentication denied by user: %s", parsed.ErrorDescription)
+		return fmt.Errorf("device code authentication denied by user: %s", parsed.ErrorDescription)
 	case "expired_token", "expired_device_code":
-		return nil, interval, fmt.Errorf("device code expired before authorization")
+		return fmt.Errorf("device code expired before authorization")
 	default:
 		if parsed.ErrorDescription != "" {
-			return nil, interval, fmt.Errorf("device code authentication failed: %s: %s", parsed.Error, parsed.ErrorDescription)
+			return fmt.Errorf("device code authentication failed: %s: %s", parsed.Error, parsed.ErrorDescription)
 		}
-		return nil, interval, fmt.Errorf("device code authentication failed: %s", parsed.Error)
+		return fmt.Errorf("device code authentication failed: %s", parsed.Error)
 	}
 }
 

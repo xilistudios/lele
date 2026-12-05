@@ -1757,6 +1757,7 @@ type deviceFlowServer struct {
 	deviceStatus int
 	deviceBody   string
 	pollStatuses []int
+	pollBodies   []string
 	tokenStatus  int
 	tokenBody    string
 
@@ -1826,13 +1827,20 @@ func newDeviceFlowServer(t *testing.T) *deviceFlowServer {
 			status = s.pollStatuses[0]
 			s.pollStatuses = s.pollStatuses[1:]
 		}
+		payload := ""
+		if len(s.pollBodies) > 0 {
+			payload = s.pollBodies[0]
+			s.pollBodies = s.pollBodies[1:]
+		}
 		s.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		if status == http.StatusOK {
 			_, _ = io.WriteString(w, `{"authorization_code":"ac-1","code_challenge":"cc","code_verifier":"cv"}`)
+			return
 		}
+		_, _ = io.WriteString(w, payload)
 	})
 
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {

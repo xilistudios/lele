@@ -345,6 +345,8 @@ func parseFlexibleInt(raw json.RawMessage) (int, error) {
 
 var loginDeviceCodeOut io.Writer = os.Stdout
 
+var errDeviceCodePending = errors.New("device authorization pending")
+
 func legacyDeviceEndpoints(cfg OAuthProviderConfig) (deviceCodeURL, deviceTokenURL, verifyURL string) {
 	deviceCodeURL = cfg.LegacyDeviceCodeURL
 	if deviceCodeURL == "" {
@@ -416,8 +418,11 @@ func LoginDeviceCode(cfg OAuthProviderConfig) (*AuthCredential, error) {
 			return nil, fmt.Errorf("device code authentication timed out after 15 minutes")
 		case <-ticker.C:
 			cred, err := pollDeviceCode(cfg, deviceResp.DeviceAuthID, deviceResp.UserCode)
-			if err != nil {
+			if errors.Is(err, errDeviceCodePending) {
 				continue
+			}
+			if err != nil {
+				return nil, err
 			}
 			if cred != nil {
 				return cred, nil
@@ -445,17 +450,17 @@ func pollDeviceCode(cfg OAuthProviderConfig, deviceAuthID, userCode string) (*Au
 
 	resp, err := oauthHTTPClient(cfg).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errDeviceCodePending, err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("pending")
-	}
-
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response body: %w", err)
+		return nil, fmt.Errorf("%w: reading device token response: %v", errDeviceCodePending, err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, devicePollStatusError(resp.StatusCode, body)
 	}
 
 	var tokenResp struct {
@@ -468,7 +473,22 @@ func pollDeviceCode(cfg OAuthProviderConfig, deviceAuthID, userCode string) (*Au
 	}
 
 	redirectURI := cfg.Issuer + "/deviceauth/callback"
-	return exchangeCodeForTokens(cfg, tokenResp.AuthorizationCode, tokenResp.CodeVerifier, redirectURI)
+	cred, err := exchangeCodeForTokens(cfg, tokenResp.AuthorizationCode, tokenResp.CodeVerifier, redirectURI)
+	if err != nil {
+		return nil, fmt.Errorf("device code exchange failed: %w", err)
+	}
+	return cred, nil
+}
+
+func devicePollStatusError(status int, body []byte) error {
+	var parsed rfc8628TokenError
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Error == "" {
+		return fmt.Errorf("%w: device token request returned status %d", errDeviceCodePending, status)
+	}
+	if terminal := deviceAuthorizationTerminalError(parsed); terminal != nil {
+		return terminal
+	}
+	return fmt.Errorf("%w: %s", errDeviceCodePending, parsed.Error)
 }
 
 func refreshScope(cfg OAuthProviderConfig) string {
