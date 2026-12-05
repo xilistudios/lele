@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/xilistudios/lele/pkg/agent"
 	"github.com/xilistudios/lele/pkg/tui/i18n"
 )
 
@@ -100,5 +101,48 @@ func TestBackendCommandWithoutAgentLoopIsReportedAsUnknown(t *testing.T) {
 	}
 	if m.compactFeedback == "" {
 		t.Fatal("no feedback when the command cannot reach an agent")
+	}
+}
+
+func TestEveryAgentCommandIsKnownToTheTUI(t *testing.T) {
+	listed := make(map[string]bool, len(allCommands))
+	for _, cmd := range allCommands {
+		listed[cmd.name] = true
+	}
+
+	for _, name := range agent.HandledCommands() {
+		if !listed[name] {
+			t.Errorf("%s is handled by the agent but missing from allCommands", name)
+		}
+		if !isBackendCommand(name) {
+			t.Errorf("%s is handled by the agent but isBackendCommand says no", name)
+		}
+	}
+}
+
+func TestCommandPaletteHasNoDuplicates(t *testing.T) {
+	seen := make(map[string]bool, len(allCommands))
+	for _, cmd := range allCommands {
+		if seen[cmd.name] {
+			t.Errorf("%s is listed more than once in allCommands", cmd.name)
+		}
+		seen[cmd.name] = true
+		if cmd.description == "" {
+			t.Errorf("%s has an empty description", cmd.name)
+		}
+	}
+}
+
+func TestBackendCommandsAreListedInAutocomplete(t *testing.T) {
+	m := newTestModel(t)
+	m.width, m.height = 100, 40
+
+	m.filterAutocomplete("/")
+	names := autocompleteNames(m.autocompleteItems)
+
+	for _, name := range agent.HandledCommands() {
+		if !containsName(names, name) {
+			t.Errorf("%s (handled by the agent) is missing from the / autocomplete", name)
+		}
 	}
 }

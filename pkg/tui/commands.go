@@ -2,29 +2,19 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/xilistudios/lele/pkg/agent"
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/tui/i18n"
 )
 
-var backendCommands = map[string]bool{
-	"/agent":   true,
-	"/group":   true,
-	"/list":    true,
-	"/model":   true,
-	"/show":    true,
-	"/stop":    true,
-	"/switch":  true,
-	"/toggle":  true,
-	"/verbose": true,
-}
-
 func isBackendCommand(name string) bool {
-	return backendCommands[name]
+	return slices.Contains(agent.HandledCommands(), name)
 }
 
 func (m *Model) executeCommand(cmd string) tea.Cmd {
