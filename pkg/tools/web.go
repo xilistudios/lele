@@ -481,7 +481,7 @@ func (t *WebFetchTool) Parameters() map[string]interface{} {
 			},
 			"maxChars": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum characters to extract",
+				"description": "Maximum characters to extract (max 1048576)",
 				"minimum":     100.0,
 			},
 		},

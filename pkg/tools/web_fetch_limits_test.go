@@ -104,3 +104,21 @@ func TestWebFetchMaxCharsArgumentIsCapped(t *testing.T) {
 		t.Error("truncated = false, want the oversized response to be truncated")
 	}
 }
+func TestWebFetchMaxCharsDescriptionStatesTheCeiling(t *testing.T) {
+	tool := NewWebFetchTool(50000)
+
+	props, ok := tool.Parameters()["properties"].(map[string]interface{})
+	if !ok {
+		t.Fatal("properties should be a map")
+	}
+	maxChars, ok := props["maxChars"].(map[string]interface{})
+	if !ok {
+		t.Fatal("maxChars parameter should be a map")
+	}
+	description, _ := maxChars["description"].(string)
+
+	want := fmt.Sprintf("(max %d)", maxFetchTextChars)
+	if !strings.Contains(description, want) {
+		t.Errorf("maxChars description = %q, want it to state the %d character ceiling", description, maxFetchTextChars)
+	}
+}
