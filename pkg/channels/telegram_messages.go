@@ -369,6 +369,7 @@ func (c *TelegramChannel) publishSystemCommand(senderID string, chatID int64, me
 	if _, ok := metadata["message_id"]; !ok {
 		metadata["message_id"] = fmt.Sprintf("%d", messageID)
 	}
+	metadata[bus.MetadataSystemCommand] = "true"
 
 	c.bus.PublishInbound(bus.InboundMessage{
 		Channel:    "system",

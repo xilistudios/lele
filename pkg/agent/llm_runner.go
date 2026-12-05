@@ -284,10 +284,8 @@ func (lr *llmRunnerImpl) maybeRunGoalContinuation(agent *AgentInstance, opts pro
 	if lr.al.goalManager == nil || !lr.al.goalManager.IsActive(opts.SessionKey) {
 		return
 	}
-	ctx := lr.al.goalStopCtx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx, releaseGoalLoop := lr.al.beginGoalLoop(opts.SessionKey)
+	defer releaseGoalLoop()
 	lr.runGoalContinuation(ctx, agent, opts, lastResponse)
 }
 
@@ -343,12 +341,19 @@ func (lr *llmRunnerImpl) runGoalContinuation(ctx context.Context, agent *AgentIn
 				},
 			})
 
+			if ctx.Err() != nil {
+				logger.DebugCF("agent", "Goal judge verdict discarded: the goal loop was stopped", map[string]interface{}{
+					"session_key": opts.SessionKey,
+				})
+				return
+			}
+
 			if err != nil {
 				logger.WarnCF("agent", "Goal judge failed, continuing loop", map[string]interface{}{
 					"session_key": opts.SessionKey,
 					"error":       err.Error(),
 				})
-			} else if isDone {
+			} else if isDone && gm.IsActive(opts.SessionKey) {
 				gm.MarkDone(opts.SessionKey)
 				notice := fmt.Sprintf("✅ Goal achieved!\n🎯 %s\n   Completed in %d turns.", goal.Text, goal.TurnsUsed)
 				lr.al.bus.PublishOutbound(bus.OutboundMessage{

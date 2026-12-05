@@ -189,3 +189,19 @@ func TestPublishSystemCommandRejectsUnallowedSender(t *testing.T) {
 		t.Fatalf("publishSystemCommand accepted a non-allowlisted sender: %#v", inbound)
 	}
 }
+
+func TestPublishSystemCommandMarksTrustedCommand(t *testing.T) {
+	channel, _ := newTelegramAuthTestChannel(t, []string{"42"})
+
+	channel.publishSystemCommand("42", 555, 23, "/agent research", nil, "telegram:555")
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	inbound, ok := channel.bus.ConsumeInbound(ctx)
+	if !ok {
+		t.Fatal("publishSystemCommand did not publish the command")
+	}
+	if !inbound.IsTrustedSystemCommand() {
+		t.Fatalf("command published without the trust marker: %#v", inbound.Metadata)
+	}
+}

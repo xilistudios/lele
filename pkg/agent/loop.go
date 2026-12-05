@@ -84,6 +84,7 @@ type AgentLoop struct {
 
 	goalLoopMu       sync.Mutex
 	goalLoopSessions map[string]struct{}
+	goalLoopCancels  map[string]*goalLoopHandle
 
 	harnessMgrs map[string]*harnessEntry
 	harnessMu   sync.Mutex
@@ -117,7 +118,7 @@ func (al *AgentLoop) ReloadRegistry(cfg *config.Config) {
 	al.cfgPtr.Store(cfg)
 
 	existingSubagents := al.toolCoordinator.GetSubagents()
-	existingBgManagers := al.toolCoordinator.(*toolCoordinatorImpl).bgManagers
+	existingBgManagers := al.toolCoordinator.(*toolCoordinatorImpl).GetBgManagers()
 	existingMCPManagers := al.toolCoordinator.(*toolCoordinatorImpl).mcpManagers
 	updatedSubagents, updatedBgManagers := updateSharedTools(cfg, al.bus, al.registry, al.approvalManager, existingSubagents, existingBgManagers, al.groupManager, al.keyringService)
 
@@ -972,6 +973,58 @@ func (al *AgentLoop) isGoalLoopActive(sessionKey string) bool {
 	defer al.goalLoopMu.Unlock()
 	_, ok := al.goalLoopSessions[sessionKey]
 	return ok
+}
+
+type goalLoopHandle struct {
+	cancel context.CancelFunc
+}
+
+func (al *AgentLoop) beginGoalLoop(sessionKey string) (context.Context, func()) {
+	parent := al.goalStopCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	handle := &goalLoopHandle{cancel: cancel}
+
+	if sessionKey == "" {
+		return ctx, cancel
+	}
+
+	al.goalLoopMu.Lock()
+	if al.goalLoopCancels == nil {
+		al.goalLoopCancels = make(map[string]*goalLoopHandle)
+	}
+	al.goalLoopCancels[sessionKey] = handle
+	al.goalLoopMu.Unlock()
+
+	return ctx, func() {
+		al.goalLoopMu.Lock()
+		if al.goalLoopCancels[sessionKey] == handle {
+			delete(al.goalLoopCancels, sessionKey)
+		}
+		al.goalLoopMu.Unlock()
+		cancel()
+	}
+}
+
+func (al *AgentLoop) stopGoalLoop(sessionKey string) (stopped bool, goalPaused bool) {
+	if sessionKey == "" {
+		return false, false
+	}
+
+	al.goalLoopMu.Lock()
+	handle := al.goalLoopCancels[sessionKey]
+	al.goalLoopMu.Unlock()
+
+	if handle != nil {
+		handle.cancel()
+	}
+
+	if al.goalManager != nil {
+		goalPaused = al.goalManager.Pause(sessionKey)
+	}
+	return handle != nil || goalPaused, goalPaused
 }
 
 func (al *AgentLoop) SetChannelManager(cm *channels.Manager) {

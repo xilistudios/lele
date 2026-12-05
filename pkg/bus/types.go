@@ -24,6 +24,15 @@ type InboundMessage struct {
 	DedupeID    string            `json:"dedupe_id,omitempty"`
 }
 
+const MetadataSystemCommand = "system_command"
+
+// IsTrustedSystemCommand reports whether the message was published by an internal
+// command producer that may trigger session commands. Content carried by any other
+// system message (subagent results, mid-turn notices) is plain content.
+func (msg InboundMessage) IsTrustedSystemCommand() bool {
+	return msg.Channel == "system" && msg.Metadata[MetadataSystemCommand] == "true"
+}
+
 type OutboundMessage struct {
 	Channel        string            `json:"channel"`
 	ChatID         string            `json:"chat_id"`

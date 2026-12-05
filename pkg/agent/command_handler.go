@@ -92,7 +92,8 @@ func (ch *commandHandlerImpl) handleCommand(ctx context.Context, msg bus.Inbound
 	case "/stop":
 		subagentCount, groupCount, procCount := ch.al.toolCoordinator.cancelSessionTree(sessionKey)
 		ch.al.toolCoordinator.cancelSession(sessionKey)
-		return formatStopAgentResponse(subagentCount, groupCount, procCount), true
+		_, goalPaused := ch.al.stopGoalLoop(sessionKey)
+		return formatStopAgentResponse(subagentCount, groupCount, procCount, goalPaused), true
 	case "/show":
 		if len(args) < 1 {
 			return "Usage: /show [model|channel|agents]", true

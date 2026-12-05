@@ -481,15 +481,17 @@ func (ap *agentProvidableImpl) StopAgent(sessionKey string) string {
 		subagentCount, groupCount, procCount = ap.al.toolCoordinator.cancelSessionTree(resolvedKey)
 	}
 	cancelled := ap.al.cancelSession(resolvedKey)
+	_, goalPaused := ap.al.stopGoalLoop(resolvedKey)
 	logger.InfoCF("agent", "StopAgent completed", map[string]interface{}{
 		"session_key":    resolvedKey,
 		"cancelled":      cancelled,
 		"subagent_count": subagentCount,
 		"group_count":    groupCount,
 		"process_count":  procCount,
+		"goal_paused":    goalPaused,
 	})
 
-	return formatStopAgentResponse(subagentCount, groupCount, procCount)
+	return formatStopAgentResponse(subagentCount, groupCount, procCount, goalPaused)
 }
 
 func (ap *agentProvidableImpl) InterruptAgent(sessionKey string) string {
@@ -504,7 +506,7 @@ func (ap *agentProvidableImpl) InterruptAgent(sessionKey string) string {
 	return "⏹️ Turno interrumpido."
 }
 
-func formatStopAgentResponse(subagentCount, groupCount, procCount int) string {
+func formatStopAgentResponse(subagentCount, groupCount, procCount int, goalPaused bool) string {
 	var parts []string
 	if subagentCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d subagente(s)", subagentCount))
@@ -515,10 +517,15 @@ func formatStopAgentResponse(subagentCount, groupCount, procCount int) string {
 	if procCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d proceso(s) en segundo plano", procCount))
 	}
-	if len(parts) == 0 {
-		return "⏹️ Agente detenido."
+
+	response := "⏹️ Agente detenido."
+	if len(parts) > 0 {
+		response = fmt.Sprintf("⏹️ Agente detenido (incluye %s).", strings.Join(parts, " y "))
 	}
-	return fmt.Sprintf("⏹️ Agente detenido (incluye %s).", strings.Join(parts, " y "))
+	if goalPaused {
+		response += "\n⏸️ Objetivo pausado. Usa /goal resume para reanudar."
+	}
+	return response
 }
 
 func (ap *agentProvidableImpl) CompactSession(sessionKey string) string {

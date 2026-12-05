@@ -18,7 +18,13 @@ func (sm *SessionManager) touchSession(key string) {
 
 func (sm *SessionManager) saveForEviction(key string) bool {
 	prevAccess, hadAccess := sm.accessTimes[key]
-	_ = sm.saveUnlocked(key)
+	if err := sm.saveUnlocked(key); err != nil {
+		logger.WarnCF("session", "Session eviction skipped: save failed", map[string]interface{}{
+			"session_key": key,
+			"error":       err.Error(),
+		})
+		return false
+	}
 	curAccess, hasAccess := sm.accessTimes[key]
 	if hadAccess != hasAccess {
 		return false

@@ -75,6 +75,7 @@ func TestStopAgent_ResponseMessageFormatting(t *testing.T) {
 		subagentCount  int
 		groupCount     int
 		procCount      int
+		goalPaused     bool
 		wantContains   []string
 		wantNotContain []string
 	}{
@@ -114,11 +115,23 @@ func TestStopAgent_ResponseMessageFormatting(t *testing.T) {
 			procCount:     2,
 			wantContains:  []string{"Agente detenido", "subagente(s)", "grupo(s)", "proceso(s) en segundo plano"},
 		},
+		{
+			name:           "goal paused only",
+			goalPaused:     true,
+			wantContains:   []string{"Agente detenido", "Objetivo pausado", "/goal resume"},
+			wantNotContain: []string{"subagente(s)", "grupo(s)", "proceso(s)"},
+		},
+		{
+			name:          "subagents and a paused goal",
+			subagentCount: 2,
+			goalPaused:    true,
+			wantContains:  []string{"Agente detenido", "subagente(s)", "Objetivo pausado", "/goal resume"},
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := formatStopAgentResponse(tc.subagentCount, tc.groupCount, tc.procCount)
+			result := formatStopAgentResponse(tc.subagentCount, tc.groupCount, tc.procCount, tc.goalPaused)
 			if !strings.Contains(result, "Agente detenido") {
 				t.Errorf("response should contain 'Agente detenido', got: %s", result)
 			}
@@ -132,10 +145,13 @@ func TestStopAgent_ResponseMessageFormatting(t *testing.T) {
 					t.Errorf("response should NOT contain %q, got: %s", avoid, result)
 				}
 			}
-			if tc.subagentCount == 0 && tc.groupCount == 0 && tc.procCount == 0 {
+			if tc.subagentCount == 0 && tc.groupCount == 0 && tc.procCount == 0 && !tc.goalPaused {
 				if result != "⏹️ Agente detenido." {
 					t.Errorf("exact response = %q, want %q", result, "⏹️ Agente detenido.")
 				}
+			}
+			if !tc.goalPaused && strings.Contains(result, "Objetivo pausado") {
+				t.Errorf("response should NOT claim a paused goal, got: %s", result)
 			}
 		})
 	}
