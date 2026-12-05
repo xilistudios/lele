@@ -277,7 +277,7 @@ func (m *Model) handleSkillScanResult(msg skillsScanResultMsg) tea.Cmd {
 		return m.tickCmd()
 	}
 
-	if !m.inSkillsFlow() {
+	if m.modalMode != ModalSkillInstall {
 		return nil
 	}
 

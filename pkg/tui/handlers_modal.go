@@ -1050,6 +1050,7 @@ func (m *Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.modalMode == ModalSkillInstall {
 			m.modalMode = ModalSkills
+			m.nextSkillsRequest()
 			m.textInput.SetValue("")
 			m.formError = ""
 			m.loadSkillsList()
@@ -1057,6 +1058,7 @@ func (m *Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.modalMode == ModalSkillPicker {
 			m.modalMode = ModalSkillInstall
+			m.nextSkillsRequest()
 			m.skillsScanResults = nil
 			m.skillsSelectedMap = nil
 			m.formError = ""

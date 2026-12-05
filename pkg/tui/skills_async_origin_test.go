@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/xilistudios/lele/pkg/channels"
 )
 
@@ -145,5 +147,50 @@ func TestSkillInstallSubmitStampsRequestID(t *testing.T) {
 	}
 	if msg.requestID != m.skillsRequestID {
 		t.Fatalf("scan result requestID = %d, want %d", msg.requestID, m.skillsRequestID)
+	}
+}
+
+func TestScanResultAfterEscOnInstallFormIsIgnored(t *testing.T) {
+	m := newTestModel(t)
+	m.width, m.height = 100, 40
+	m.resetModal(ModalSkillInstall)
+	requestID := m.nextSkillsRequest()
+
+	updated, _ := m.handleModalKey(tea.KeyMsg{Type: tea.KeyEsc})
+	mm := updated.(*Model)
+
+	if mm.modalMode != ModalSkills {
+		t.Fatalf("mode after ESC = %d, want the skills list", mm.modalMode)
+	}
+
+	mm.Update(skillsScanResultMsg{repo: "o/r", requestID: requestID, skills: twoScannedSkills()})
+
+	if mm.modalMode != ModalSkills {
+		t.Fatalf("cancelled scan opened modal %d over the skills list", mm.modalMode)
+	}
+	if len(mm.skillsScanResults) != 0 {
+		t.Fatalf("cancelled scan results were stored: %+v", mm.skillsScanResults)
+	}
+}
+
+func TestScanResultAfterEscOnPickerIsIgnored(t *testing.T) {
+	m := newTestModel(t)
+	m.width, m.height = 100, 40
+	m.resetModal(ModalSkillPicker)
+	m.skillsScanResults = twoScannedSkills()
+	m.skillsSelectedMap = map[int]bool{0: true}
+	requestID := m.nextSkillsRequest()
+
+	updated, _ := m.handleModalKey(tea.KeyMsg{Type: tea.KeyEsc})
+	mm := updated.(*Model)
+
+	if mm.modalMode != ModalSkillInstall {
+		t.Fatalf("mode after ESC = %d, want the install form", mm.modalMode)
+	}
+
+	mm.Update(skillsScanResultMsg{repo: "o/r", requestID: requestID, skills: twoScannedSkills()})
+
+	if mm.modalMode != ModalSkillInstall {
+		t.Fatalf("cancelled picker scan reopened modal %d", mm.modalMode)
 	}
 }
