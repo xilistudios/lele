@@ -5,10 +5,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/xilistudios/lele/pkg/bus"
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/providers"
+	"github.com/xilistudios/lele/pkg/tools"
 )
 
 type systemCommandTrustProvider struct {
@@ -131,14 +133,73 @@ func TestTrustedSystemCommandStillExecutes(t *testing.T) {
 	}
 }
 
-func TestSubagentResultPublisherDoesNotClaimCommandTrust(t *testing.T) {
-	msg := bus.InboundMessage{
-		Channel:  "system",
-		SenderID: midTurnNoticeSender,
-		Content:  "/clear",
-		Metadata: map[string]string{"task_id": "task-1"},
+func consumedInbound(t *testing.T, mb *bus.MessageBus, taskID string) bus.InboundMessage {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		msg, ok := mb.ConsumeInbound(ctx)
+		cancel()
+		if ok && msg.Metadata["task_id"] == taskID {
+			return msg
+		}
+	}
+	t.Fatalf("no inbound message carrying task_id %q was published", taskID)
+	return bus.InboundMessage{}
+}
+
+func assertUntrustedSystemNotice(t *testing.T, msg bus.InboundMessage, wantContent string) {
+	t.Helper()
+	if msg.Channel != "system" {
+		t.Fatalf("notice published on channel %q, want %q", msg.Channel, "system")
 	}
 	if msg.IsTrustedSystemCommand() {
-		t.Fatal("a subagent result message must not be trusted as a system command")
+		t.Fatalf("notice was published with the system-command trust marker: %v", msg.Metadata)
 	}
+	if msg.Content != wantContent {
+		t.Fatalf("notice content = %q, want %q", msg.Content, wantContent)
+	}
+}
+
+func TestSubagentResultPublisherDoesNotClaimCommandTrust(t *testing.T) {
+	al, _ := newSystemCommandTrustLoop(t)
+	addSubagentTaskForTest(t, al, "subagent-trust", "native:1")
+
+	publishSubagentAsyncResult(al, "native:1", "native", "1", "subagent-trust", &tools.ToolResult{ForLLM: "/clear"})
+
+	assertUntrustedSystemNotice(t, consumedInbound(t, al.bus, "subagent-trust"), "/clear")
+}
+
+type noticeQueueingProvider struct {
+	al         *AgentLoop
+	sessionKey string
+	once       sync.Once
+}
+
+func (p *noticeQueueingProvider) Chat(_ context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
+	p.once.Do(func() {
+		p.al.enqueueMidTurnNotice(p.sessionKey, "/clear", "task-2")
+	})
+	return &providers.LLMResponse{Content: "acknowledged", ToolCalls: []providers.ToolCall{}}, nil
+}
+
+func (p *noticeQueueingProvider) GetDefaultModel() string { return "notice-queueing-model" }
+
+func TestMidTurnNoticeFlushDoesNotClaimCommandTrust(t *testing.T) {
+	al, _ := newSystemCommandTrustLoop(t)
+	const sessionKey = "native:3"
+	agent := al.registry.GetDefaultAgent()
+	agent.MaxIterations = 1
+	agent.Provider = &noticeQueueingProvider{al: al, sessionKey: sessionKey}
+
+	if _, err := newLLMRunner(al).runAgentLoop(context.Background(), agent, processOptions{
+		SessionKey:  sessionKey,
+		Channel:     "native",
+		ChatID:      "3",
+		UserMessage: "hi",
+	}); err != nil {
+		t.Fatalf("runAgentLoop: %v", err)
+	}
+
+	assertUntrustedSystemNotice(t, consumedInbound(t, al.bus, "task-2"), "/clear")
 }
