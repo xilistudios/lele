@@ -31,7 +31,7 @@ import {
   snapshotToGroupInfo,
 } from './helpers'
 import { restoreInProgressTool } from './tools'
-import type { ClientEvent, MessageEventContext } from './types'
+import type { ClientEvent, InProgressMessage, MessageEventContext } from './types'
 
 export function handleWelcome(ctx: MessageEventContext, data: Record<string, unknown>) {
   const { session_key: sessionKey, processing } = data as {
@@ -47,9 +47,7 @@ export function handleWelcome(ctx: MessageEventContext, data: Record<string, unk
   const groupsEnabled = data.groups_enabled as boolean | undefined
   ctx.setGroupsEnabled(groupsEnabled ?? false)
 
-  const inProgress = data.in_progress_messages as
-    | Array<{ role: string; content?: string; reasoning_content?: string }>
-    | undefined
+  const inProgress = data.in_progress_messages as InProgressMessage[] | undefined
   if (inProgress && inProgress.length > 0 && sessionKey) {
     ctx.setStreamingMessages((current) =>
       inProgress.reduce<ChatMessage[]>(
@@ -61,6 +59,7 @@ export function handleWelcome(ctx: MessageEventContext, data: Record<string, unk
             msg.content ?? '',
             msg.reasoning_content ?? '',
             false,
+            msg.message_id ?? '',
           )
         },
         [...current],

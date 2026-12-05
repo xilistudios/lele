@@ -37,16 +37,17 @@ const (
 )
 
 type NativeChannel struct {
-	base            *BaseChannel
-	cfg             *config.NativeConfig
-	auth            *AuthManager
-	bus             *bus.MessageBus
-	agentLoop       AgentProvidable
-	approvalManager *ApprovalManager
-	running         bool
-	stopped         bool
-	wsClients       map[string]*WSClient
-	restStreams     map[string]*restStreamSubscriber
+	base             *BaseChannel
+	cfg              *config.NativeConfig
+	auth             *AuthManager
+	bus              *bus.MessageBus
+	agentLoop        AgentProvidable
+	approvalManager  *ApprovalManager
+	running          bool
+	stopped          bool
+	wsClients        map[string]*WSClient
+	restStreams      map[string]*restStreamSubscriber
+	streamMessageIDs map[string]string
 
 	loopCtx            context.Context
 	loopCancel         context.CancelFunc
@@ -891,6 +892,7 @@ func (n *NativeChannel) dispatchOutboundMessage(msg bus.OutboundMessage) {
 				n.agentLoop.FinalizeAssistantMessage(sessionKey)
 			}
 		}
+		n.rememberStreamMessageID(sessionKey, msg.MessageID)
 		n.emitNativeEvent(sessionKey, "message.stream",
 			newWSStreamPayload(msg.MessageID, sessionKey, msg.Content, done, msg.Metadata), msg.MessageID)
 		return
@@ -898,6 +900,7 @@ func (n *NativeChannel) dispatchOutboundMessage(msg bus.OutboundMessage) {
 		if n.agentLoop != nil {
 			n.agentLoop.AppendReasoningChunk(sessionKey, msg.Content)
 		}
+		n.rememberStreamMessageID(sessionKey, msg.MessageID)
 		n.emitNativeEvent(sessionKey, "message.thinking",
 			newWSThinkingPayload(msg.MessageID, sessionKey, msg.Content, msg.Metadata), msg.MessageID)
 		return

@@ -2,7 +2,7 @@ import type { ChatMessage } from '../../lib/types'
 import { restoreInProgressAssistant, stopAllStreaming } from '../streamingOps'
 import { finalizeStreamingAssistantsForSession } from '../streamingOpsLocal'
 import { restoreInProgressTool } from './tools'
-import type { ClientEvent, MessageEventContext } from './types'
+import type { ClientEvent, InProgressMessage, MessageEventContext } from './types'
 
 export function handleApprovalRequest(ctx: MessageEventContext, event: ClientEvent) {
   ctx.setApprovalRequest(event.data)
@@ -37,9 +37,7 @@ export function handleSubscribeAck(ctx: MessageEventContext, data: Record<string
     ctx.syncProcessingSession(ackSessionKey, ackProcessing)
   }
 
-  const inProgress = data.in_progress_messages as
-    | Array<{ role: string; content?: string; reasoning_content?: string }>
-    | undefined
+  const inProgress = data.in_progress_messages as InProgressMessage[] | undefined
 
   if (ackSessionKey && !ackProcessing) {
     ctx.setStreamingMessages((current) =>
@@ -63,6 +61,7 @@ export function handleSubscribeAck(ctx: MessageEventContext, data: Record<string
             msg.content ?? '',
             msg.reasoning_content ?? '',
             true,
+            msg.message_id ?? '',
           )
         },
         [...current],

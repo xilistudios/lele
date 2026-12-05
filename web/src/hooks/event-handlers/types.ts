@@ -4,6 +4,13 @@ import type { StreamMetrics } from '../useStreamMetrics'
 
 export type ClientEvent = { event: string; data: unknown }
 
+export type InProgressMessage = {
+  role: string
+  content?: string
+  reasoning_content?: string
+  message_id?: string
+}
+
 export type MessageEventContext = {
   currentSessionKeyRef: React.MutableRefObject<string | null>
   parentSessionKeyRef: React.MutableRefObject<string | null>

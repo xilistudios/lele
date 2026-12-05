@@ -18,12 +18,14 @@ export function migrateRestoreId(
   const restoreIdx = current.findIndex((m) => isRestorePlaceholder(m, sessionKey))
   if (restoreIdx < 0) return current
 
+  const snapshot = current[restoreIdx]
+  if (snapshot.restoreTargetId && snapshot.restoreTargetId !== msgId) return current
+
   const targetIdx = current.findIndex((m) => m.id === msgId)
   if (targetIdx < 0) {
     return current.map((m, i) => (i === restoreIdx ? { ...m, id: msgId } : m))
   }
 
-  const snapshot = current[restoreIdx]
   return current.flatMap((m, i) => {
     if (i === restoreIdx) return []
     if (i !== targetIdx) return [m]
@@ -69,9 +71,11 @@ export function restoreInProgressAssistant(
   content: string,
   reasoning: string,
   insertAfterLastUserForSession: boolean,
+  targetMessageId = '',
 ): ChatMessage[] {
   const restoreId = `${RESTORE_PREFIX}${sessionKey}`
   const existingIdx = current.findIndex((m) => m.id === restoreId)
+  const target = targetMessageId ? { restoreTargetId: targetMessageId } : {}
 
   if (existingIdx >= 0) {
     return current.map((m, i) =>
@@ -81,6 +85,7 @@ export function restoreInProgressAssistant(
             content: content || m.content,
             reasoningContent: reasoning || m.reasoningContent,
             streaming: true,
+            ...target,
           }
         : m,
     )
@@ -92,6 +97,7 @@ export function restoreInProgressAssistant(
     content,
     reasoningContent: reasoning || undefined,
     streaming: true,
+    ...target,
   })
 
   const arr = [...current]

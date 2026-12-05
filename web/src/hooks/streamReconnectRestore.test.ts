@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test'
 import { createAssistantMessage } from '../lib/chatMessageBuilder'
 import type { ChatMessage } from '../lib/types'
+import { handleSubscribeAck } from './event-handlers/approvals'
 import {
   handleMessageComplete,
   handleMessageStream,
@@ -275,5 +276,118 @@ describe('rendering after a mid-stream reconnect', () => {
     expect(merged.filter((m) => m.role === 'assistant')).toHaveLength(1)
     expect(merged.filter((m) => m.role === 'assistant')[0].content).toBe(FULL)
     expect(completed.filter((m) => m.role === 'assistant')).toHaveLength(1)
+  })
+})
+
+describe('reconnect with two live assistants in the session (group run)', () => {
+  const X_PARTIAL = 'X-partial'
+  const Y_PARTIAL = 'Y-partial'
+  const X_SNAPSHOT = 'X-partial and more'
+  const X_DELTA = ' of X'
+  const Y_DELTA = ' of Y'
+
+  function groupRun(snapshotMessageId?: string) {
+    const sequence = makeCtx(
+      finalizeStreamingAssistantsForSession(
+        [
+          createAssistantMessage({
+            id: 'X',
+            sessionKey: SESSION,
+            content: X_PARTIAL,
+            streaming: true,
+          }),
+          createAssistantMessage({
+            id: 'Y',
+            sessionKey: SESSION,
+            content: Y_PARTIAL,
+            streaming: true,
+          }),
+        ],
+        SESSION,
+      ),
+    )
+
+    handleWelcome(sequence.ctx, {
+      session_key: SESSION,
+      processing: true,
+      in_progress_messages: [
+        {
+          role: 'assistant',
+          content: X_SNAPSHOT,
+          ...(snapshotMessageId ? { message_id: snapshotMessageId } : {}),
+        },
+      ],
+    })
+
+    return sequence
+  }
+
+  function streamDelta(sequence: ReturnType<typeof makeCtx>, messageId: string, chunk: string) {
+    handleMessageStream(sequence.ctx, { message_id: messageId, session_key: SESSION, chunk })
+    sequence.ctx.setStreamingMessages((current) => appendDelta(current, messageId, chunk))
+    return sequence.getStreaming()
+  }
+
+  function contentOf(messages: ChatMessage[], id: string): string | undefined {
+    return messages.find((m) => m.id === id)?.content
+  }
+
+  test('adopts into the described message when its delta arrives first', () => {
+    const sequence = groupRun('X')
+
+    let streaming = streamDelta(sequence, 'X', X_DELTA)
+
+    expect(contentOf(streaming, 'X')).toBe(X_SNAPSHOT + X_DELTA)
+    expect(contentOf(streaming, 'Y')).toBe(Y_PARTIAL)
+    expect(streaming.some((m) => m.id.startsWith('restore-'))).toBe(false)
+
+    streaming = streamDelta(sequence, 'Y', Y_DELTA)
+
+    expect(contentOf(streaming, 'X')).toBe(X_SNAPSHOT + X_DELTA)
+    expect(contentOf(streaming, 'Y')).toBe(Y_PARTIAL + Y_DELTA)
+  })
+
+  test('leaves the snapshot for the described message when another delta arrives first', () => {
+    const sequence = groupRun('X')
+
+    let streaming = streamDelta(sequence, 'Y', Y_DELTA)
+
+    expect(contentOf(streaming, 'Y')).toBe(Y_PARTIAL + Y_DELTA)
+    expect(contentOf(streaming, 'X')).toBe(X_PARTIAL)
+    expect(streaming.find((m) => m.id === `restore-${SESSION}`)?.content).toBe(X_SNAPSHOT)
+
+    streaming = streamDelta(sequence, 'X', X_DELTA)
+
+    expect(contentOf(streaming, 'X')).toBe(X_SNAPSHOT + X_DELTA)
+    expect(contentOf(streaming, 'Y')).toBe(Y_PARTIAL + Y_DELTA)
+    expect(streaming.some((m) => m.id.startsWith('restore-'))).toBe(false)
+  })
+
+  test('without a server message id the snapshot still goes to the first delta (fallback)', () => {
+    const sequence = groupRun()
+
+    const streaming = streamDelta(sequence, 'Y', Y_DELTA)
+
+    expect(contentOf(streaming, 'Y')).toBe(X_SNAPSHOT + Y_DELTA)
+    expect(contentOf(streaming, 'X')).toBe(X_PARTIAL)
+    expect(streaming.some((m) => m.id.startsWith('restore-'))).toBe(false)
+  })
+})
+
+describe('subscribe.ack catchup after a reconnect', () => {
+  test('binds the restore placeholder to the message id of the snapshot', () => {
+    const { ctx, getStreaming } = makeCtx([
+      createAssistantMessage({ id: 'X', sessionKey: SESSION, content: PARTIAL, streaming: false }),
+    ])
+
+    handleSubscribeAck(ctx, {
+      session_key: SESSION,
+      processing: true,
+      in_progress_messages: [{ role: 'assistant', content: SNAPSHOT_B, message_id: 'X' }],
+    })
+
+    const placeholder = getStreaming().find((m) => m.id === `restore-${SESSION}`)
+    expect(placeholder?.content).toBe(SNAPSHOT_B)
+    expect(placeholder?.restoreTargetId).toBe('X')
   })
 })

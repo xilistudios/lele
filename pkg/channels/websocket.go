@@ -741,11 +741,35 @@ func (n *NativeChannel) collectCatchupMessages(sessionKey string, processing boo
 	if inProgress == nil {
 		return nil
 	}
-	return []map[string]interface{}{{
+	message := map[string]interface{}{
 		"role":              "assistant",
 		"content":           inProgress.Content,
 		"reasoning_content": inProgress.ReasoningContent,
-	}}
+	}
+	if messageID := n.streamMessageIDFor(sessionKey); messageID != "" {
+		message["message_id"] = messageID
+	}
+	return []map[string]interface{}{message}
+}
+
+func (n *NativeChannel) rememberStreamMessageID(sessionKey, messageID string) {
+	if sessionKey == "" || messageID == "" {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if n.streamMessageIDs == nil {
+		n.streamMessageIDs = make(map[string]string)
+	}
+	n.streamMessageIDs[sessionKey] = messageID
+}
+
+func (n *NativeChannel) streamMessageIDFor(sessionKey string) string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+
+	return n.streamMessageIDs[sessionKey]
 }
 
 func (n *NativeChannel) sessionGroupSnapshots(sessionKey string) []group.GroupSnapshot {

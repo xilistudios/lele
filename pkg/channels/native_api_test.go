@@ -45,6 +45,9 @@ type nativeTestAgentLoop struct {
 	processing         map[string]bool
 	inProgressTools    map[string]*session.InProgressTool
 
+	inProgress   map[string]*providers.Message
+	inProgressMu sync.Mutex
+
 	groupSnapshotsBySession map[string][]group.GroupSnapshot
 	groupSnapshotCalls      []string
 	groupSnapshotMu         sync.Mutex
@@ -477,7 +480,25 @@ func (m *nativeTestAgentLoop) HasStreamedContent(sessionKey string) bool {
 }
 
 func (m *nativeTestAgentLoop) GetInProgressAssistant(sessionKey string) *providers.Message {
-	return nil
+	m.inProgressMu.Lock()
+	defer m.inProgressMu.Unlock()
+
+	msg, ok := m.inProgress[sessionKey]
+	if !ok {
+		return nil
+	}
+	copied := *msg
+	return &copied
+}
+
+func (m *nativeTestAgentLoop) setInProgressAssistant(sessionKey string, msg providers.Message) {
+	m.inProgressMu.Lock()
+	defer m.inProgressMu.Unlock()
+
+	if m.inProgress == nil {
+		m.inProgress = make(map[string]*providers.Message)
+	}
+	m.inProgress[sessionKey] = &msg
 }
 
 func (m *nativeTestAgentLoop) GetInProgressTool(sessionKey string) *session.InProgressTool {
