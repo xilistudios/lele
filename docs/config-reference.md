@@ -432,6 +432,9 @@ fetches `[subpath/]SKILL.md` from the same GitHub repository.
   Set it to a mirror or to your own index to browse an internal catalog.
   An invalid URL (relative path, non-http scheme, missing host) makes
   `LoadConfig` fail with a `skills.catalog_url` error.
+  The native channel binds this value when it starts, so a change to the key
+  (or to `LELE_SKILLS_CATALOG_URL`) applies only after restarting lele: a
+  config reload updates the config but not the running installer's catalog.
 
 Env override: `LELE_SKILLS_CATALOG_URL`.
 
