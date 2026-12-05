@@ -127,7 +127,10 @@ func defaultInputSchema() map[string]interface{} {
 	}
 }
 
-func SchemaFromMCPTool(t mcp.Tool) map[string]interface{} {
+func SchemaFromMCPTool(t mcp.Tool, raw json.RawMessage) map[string]interface{} {
+	if schema := decodeRawSchema(raw); schema != nil {
+		return schema
+	}
 	data, err := json.Marshal(t)
 	if err != nil {
 		return defaultInputSchema()
@@ -147,6 +150,47 @@ func SchemaFromMCPTool(t mcp.Tool) map[string]interface{} {
 		return defaultInputSchema()
 	}
 	return wire.InputSchema
+}
+
+func decodeRawSchema(raw json.RawMessage) map[string]interface{} {
+	if len(raw) == 0 {
+		return nil
+	}
+	var schema map[string]interface{}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		return nil
+	}
+	if !schemaHasContent(schema) {
+		return nil
+	}
+	return schema
+}
+
+func schemaHasContent(schema map[string]interface{}) bool {
+	for key, value := range schema {
+		switch key {
+		case "type", "properties", "required", "$defs", "additionalProperties":
+			if isEmptySchemaValue(value) {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func isEmptySchemaValue(value interface{}) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case map[string]interface{}:
+		return len(v) == 0
+	case []interface{}:
+		return len(v) == 0
+	}
+	return false
 }
 
 func mapCallResult(res *mcp.CallToolResult) *tools.ToolResult {

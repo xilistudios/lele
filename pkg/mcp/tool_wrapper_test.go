@@ -74,7 +74,7 @@ func TestNamespacedNameLongTruncatesWithHash(t *testing.T) {
 
 func TestSchemaFromMCPTool(t *testing.T) {
 	t.Run("structured", func(t *testing.T) {
-		got := SchemaFromMCPTool(remoteTool("read"))
+		got := SchemaFromMCPTool(remoteTool("read"), nil)
 		if got["type"] != "object" {
 			t.Errorf("type = %v, want object", got["type"])
 		}
@@ -86,7 +86,7 @@ func TestSchemaFromMCPTool(t *testing.T) {
 
 	t.Run("raw json schema", func(t *testing.T) {
 		raw := json.RawMessage(`{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}`)
-		got := SchemaFromMCPTool(mcp.Tool{Name: "t", RawInputSchema: raw})
+		got := SchemaFromMCPTool(mcp.Tool{Name: "t", RawInputSchema: raw}, nil)
 		props, ok := got["properties"].(map[string]interface{})
 		if !ok || len(props) != 1 {
 			t.Fatalf("properties = %v, want raw schema props", got["properties"])
@@ -97,7 +97,7 @@ func TestSchemaFromMCPTool(t *testing.T) {
 	})
 
 	t.Run("zero schema falls back", func(t *testing.T) {
-		got := SchemaFromMCPTool(mcp.Tool{Name: "t"})
+		got := SchemaFromMCPTool(mcp.Tool{Name: "t"}, nil)
 		if got["type"] != "object" {
 			t.Errorf("type = %v, want fallback object", got["type"])
 		}
@@ -112,9 +112,31 @@ func TestSchemaFromMCPTool(t *testing.T) {
 			Name:           "t",
 			InputSchema:    mcp.ToolInputSchema{Type: "object"},
 			RawInputSchema: json.RawMessage(`{"type":"object"}`),
-		})
+		}, nil)
 		if got["type"] != "object" {
 			t.Errorf("type = %v, want fallback object", got["type"])
+		}
+	})
+
+	t.Run("raw capture keeps top-level keywords", func(t *testing.T) {
+		raw := json.RawMessage(`{"type":"object","oneOf":[{"$ref":"#/$defs/a"},{"$ref":"#/$defs/b"}],
+			"$defs":{"a":{"type":"object"},"b":{"type":"object"}},"additionalProperties":false}`)
+		got := SchemaFromMCPTool(mcp.Tool{Name: "t"}, raw)
+		if _, ok := got["oneOf"]; !ok {
+			t.Errorf("top-level oneOf lost: %v", got)
+		}
+		if _, ok := got["$defs"]; !ok {
+			t.Errorf("top-level $defs lost: %v", got)
+		}
+		if got["additionalProperties"] != false {
+			t.Errorf("additionalProperties = %v, want false", got["additionalProperties"])
+		}
+	})
+
+	t.Run("raw capture wins over the typed schema", func(t *testing.T) {
+		got := SchemaFromMCPTool(remoteTool("read"), json.RawMessage(`{"type":"object","enum":["a","b"]}`))
+		if _, ok := got["enum"]; !ok {
+			t.Errorf("raw schema was not used: %v", got)
 		}
 	})
 }

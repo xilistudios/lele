@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -86,7 +87,8 @@ func (d *mcpDialer) Dial(ctx context.Context, srv ServerConfig) (ClientConn, err
 	if err != nil {
 		return nil, fmt.Errorf("mcp dial: %w", err)
 	}
-	cli := d.newClient(tr)
+	schemas := newRawToolSchemas()
+	cli := d.newClient(&schemaCapturingTransport{Interface: tr, schemas: schemas})
 	if err := cli.Start(context.WithoutCancel(ctx)); err != nil {
 		_ = cli.Close()
 		if authRequiredError(err) {
@@ -94,7 +96,7 @@ func (d *mcpDialer) Dial(ctx context.Context, srv ServerConfig) (ClientConn, err
 		}
 		return nil, fmt.Errorf("mcp dial: start %s transport: %w", transportKind(srv), err)
 	}
-	conn := &clientConn{cli: cli}
+	conn := &clientConn{cli: cli, schemas: schemas}
 	if !d.preInit {
 		initCtx, cancel := context.WithTimeout(ctx, d.dialTimeout())
 		defer cancel()
@@ -229,9 +231,23 @@ func initializeRequest() mcp.InitializeRequest {
 type clientConn struct {
 	cli       mcpClient
 	handshake ServerInfo
+	schemas   *rawToolSchemas
 }
 
 var _ ClientConn = (*clientConn)(nil)
+
+type rawSchemaConn interface {
+	RawToolSchemas() map[string]json.RawMessage
+}
+
+func (c *clientConn) RawToolSchemas() map[string]json.RawMessage { return c.schemas.byName() }
+
+func rawToolSchemasOf(conn ClientConn) map[string]json.RawMessage {
+	if source, ok := conn.(rawSchemaConn); ok {
+		return source.RawToolSchemas()
+	}
+	return nil
+}
 
 func (c *clientConn) handshakeInfo() ServerInfo { return c.handshake }
 
