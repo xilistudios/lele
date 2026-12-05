@@ -382,10 +382,12 @@ func (m *Model) handleAgentSettingsInput(value string) {
 	}
 
 	if m.settingsEditField == "confirmDelete" {
-		if value == "y" || value == "yes" {
-			m.deleteAgent(m.settingsAgentID)
-		}
 		m.settingsEditField = ""
+		if value == "y" || value == "yes" {
+			if err := m.deleteAgent(m.settingsAgentID); err != nil {
+				return
+			}
+		}
 		m.formError = ""
 		return
 	}
@@ -583,7 +585,7 @@ func (m *Model) setAgentDefault(agentID string) {
 	m.loadAgentDetail(agentID)
 }
 
-func (m *Model) deleteAgent(agentID string) {
+func (m *Model) deleteAgent(agentID string) error {
 	isDefault := false
 	for _, a := range m.cfg.Agents.List {
 		if a.ID == agentID && a.Default {
@@ -604,12 +606,16 @@ func (m *Model) deleteAgent(agentID string) {
 		m.cfg.Agents.List[0].Default = true
 	}
 
-	if err := m.persistConfig(); err == nil {
-		m.applyAgentReload()
+	if err := m.persistConfig(); err != nil {
+		m.settingsAgentID = ""
+		m.loadAgentsSettings()
+		return err
 	}
+	m.applyAgentReload()
 
 	m.settingsAgentID = ""
 	m.loadAgentsSettings()
+	return nil
 }
 
 func (m *Model) findAgent(agentID string) *config.AgentConfig {

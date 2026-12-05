@@ -164,3 +164,47 @@ func TestConfigBaselineTracksSuccessfulSaves(t *testing.T) {
 		t.Fatal("baseline not updated after a successful save")
 	}
 }
+
+func TestAgentDeleteSurfacesSaveError(t *testing.T) {
+	m := newTestModel(t)
+	m.width, m.height = 100, 40
+	m.cfg.Agents.List = []config.AgentConfig{
+		{ID: "coder", Name: "Coder", Default: true},
+		{ID: "writer", Name: "Writer"},
+	}
+	if err := m.saveConfigToDisk(); err != nil {
+		t.Fatalf("save agents: %v", err)
+	}
+	blockConfigWrites(t)
+
+	m.modalMode = ModalSettingsAgentEdit
+	m.settingsAgentID = "writer"
+	m.loadAgentDetail("writer")
+	m.settingsEditField = "confirmDelete"
+
+	m.handleAgentSettingsInput("y")
+
+	if m.formError == "" {
+		t.Fatal("failed agent delete is not reported")
+	}
+	if m.findAgent("writer") == nil {
+		t.Fatal("agent was deleted although the config could not be saved")
+	}
+	if view := m.renderActiveModal(); !strings.Contains(view, "✗") {
+		t.Fatalf("settings screen does not render the delete error:\n%s", view)
+	}
+
+	if err := os.RemoveAll(config.DefaultConfigPath()); err != nil {
+		t.Fatalf("unblock config path: %v", err)
+	}
+	m.settingsAgentID = "writer"
+	m.settingsEditField = "confirmDelete"
+	m.handleAgentSettingsInput("y")
+
+	if m.formError != "" {
+		t.Fatalf("error survived a successful delete: %q", m.formError)
+	}
+	if m.findAgent("writer") != nil {
+		t.Fatal("agent survived a successful delete")
+	}
+}
