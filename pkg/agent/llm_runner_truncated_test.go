@@ -258,3 +258,49 @@ func TestRunAgentLoop_CompleteResponsePublishesNoTruncationNotice(t *testing.T) 
 		t.Fatalf("stored assistant contents = %v, want exactly [%q]", contents, answer)
 	}
 }
+func TestRunAgentLoop_TruncatedResponseOnASilentTurnSendsNothing(t *testing.T) {
+	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	defer os.RemoveAll(tmpDir)
+
+	runner := newLLMRunner(al)
+	runner.retryWait = instantRetryWait
+	agent := createLLMRunnerTestAgentInstance(t, tmpDir)
+	agent.MaxIterations = 10
+
+	const sessionKey = "test-session"
+	const answer = "The answer is 42, and the explana"
+	agent.Provider = truncatedTestProvider(providers.FinishReasonLength)
+
+	opts := processOptions{
+		SessionKey:      sessionKey,
+		Channel:         "telegram",
+		ChatID:          "test-chat-id",
+		UserMessage:     "Hi",
+		DefaultResponse: "Default fallback",
+		SendResponse:    false,
+		MessageID:       "m1",
+	}
+
+	if _, err := runner.runAgentLoop(context.Background(), agent, opts); err != nil {
+		t.Fatalf("runAgentLoop returned an error: %v", err)
+	}
+
+	msgs := drainOutbound(al.bus)
+	if notices := truncationNotices(msgs); len(notices) != 0 {
+		t.Fatalf("a silent turn published %d truncation notice(s) the user never asked for; events: %v",
+			len(notices), labelsOf(msgs))
+	}
+	if idx := indexOfContent(msgs, answer); idx >= 0 {
+		t.Fatalf("a silent turn published the answer at index %d; events: %v", idx, labelsOf(msgs))
+	}
+
+	history := agent.Sessions.GetHistory(sessionKey)
+	stored := truncationNoticeMessages(history, answer)
+	if len(stored) != 1 {
+		t.Fatalf("stored truncation notices = %d, want 1 (the history keeps it even when nothing is sent); history: %+v",
+			len(stored), history)
+	}
+	if !stored[0].ExcludeFromContext {
+		t.Error("stored truncation notice is not excluded from context: the model would read it back next turn")
+	}
+}

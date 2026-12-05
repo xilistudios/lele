@@ -865,6 +865,10 @@ func (lr *llmRunnerImpl) noticeTruncatedResponse(agent *AgentInstance, opts proc
 		})
 	}
 
+	if !opts.SendResponse {
+		return
+	}
+
 	if constants.IsInternalChannel(opts.Channel) {
 		return
 	}
