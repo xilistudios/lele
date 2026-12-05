@@ -163,7 +163,7 @@ func TestMigrateStorageRollbackRefusesToTouchAnythingWhenADestinationExists(t *t
 	mustExist(t, filepath.Join(backup, "auth.json"))
 }
 
-func TestMigrateStorageRollbackRestoresThenDeletesTheStore(t *testing.T) {
+func TestMigrateStorageRollbackRestoresThenKeepsTheStoreAside(t *testing.T) {
 	leleDir := t.TempDir()
 	backup := writeRollbackFixture(t, leleDir)
 
@@ -185,12 +185,102 @@ func TestMigrateStorageRollbackRestoresThenDeletesTheStore(t *testing.T) {
 	mustNotExist(t, filepath.Join(leleDir, "lele.db-wal"))
 	mustNotExist(t, filepath.Join(leleDir, "lele.db-shm"))
 	mustNotExist(t, filepath.Join(backup, "sessions"))
+
+	kept := rollbackStoreCopies(t, leleDir)
+	for name, want := range map[string]string{"lele.db": "sqlite", "lele.db-wal": "wal", "lele.db-shm": "shm"} {
+		if got, ok := kept[name]; !ok {
+			t.Errorf("%s was not kept aside (%v); a mistaken rollback must be recoverable", name, kept)
+			continue
+		} else if got != want {
+			t.Errorf("kept copy of %s holds %q, want %q", name, got, want)
+		}
+		if !strings.Contains(out, name+".before-rollback-") {
+			t.Errorf("output should say where %s went, got:\n%s", name, out)
+		}
+	}
 	if !strings.Contains(out, "Rollback complete") {
 		t.Errorf("output should report the completed rollback, got:\n%s", out)
 	}
 }
 
-func TestMigrateStorageRollbackWithoutBackupIsANoop(t *testing.T) {
+func rollbackStoreCopies(t *testing.T, leleDir string) map[string]string {
+	t.Helper()
+
+	entries, err := os.ReadDir(leleDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = ".before-rollback-"
+	kept := map[string]string{}
+	for _, e := range entries {
+		idx := strings.Index(e.Name(), marker)
+		if idx < 0 {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(leleDir, e.Name()))
+		if err != nil {
+			t.Fatalf("reading %s: %v", e.Name(), err)
+		}
+		kept[e.Name()[:idx]] = string(data)
+	}
+	return kept
+}
+
+func TestMigrateStorageRollbackRefusesWhenTheBackupIsEmpty(t *testing.T) {
+	leleDir := t.TempDir()
+	backup := writeRollbackFixture(t, leleDir)
+
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite")
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db-wal"), "wal")
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db-shm"), "shm")
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageRollback(leleDir)
+	})
+	if err != nil {
+		t.Fatalf("first rollback: %v\n%s", err, out)
+	}
+
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite after a week of use")
+
+	out = captureOutput(func() {
+		err = migrateStorageRollback(leleDir)
+	})
+	if err == nil {
+		t.Fatalf("a second rollback on the emptied backup restored nothing but reported success; the install would be left with neither JSON nor SQLite:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "empty") {
+		t.Errorf("error %q should say the backup has nothing left to restore", err)
+	}
+	if strings.Contains(out, "Rollback complete") {
+		t.Errorf("a refused rollback must not print the success banner, got:\n%s", out)
+	}
+
+	mustExist(t, filepath.Join(leleDir, "lele.db"))
+	if got := readFileString(t, filepath.Join(leleDir, "lele.db")); got != "sqlite after a week of use" {
+		t.Errorf("the store was modified by a rollback that restored nothing: %q", got)
+	}
+	mustExist(t, filepath.Join(leleDir, "sessions", "s1.json"))
+	if len(rollbackStoreCopies(t, leleDir)) != 3 {
+		t.Errorf("a refused rollback must not move the store aside again, kept copies: %v", rollbackStoreCopies(t, leleDir))
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Errorf("the emptied backup directory should stay in place: %v", err)
+	}
+}
+
+func readFileString(t *testing.T, path string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	return string(data)
+}
+
+func TestMigrateStorageRollbackWithoutBackupFailsWithoutTouchingTheStore(t *testing.T) {
 	leleDir := t.TempDir()
 	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite")
 
@@ -198,11 +288,14 @@ func TestMigrateStorageRollbackWithoutBackupIsANoop(t *testing.T) {
 	out := captureOutput(func() {
 		err = migrateStorageRollback(leleDir)
 	})
-	if err != nil {
-		t.Fatalf("rollback without a backup must not fail: %v", err)
+	if err == nil {
+		t.Fatal("a rollback without any backup has nothing to restore and must not report success")
 	}
-	if !strings.Contains(out, "No backup found") {
-		t.Errorf("output should say there is nothing to roll back, got:\n%s", out)
+	if !strings.Contains(err.Error(), "nothing to restore") {
+		t.Errorf("error %q should say there is nothing to restore", err)
+	}
+	if strings.Contains(out, "Rollback complete") {
+		t.Errorf("a refused rollback must not print the success banner, got:\n%s", out)
 	}
 	mustExist(t, filepath.Join(leleDir, "lele.db"))
 }

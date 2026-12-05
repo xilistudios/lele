@@ -56,7 +56,7 @@ func migrateStorageHelp() {
 	fmt.Println()
 	fmt.Println("Options:")
 	fmt.Println("  --dry-run    Show what would be migrated without writing to DB")
-	fmt.Println("  --rollback   Restore JSON files from backup and delete the DB")
+	fmt.Println("  --rollback   Restore JSON files from backup and keep the DB aside")
 	fmt.Println("  --help       Show this help")
 	fmt.Println()
 	fmt.Println("Examples:")
@@ -501,20 +501,26 @@ func migrateStorageRollback(leleDir string) error {
 		return err
 	}
 	if backupDir == "" {
-		fmt.Println("No backup found. Nothing to rollback.")
-		return nil
+		return fmt.Errorf("no backup found in %s: there is nothing to restore, so %s was left untouched",
+			leleDir, storeFileName)
 	}
 
 	fmt.Printf("Restoring from: %s\n", backupDir)
 
-	if err := restoreJSONBackup(backupDir, leleDir); err != nil {
-		return err
-	}
-	if err := removeStore(leleDir); err != nil {
+	restored, err := restoreJSONBackup(backupDir, leleDir)
+	if err != nil {
 		return err
 	}
 
-	fmt.Println("\n✅ Rollback complete.")
+	kept, err := keepStoreAside(leleDir)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("\n✅ Rollback complete. %d entries restored from %s.\n", restored, filepath.Base(backupDir))
+	if len(kept) > 0 {
+		fmt.Printf("   The SQLite store was kept aside: %s\n", strings.Join(kept, ", "))
+	}
 	return nil
 }
 
@@ -537,10 +543,10 @@ func latestJSONBackup(leleDir string) (string, error) {
 	return candidates[len(candidates)-1], nil
 }
 
-func restoreJSONBackup(backupDir, leleDir string) error {
+func restoreJSONBackup(backupDir, leleDir string) (int, error) {
 	entries, err := os.ReadDir(backupDir)
 	if err != nil {
-		return fmt.Errorf("reading backup %s: %w", backupDir, err)
+		return 0, fmt.Errorf("reading backup %s: %w", backupDir, err)
 	}
 
 	type restore struct {
@@ -552,35 +558,59 @@ func restoreJSONBackup(backupDir, leleDir string) error {
 	for _, e := range entries {
 		dst := filepath.Join(leleDir, e.Name())
 		if _, err := os.Lstat(dst); err == nil {
-			return fmt.Errorf("cannot restore %s: %s already exists (stop the gateway and move it aside), nothing was restored and %s was kept",
+			return 0, fmt.Errorf("cannot restore %s: %s already exists (stop the gateway and move it aside), nothing was restored and %s was kept",
 				e.Name(), dst, storeFileName)
 		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("checking %s: %w", dst, err)
+			return 0, fmt.Errorf("checking %s: %w", dst, err)
 		}
 		plan = append(plan, restore{name: e.Name(), src: filepath.Join(backupDir, e.Name()), dst: dst})
 	}
 
+	if len(plan) == 0 {
+		return 0, fmt.Errorf("backup %s is empty: nothing would be restored, so %s was left untouched (run `lele migrate-storage` to rebuild the backup)",
+			backupDir, storeFileName)
+	}
+
 	for _, r := range plan {
 		if err := os.Rename(r.src, r.dst); err != nil {
-			return fmt.Errorf("restoring %s: %w (the backup and %s were kept)", r.name, err, storeFileName)
+			return 0, fmt.Errorf("restoring %s: %w (the backup and %s were kept)", r.name, err, storeFileName)
 		}
 		fmt.Printf("  ✓ restored %s\n", r.name)
 	}
-	return nil
+	return len(plan), nil
 }
 
 const storeFileName = "lele.db"
 
-func removeStore(leleDir string) error {
-	for _, name := range []string{storeFileName, storeFileName + "-wal", storeFileName + "-shm"} {
+func storeFileNames() []string {
+	return []string{storeFileName, storeFileName + "-wal", storeFileName + "-shm"}
+}
+
+func keepStoreAside(leleDir string) ([]string, error) {
+	stamp := time.Now().Format("20060102-150405")
+
+	var kept []string
+	for _, name := range storeFileNames() {
 		path := filepath.Join(leleDir, name)
-		if err := os.Remove(path); err != nil {
+		if _, err := os.Lstat(path); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return fmt.Errorf("deleting %s: %w (the JSON files are already restored, delete it manually)", path, err)
+			return kept, fmt.Errorf("checking %s: %w (%s)", path, err, keptNote(kept))
 		}
-		fmt.Printf("  ✓ deleted %s\n", name)
+		dst := filepath.Join(leleDir, fmt.Sprintf("%s.before-rollback-%s", name, stamp))
+		if err := os.Rename(path, dst); err != nil {
+			return kept, fmt.Errorf("moving %s aside: %w (%s)", path, err, keptNote(kept))
+		}
+		kept = append(kept, filepath.Base(dst))
+		fmt.Printf("  ✓ kept %s as %s\n", name, filepath.Base(dst))
 	}
-	return nil
+	return kept, nil
+}
+
+func keptNote(kept []string) string {
+	if len(kept) == 0 {
+		return "the restored JSON files are in place, nothing of the store was moved"
+	}
+	return "the restored JSON files are in place, already moved aside: " + strings.Join(kept, ", ")
 }
