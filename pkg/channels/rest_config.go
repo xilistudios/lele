@@ -62,6 +62,10 @@ func (n *NativeChannel) handlePutConfig(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid config payload: "+err.Error(), "body_invalid")
 		return
 	}
+	if err := replaceDocumentMaps(doc, body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid config payload: "+err.Error(), "body_invalid")
+		return
+	}
 	doc.RestoreMaskedSecrets(storedSecrets)
 
 	validationErrors := validateEditableDocument(doc)
@@ -120,6 +124,51 @@ func (n *NativeChannel) handlePutConfig(w http.ResponseWriter, r *http.Request) 
 			SecretsByPath:           meta.SecretsByPath,
 		},
 	})
+}
+
+type documentSections struct {
+	Providers json.RawMessage `json:"providers"`
+	Commands  json.RawMessage `json:"commands"`
+	Session   json.RawMessage `json:"session"`
+}
+
+func replaceDocumentMaps(doc *config.EditableDocument, body []byte) error {
+	var sections documentSections
+	if err := json.Unmarshal(body, &sections); err != nil {
+		return err
+	}
+	if len(sections.Providers) > 0 {
+		var providers config.EditableProvidersConfig
+		if err := json.Unmarshal(sections.Providers, &providers); err != nil {
+			return err
+		}
+		doc.Providers = providers
+	}
+	if len(sections.Commands) > 0 {
+		var commands map[string]config.CommandDefinition
+		if err := json.Unmarshal(sections.Commands, &commands); err != nil {
+			return err
+		}
+		doc.Commands = commands
+	}
+	if len(sections.Session) == 0 {
+		return nil
+	}
+	var session struct {
+		IdentityLinks json.RawMessage `json:"identity_links"`
+	}
+	if err := json.Unmarshal(sections.Session, &session); err != nil {
+		return err
+	}
+	if len(session.IdentityLinks) == 0 {
+		return nil
+	}
+	var links map[string][]string
+	if err := json.Unmarshal(session.IdentityLinks, &links); err != nil {
+		return err
+	}
+	doc.Session.IdentityLinks = links
+	return nil
 }
 
 func (n *NativeChannel) handleValidateConfig(w http.ResponseWriter, r *http.Request) {

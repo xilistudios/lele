@@ -385,7 +385,7 @@ const restConfigEnvDefaultFixture = `{
 
 type validationSpy struct {
 	calls int
-	seen  map[string]config.SecretValue
+	seen  config.DocumentSecrets
 }
 
 func spyOnValidation(t *testing.T) *validationSpy {
@@ -497,7 +497,7 @@ func TestPutConfig_ValidationSeesRestoredSecrets(t *testing.T) {
 		t.Fatalf("validation ran %d times, want 1", spy.calls)
 	}
 
-	token := spy.seen["channels.telegram.token"]
+	token := spy.seen.Fields["channels.telegram.token"]
 	if token.Mode != config.SecretModeEnv || token.EnvDefault == nil || *token.EnvDefault != "tg-fallback-credential" {
 		t.Fatalf("validation saw token = %#v, want the restored env fallback", token)
 	}
@@ -516,7 +516,7 @@ func TestPutConfig_ValidationSeesRestoredLiteral(t *testing.T) {
 	if spy.calls != 1 {
 		t.Fatalf("validation ran %d times, want 1", spy.calls)
 	}
-	if got := spy.seen["channels.telegram.token"].Value; got != "tg-token" {
+	if got := spy.seen.Fields["channels.telegram.token"].Value; got != "tg-token" {
 		t.Fatalf("validation saw telegram token = %q, want the restored literal", got)
 	}
 }
@@ -556,7 +556,7 @@ func TestValidateConfig_ValidationSeesRestoredSecrets(t *testing.T) {
 		t.Fatalf("validation ran %d times, want 1", spy.calls)
 	}
 
-	token := spy.seen["channels.telegram.token"]
+	token := spy.seen.Fields["channels.telegram.token"]
 	if token.Mode != config.SecretModeEnv || token.EnvDefault == nil || *token.EnvDefault != "tg-fallback-credential" {
 		t.Fatalf("validation saw token = %#v, want the restored env fallback", token)
 	}
@@ -890,5 +890,353 @@ func TestRestConfig_PutPartialPreservesUnsentSections(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+const restConfigDeletionFixture = `{
+	"agents": {
+		"defaults": {
+			"workspace": "/ws",
+			"provider": "openai",
+			"model": "gpt-4",
+			"max_tokens": 4096
+		}
+	},
+	"session": {
+		"identity_links": {
+			"alice": ["telegram:1", "discord:2"],
+			"bob": ["telegram:3"]
+		}
+	},
+	"commands": {
+		"deploy": {"template": "deploy it"},
+		"rollback": {"template": "roll back"}
+	},
+	"providers": {
+		"openai": {"type": "openai", "api_key": "sk-openai"},
+		"ollama": {"type": "ollama", "api_key": "sk-ollama", "api_base": "http://127.0.0.1:11434/v1"}
+	},
+	"future_section": {"anything": "yes"}
+}`
+
+func diskObject(t *testing.T, parent map[string]interface{}, key string) map[string]interface{} {
+	t.Helper()
+	raw, ok := parent[key]
+	if !ok {
+		return nil
+	}
+	object, ok := raw.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s is not an object: %#v", key, raw)
+	}
+	return object
+}
+
+func TestPutConfig_RemovedProviderIsDeleted(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	providers := diskObject(t, document, "providers")
+	if _, ok := providers["ollama"]; !ok {
+		t.Fatalf("GET document does not expose ollama, cannot remove it: %v", providers)
+	}
+	delete(providers, "ollama")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	savedProviders := diskObject(t, diskConfigTree(t, path), "providers")
+	if _, ok := savedProviders["ollama"]; ok {
+		t.Fatalf("removed provider ollama is still in config.json: %v", savedProviders)
+	}
+	openai := diskObject(t, savedProviders, "openai")
+	if openai["api_key"] != "sk-openai" {
+		t.Fatalf("kept provider lost its api_key: %v", openai)
+	}
+}
+
+func TestPutConfig_RemovedCommandAndIdentityLinkAreDeleted(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	delete(diskObject(t, document, "commands"), "rollback")
+	delete(diskObject(t, diskObject(t, document, "session"), "identity_links"), "bob")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := diskConfigTree(t, path)
+	commands := diskObject(t, saved, "commands")
+	if _, ok := commands["rollback"]; ok {
+		t.Fatalf("removed command rollback is still in config.json: %v", commands)
+	}
+	if _, ok := commands["deploy"]; !ok {
+		t.Fatalf("kept command deploy was dropped: %v", commands)
+	}
+	links := diskObject(t, diskObject(t, saved, "session"), "identity_links")
+	if _, ok := links["bob"]; ok {
+		t.Fatalf("removed identity link bob is still in config.json: %v", links)
+	}
+	if _, ok := links["alice"]; !ok {
+		t.Fatalf("kept identity link alice was dropped: %v", links)
+	}
+}
+
+func TestPutConfig_RemovingTheLastEntryEmptiesTheSection(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	delete(diskObject(t, document, "commands"), "deploy")
+	delete(diskObject(t, document, "commands"), "rollback")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	if commands := diskObject(t, diskConfigTree(t, path), "commands"); len(commands) != 0 {
+		t.Fatalf("commands section on disk = %v, want it emptied", commands)
+	}
+}
+
+func TestPutConfig_PreservesUnknownTopLevelSection(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	delete(diskObject(t, document, "providers"), "ollama")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := diskConfigTree(t, path)
+	future := diskObject(t, saved, "future_section")
+	if future["anything"] != "yes" {
+		t.Fatalf("unknown top-level section lost: %v", saved)
+	}
+}
+
+func TestPutConfig_MissingMapSectionKeepsStoredEntries(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	body, err := json.Marshal(ConfigUpdateRequest{
+		Config: map[string]interface{}{
+			"agents": map[string]interface{}{
+				"defaults": map[string]interface{}{"max_tokens": 2048},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal PUT body: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	nc.handlePutConfig(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := diskConfigTree(t, path)
+	if _, ok := diskObject(t, saved, "providers")["ollama"]; !ok {
+		t.Fatalf("a body without a providers section dropped the stored providers: %v", saved["providers"])
+	}
+	if _, ok := diskObject(t, saved, "commands")["deploy"]; !ok {
+		t.Fatalf("a body without a commands section dropped the stored commands: %v", saved["commands"])
+	}
+}
+
+func TestPutConfig_NullSectionClearsIt(t *testing.T) {
+	t.Run("providers", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{"providers": nil})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		saved := diskConfigTree(t, path)
+		if providers := diskObject(t, saved, "providers"); len(providers) != 0 {
+			t.Fatalf("providers: null did not clear the section: %v", providers)
+		}
+		if _, ok := diskObject(t, saved, "commands")["deploy"]; !ok {
+			t.Fatalf("clearing providers dropped the stored commands: %v", saved["commands"])
+		}
+	})
+
+	t.Run("commands", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{"commands": nil})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		saved := diskConfigTree(t, path)
+		if commands := diskObject(t, saved, "commands"); len(commands) != 0 {
+			t.Fatalf("commands: null did not clear the section: %v", commands)
+		}
+		if _, ok := diskObject(t, saved, "providers")["ollama"]; !ok {
+			t.Fatalf("clearing commands dropped the stored providers: %v", saved["providers"])
+		}
+	})
+
+	t.Run("session identity links", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{
+			"session": map[string]interface{}{"identity_links": nil},
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		links := diskObject(t, diskObject(t, diskConfigTree(t, path), "session"), "identity_links")
+		if len(links) != 0 {
+			t.Fatalf("session.identity_links: null did not clear the section: %v", links)
+		}
+	})
+
+	t.Run("null session keeps identity links", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{"session": nil})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		links := diskObject(t, diskObject(t, diskConfigTree(t, path), "session"), "identity_links")
+		if _, ok := links["alice"]; !ok {
+			t.Fatalf("session: null dropped the stored identity links: %v", links)
+		}
+		if _, ok := links["bob"]; !ok {
+			t.Fatalf("session: null dropped the stored identity links: %v", links)
+		}
+	})
+}
+
+const restConfigHeadersFixture = `{
+	"agents": {"defaults": {"workspace": "/ws", "provider": "gw", "model": "gpt-4", "max_tokens": 4096}},
+	"providers": {
+		"gw": {
+			"type": "openai",
+			"api_key": "sk-gw",
+			"api_base": "https://proxy.example/v1",
+			"headers": {
+				"Authorization": "Bearer sk-header-secret",
+				"X-Api-Key": "sk-header-2",
+				"X-Trace": "trace-1"
+			}
+		}
+	}
+}`
+
+func providerHeaders(t *testing.T, document map[string]interface{}, name string) map[string]interface{} {
+	t.Helper()
+	provider := diskObject(t, diskObject(t, document, "providers"), name)
+	if provider == nil {
+		t.Fatalf("provider %q missing from the document: %v", name, document["providers"])
+	}
+	headers := diskObject(t, provider, "headers")
+	if headers == nil {
+		t.Fatalf("provider %q has no headers: %v", name, provider)
+	}
+	return headers
+}
+
+func TestGetConfig_MasksProviderHeaders(t *testing.T) {
+	nc, _ := newRestConfigChannel(t, restConfigHeadersFixture)
+
+	document := getConfigDocument(t, nc)
+	headers := providerHeaders(t, document, "gw")
+
+	if len(headers) != 3 {
+		t.Fatalf("headers = %v, want the three header names kept", headers)
+	}
+	for name, value := range headers {
+		if value != "" {
+			t.Fatalf("header %q = %v, want it masked", name, value)
+		}
+	}
+
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("marshal GET document: %v", err)
+	}
+	for _, secret := range []string{"sk-header-secret", "sk-header-2"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("GET /config leaked the header credential %q: %s", secret, encoded)
+		}
+	}
+}
+
+func TestPutConfig_HeaderMaskedRoundTripKept(t *testing.T) {
+	const fixture = `{
+	"agents": {"defaults": {"workspace": "/ws", "provider": "gw", "model": "gpt-4", "max_tokens": 4096}},
+	"providers": {
+		"gw": {
+			"type": "openai",
+			"api_key": "sk-gw",
+			"api_base": "https://proxy.example/v1",
+			"headers": {
+				"Authorization": "Bearer sk-header-secret",
+				"x-opencode-session": "{{session}}",
+				"X-Gateway-Token": "{{ENV_LELE_REST_GW_TOKEN}}"
+			}
+		}
+	}
+}`
+	nc, path := newRestConfigChannel(t, fixture)
+
+	document := getConfigDocument(t, nc)
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := providerHeaders(t, diskConfigTree(t, path), "gw")
+	want := map[string]string{
+		"Authorization":      "Bearer sk-header-secret",
+		"x-opencode-session": "{{session}}",
+		"X-Gateway-Token":    "{{ENV_LELE_REST_GW_TOKEN}}",
+	}
+	for name, value := range want {
+		if saved[name] != value {
+			t.Fatalf("header %q on disk = %v, want %q (masked round-trip destroyed it): %v", name, saved[name], value, saved)
+		}
+	}
+}
+
+func TestPutConfig_HeaderReplacementWins(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigHeadersFixture)
+
+	document := getConfigDocument(t, nc)
+	headers := providerHeaders(t, document, "gw")
+	headers["Authorization"] = "Bearer rotated"
+	headers["X-New"] = "fresh"
+	delete(headers, "X-Trace")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := providerHeaders(t, diskConfigTree(t, path), "gw")
+	if saved["Authorization"] != "Bearer rotated" {
+		t.Fatalf("Authorization = %v, want the replacement", saved["Authorization"])
+	}
+	if saved["X-New"] != "fresh" {
+		t.Fatalf("X-New = %v, want the added header", saved["X-New"])
+	}
+	if _, ok := saved["X-Trace"]; ok {
+		t.Fatalf("X-Trace came back after the client removed it: %v", saved)
+	}
+	if saved["X-Api-Key"] != "sk-header-2" {
+		t.Fatalf("X-Api-Key = %v, want the stored value restored", saved["X-Api-Key"])
 	}
 }

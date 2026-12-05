@@ -7,6 +7,14 @@ type secretField struct {
 	secret *SecretValue
 }
 
+// DocumentSecrets is what a masked document cannot hand back: the stored value of
+// every secret-typed field, plus the stored value of every provider header, which
+// the runtime treats as a credential (Authorization, X-Api-Key, a gateway token).
+type DocumentSecrets struct {
+	Fields  map[string]SecretValue
+	Headers map[string]map[string]string
+}
+
 func (doc *EditableDocument) secretFields() []secretField {
 	return []secretField{
 		{"channels.telegram.token", &doc.Channels.Telegram.Token},
@@ -40,11 +48,24 @@ func (doc *EditableDocument) forEachSecret(fn func(path string, sv *SecretValue)
 	}
 }
 
-func (doc *EditableDocument) SecretValues() map[string]SecretValue {
-	values := make(map[string]SecretValue)
+func (doc *EditableDocument) SecretValues() DocumentSecrets {
+	values := DocumentSecrets{
+		Fields:  make(map[string]SecretValue),
+		Headers: make(map[string]map[string]string),
+	}
 	doc.forEachSecret(func(path string, sv *SecretValue) {
-		values[path] = *sv
+		values.Fields[path] = *sv
 	})
+	for name, provider := range doc.Providers {
+		if len(provider.Headers) == 0 {
+			continue
+		}
+		headers := make(map[string]string, len(provider.Headers))
+		for header, value := range provider.Headers {
+			headers[header] = value
+		}
+		values.Headers[name] = headers
+	}
 	return values
 }
 
@@ -64,12 +85,19 @@ func (doc *EditableDocument) MaskedCopy() (*EditableDocument, error) {
 		sv.HasValue = true
 		sv.Value = ""
 	})
+	for name, provider := range masked.Providers {
+		if len(provider.Headers) == 0 {
+			continue
+		}
+		provider.Headers = blankHeaderValues(provider.Headers)
+		masked.Providers[name] = provider
+	}
 	return masked, nil
 }
 
-func (doc *EditableDocument) RestoreMaskedSecrets(stored map[string]SecretValue) {
+func (doc *EditableDocument) RestoreMaskedSecrets(stored DocumentSecrets) {
 	doc.forEachSecret(func(path string, sv *SecretValue) {
-		kept, ok := stored[path]
+		kept, ok := stored.Fields[path]
 		if !ok {
 			return
 		}
@@ -82,6 +110,28 @@ func (doc *EditableDocument) RestoreMaskedSecrets(stored map[string]SecretValue)
 			sv.HasValue = true
 		}
 	})
+	for name, provider := range doc.Providers {
+		kept, ok := stored.Headers[name]
+		if !ok {
+			continue
+		}
+		for header, value := range provider.Headers {
+			if value != "" {
+				continue
+			}
+			if keptValue := kept[header]; keptValue != "" {
+				provider.Headers[header] = keptValue
+			}
+		}
+	}
+}
+
+func blankHeaderValues(headers map[string]string) map[string]string {
+	blanked := make(map[string]string, len(headers))
+	for header := range headers {
+		blanked[header] = ""
+	}
+	return blanked
 }
 
 func (doc *EditableDocument) deepCopy() (*EditableDocument, error) {

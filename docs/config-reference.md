@@ -447,7 +447,11 @@ Expansion is in-memory only. Nothing resolves a placeholder back into the file:
 load → modify → save diffs the runtime object against the file, so an untouched
 `{{ENV_…}}` / `{{SECRET:…}}` stays a placeholder on disk, and the Web UI settings
 document round-trips the reference (see `docs/client-api.md`, **Config**), never
-the resolved value.
+the resolved value. That holds for every save, including the first one over an
+empty `{}` file: a runtime persist (a `/verbose` toggle, the TUI provider editor,
+`lele auth`) writes only what changed, so a credential supplied through the
+environment or the keyring never lands in a file that did not carry it. Only a
+save that creates a missing `config.json` writes the whole runtime document.
 
 ## Environment Variables
 

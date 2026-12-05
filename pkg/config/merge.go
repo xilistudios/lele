@@ -48,9 +48,6 @@ func diffJSONAt(prefix []string, base, next map[string]interface{}) []change {
 }
 
 func mergeConfigDocument(raw map[string]json.RawMessage, base, next map[string]interface{}) (map[string]json.RawMessage, error) {
-	if len(raw) == 0 {
-		return rawDocumentFromTree(next)
-	}
 	return applyChanges(raw, pendingChanges(raw, diffJSON(base, next)))
 }
 

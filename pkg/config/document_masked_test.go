@@ -131,7 +131,7 @@ func TestForEachSecret_MatchesTheTypes(t *testing.T) {
 		if strings.Contains(path, "<") {
 			continue
 		}
-		if value, ok := doc.SecretValues()[path]; !ok || value.Mode != SecretModeLiteral {
+		if value, ok := doc.SecretValues().Fields[path]; !ok || value.Mode != SecretModeLiteral {
 			t.Fatalf("%s missing from SecretValues: %#v (ok=%v)", path, value, ok)
 		}
 	}
@@ -246,7 +246,7 @@ func TestRestoreMaskedSecrets_KeepsStoredLiteral(t *testing.T) {
 	roundTripped.RestoreMaskedSecrets(stored)
 
 	roundTripped.forEachSecret(func(path string, sv *SecretValue) {
-		want, _ := stored[path]
+		want := stored.Fields[path]
 		if sv.Mode != SecretModeLiteral || sv.Value != want.Value {
 			t.Fatalf("%s = %#v, want the stored literal %q", path, sv, want.Value)
 		}
