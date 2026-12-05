@@ -95,17 +95,21 @@ func TestUpdateJobKeepsNextRunWhenScheduleIsUnchanged(t *testing.T) {
 	cs := newUpdateTestService(t)
 	every := int64(3600_000)
 	job := addUpdateTestJob(t, cs, CronSchedule{Kind: "every", EveryMS: &every})
-	persisted := *cs.GetJob(job.ID).State.NextRunAtMS
 
+	shifted := *cs.GetJob(job.ID).State.NextRunAtMS - 60_000
 	edited := cs.GetJob(job.ID)
 	edited.Name = "renamed"
+	edited.State.NextRunAtMS = &shifted
 	if err := cs.UpdateJob(edited); err != nil {
 		t.Fatalf("UpdateJob: %v", err)
 	}
 
 	got := cs.GetJob(job.ID)
-	if got.State.NextRunAtMS == nil || *got.State.NextRunAtMS != persisted {
-		t.Errorf("NextRunAtMS = %v, want the untouched persisted value %d", got.State.NextRunAtMS, persisted)
+	if got.State.NextRunAtMS == nil {
+		t.Fatalf("NextRunAtMS = nil, want the submitted value %d kept", shifted)
+	}
+	if *got.State.NextRunAtMS != shifted {
+		t.Errorf("NextRunAtMS = %d, want the submitted value %d kept (a recompute would give now+%dms)", *got.State.NextRunAtMS, shifted, every)
 	}
 }
 
