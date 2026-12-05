@@ -370,7 +370,7 @@ func gatewayCmd() {
 		}
 	}
 
-	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", serverHost, serverPort))
+	ln, err := listenGateway(serverHost, serverPort, os.Getenv(update.RestartChildEnvKey) == "1")
 	if err != nil {
 		if desktop {
 			emitDesktopError("bind_failed", map[string]interface{}{"error": err.Error()})
@@ -820,4 +820,31 @@ func setupCronTool(executor tools.JobExecutor, al *agent.AgentLoop, msgBus *bus.
 	})
 
 	return cronService
+}
+
+func listenGateway(host string, port int, restartChild bool) (net.Listener, error) {
+	addr := fmt.Sprintf("%s:%d", host, port)
+
+	ln, err := net.Listen("tcp", addr)
+	if err == nil || !restartChild || !errors.Is(err, syscall.EADDRINUSE) {
+		return ln, err
+	}
+
+	logger.InfoCF("gateway", "Waiting for the previous instance to release the listener", map[string]interface{}{
+		"addr":    addr,
+		"timeout": instanceLockHandoffTimeout.String(),
+	})
+
+	deadline := time.Now().Add(instanceLockHandoffTimeout)
+	for {
+		time.Sleep(instanceLockHandoffPoll)
+		ln, err = net.Listen("tcp", addr)
+		if err == nil || !errors.Is(err, syscall.EADDRINUSE) {
+			return ln, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("port %s is still in use %s after the restart handoff started: %w",
+				addr, instanceLockHandoffTimeout, err)
+		}
+	}
 }
