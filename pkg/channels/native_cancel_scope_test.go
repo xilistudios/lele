@@ -12,6 +12,25 @@ type cancelScopeRecorder struct {
 	interrupted []string
 }
 
+func newCancelScopeAuth(t *testing.T, sessionKey string) (*AuthManager, string) {
+	t.Helper()
+
+	auth, err := NewAuthManager(defaultTestCfg(), t.TempDir())
+	if err != nil {
+		t.Fatalf("NewAuthManager() error = %v", err)
+	}
+	pending, err := auth.GeneratePIN("cancel-scope")
+	if err != nil {
+		t.Fatalf("GeneratePIN() error = %v", err)
+	}
+	client, _, _, err := auth.PairWithPIN(pending.PIN, "cancel-scope")
+	if err != nil {
+		t.Fatalf("PairWithPIN() error = %v", err)
+	}
+	auth.TrackSessionKey(client.ClientID, sessionKey)
+	return auth, client.ClientID
+}
+
 func (r *cancelScopeRecorder) StopAgent(sessionKey string) string {
 	r.stopped = append(r.stopped, sessionKey)
 	return "stopped"
@@ -22,19 +41,29 @@ func (r *cancelScopeRecorder) InterruptAgent(sessionKey string) string {
 	return "interrupted"
 }
 
+func (r *cancelScopeRecorder) ResolveSessionKey(sessionKey string) string {
+	return sessionKey
+}
+
 func newCancelScopeChannel(t *testing.T, sessionKey string) (*NativeChannel, *WSClient, *cancelScopeRecorder) {
 	t.Helper()
 
 	recorder := &cancelScopeRecorder{}
+	auth, clientID := newCancelScopeAuth(t, sessionKey)
+	clientInfo, ok := auth.GetClient(clientID)
+	if !ok {
+		t.Fatalf("GetClient(%q): the paired fixture client vanished", clientID)
+	}
 	client := &WSClient{
-		ID:            "cancel-scope-client",
+		ID:            clientInfo.ClientID,
 		SessionKey:    sessionKey,
-		ClientInfo:    &ClientInfo{ClientID: "cancel-scope-client"},
+		ClientInfo:    clientInfo,
 		Subscriptions: map[string]bool{},
 		SendChan:      make(chan []byte, 16),
 		done:          make(chan struct{}),
 	}
 	channel := &NativeChannel{
+		auth:      auth,
 		agentLoop: recorder,
 		wsClients: map[string]*WSClient{client.ID: client},
 	}

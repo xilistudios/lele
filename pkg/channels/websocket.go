@@ -122,6 +122,11 @@ func (n *NativeChannel) handleWebSocket(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if !n.acceptsNewClients() {
+		writeError(w, http.StatusServiceUnavailable, "native channel is not available", "channel_unavailable")
+		return
+	}
+
 	clientInfo, authenticated := n.authenticateWSToken(r, candidates)
 	if !authenticated {
 		writeError(w, http.StatusUnauthorized, "invalid token", "token_invalid")
@@ -185,7 +190,10 @@ func (n *NativeChannel) handleWebSocket(w http.ResponseWriter, r *http.Request) 
 	clientID := uuid.New().String()
 	client := newWSClient(clientID, conn, clientInfo, sessionKey)
 
-	n.addWSClient(client)
+	if !n.addWSClient(client) {
+		conn.Close()
+		return
+	}
 
 	logger.InfoCF("native", "WebSocket client connected", map[string]interface{}{
 		"client_id":   clientID,
@@ -355,6 +363,12 @@ func (n *NativeChannel) handleWSMessage(client *WSClient, msg WSMessage) {
 		return
 	}
 
+	if !n.authorizeWSEvent(client, msg.Event) {
+		n.sendError(client, "forbidden", "access denied to this session")
+		n.removeWSClient(client.ID)
+		return
+	}
+
 	eventID := msg.ID
 
 	switch msg.Event {
@@ -387,6 +401,37 @@ func (n *NativeChannel) handleWSMessage(client *WSClient, msg WSMessage) {
 	default:
 		n.sendError(client, "unknown_event", "unknown event type: "+msg.Event)
 	}
+}
+
+// wsEventsRequiringValidClient lists the inbound events that act on behalf of
+// the authenticated client. A socket authenticates once, in the handshake, so a
+// client revoked afterwards (by this process or another one) would otherwise
+// keep approving commands and driving turns until its socket happened to close.
+//
+// The check is about the client, not about the session the socket was opened
+// for: message, subscribe and typing already validate the session their payload
+// targets, and a socket that outlives the deletion of its session must still be
+// able to subscribe to the next one.
+var wsEventsRequiringValidClient = map[string]bool{
+	"message":   true,
+	"approve":   true,
+	"subscribe": true,
+	"cancel":    true,
+	"typing":    true,
+}
+
+func (n *NativeChannel) authorizeWSEvent(client *WSClient, event string) bool {
+	if !wsEventsRequiringValidClient[event] {
+		return true
+	}
+	if n.auth == nil || client == nil || client.ClientInfo == nil {
+		return false
+	}
+	// RemoveClient deletes the map entry, so a revoked client fails here even
+	// though its socket still holds a valid token. A rotated client keeps the
+	// same client ID and passes.
+	_, ok := n.auth.GetClient(client.ClientInfo.ClientID)
+	return ok
 }
 
 func (n *NativeChannel) handleWSClientMessage(client *WSClient, data json.RawMessage, eventID string) {

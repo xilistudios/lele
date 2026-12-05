@@ -266,7 +266,7 @@ func TestReconcileClientsWithStore_JSONBackendIsNoOp(t *testing.T) {
 	}
 }
 
-func TestDropWSClientsForAuth_TearsDownRevokedSessions(t *testing.T) {
+func TestDropClientsForAuth_TearsDownRevokedSessions(t *testing.T) {
 	f := newLifecycleFixture(t)
 
 	revoked := newWSClient("conn-revoked", nil, &ClientInfo{ClientID: "auth-revoked"}, "native:sess-1")
@@ -274,7 +274,7 @@ func TestDropWSClientsForAuth_TearsDownRevokedSessions(t *testing.T) {
 	f.channel.addWSClient(revoked)
 	f.channel.addWSClient(kept)
 
-	f.channel.dropWSClientsForAuth([]string{"auth-revoked", ""})
+	f.channel.dropClientsForAuth([]string{"auth-revoked", ""})
 
 	f.channel.mu.RLock()
 	_, revokedStill := f.channel.wsClients[revoked.ID]

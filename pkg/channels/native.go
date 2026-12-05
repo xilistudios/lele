@@ -44,6 +44,7 @@ type NativeChannel struct {
 	agentLoop       AgentProvidable
 	approvalManager *ApprovalManager
 	running         bool
+	stopped         bool
 	wsClients       map[string]*WSClient
 	restStreams     map[string]*restStreamSubscriber
 
@@ -76,6 +77,8 @@ type NativeChannel struct {
 
 	subagentsCacheMu sync.Mutex
 	subagentsCached  *subagentsCache
+
+	routeResolver func() *NativeChannel
 
 	mcpAuthFlows     *mcpAuthFlows
 	mcpAuthFlowsOnce sync.Once
@@ -238,6 +241,33 @@ func (n *NativeChannel) SetInboundSpooler(s InboundSpooler) {
 	n.base.SetInboundSpooler(s)
 }
 
+// adoptRuntime carries the wiring the gateway injects into a native channel
+// onto the replacement built by a config reload. Config-derived state (auth
+// store, rate limiters, skills loader, workspace) stays fresh from the new
+// configuration on purpose: only the services that are wired once at startup
+// are inherited, so a reload does not turn cron, secrets, updates, MCP reload
+// and config reload into 503s until the gateway restarts.
+func (n *NativeChannel) adoptRuntime(prev *NativeChannel) {
+	prev.mu.RLock()
+	cronService := prev.cronService
+	keyringService := prev.keyringService
+	updateService := prev.updateService
+	reloadConfig := prev.reloadConfig
+	reloadMCP := prev.reloadMCP
+	outboundFlusher := prev.outboundFlusher
+	prev.mu.RUnlock()
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.cronService = cronService
+	n.keyringService = keyringService
+	n.updateService = updateService
+	n.reloadConfig = reloadConfig
+	n.reloadMCP = reloadMCP
+	n.outboundFlusher = outboundFlusher
+}
+
 var ErrPeerNotReady = errors.New("native: no live client for peer")
 
 func (n *NativeChannel) SetOutboundFlusher(f PeerFlusher) {
@@ -293,6 +323,7 @@ func (n *NativeChannel) Start(ctx context.Context) error {
 	n.startLoop(n.loopCtx, n.runAuthRevocationReconcile)
 	startCatalogPrefetch()
 
+	n.stopped = false
 	n.running = true
 	n.base.setRunning(true)
 
@@ -354,6 +385,7 @@ func (n *NativeChannel) Stop(ctx context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
+	n.stopped = true
 	if !n.running {
 		return nil
 	}
@@ -442,13 +474,13 @@ func (n *NativeChannel) runAuthRevocationReconcile(ctx context.Context) {
 				continue
 			}
 			if len(dropped) > 0 {
-				n.dropWSClientsForAuth(dropped)
+				n.dropClientsForAuth(dropped)
 			}
 		}
 	}
 }
 
-func (n *NativeChannel) dropWSClientsForAuth(authClientIDs []string) {
+func (n *NativeChannel) dropClientsForAuth(authClientIDs []string) {
 	revoked := make(map[string]struct{}, len(authClientIDs))
 	for _, id := range authClientIDs {
 		if id != "" {
@@ -466,13 +498,26 @@ func (n *NativeChannel) dropWSClientsForAuth(authClientIDs []string) {
 		if client.ClientInfo == nil {
 			continue
 		}
-		if _, ok := revoked[client.ClientInfo.ClientID]; ok {
-			logger.InfoCF("native", "dropping WebSocket of client revoked by another process", map[string]interface{}{
-				"auth_client_id": client.ClientInfo.ClientID,
-				"conn_id":        client.ID,
-			})
-			n.abandonWSClientLocked(client)
+		if _, ok := revoked[client.ClientInfo.ClientID]; !ok {
+			continue
 		}
+		logger.InfoCF("native", "dropping WebSocket and stream of a revoked client", map[string]interface{}{
+			"auth_client_id": client.ClientInfo.ClientID,
+			"conn_id":        client.ID,
+		})
+		n.abandonWSClientLocked(client)
+	}
+
+	for id, sub := range n.restStreams {
+		if _, ok := revoked[sub.clientID]; !ok {
+			continue
+		}
+		logger.InfoCF("native", "dropping SSE stream of a revoked client", map[string]interface{}{
+			"auth_client_id": sub.clientID,
+			"stream_id":      id,
+		})
+		delete(n.restStreams, id)
+		close(sub.ch)
 	}
 }
 
@@ -492,157 +537,241 @@ func (n *NativeChannel) Send(ctx context.Context, msg bus.OutboundMessage) error
 
 func (n *NativeChannel) ConsumesEvent(string) bool { return true }
 
+type nativeRouteHandler func(*NativeChannel, http.ResponseWriter, *http.Request)
+
+type nativeLimiterPicker func(*NativeChannel) *rateLimiter
+
+const maxNativeRequestBodyBytes = 1 << 20
+
+func pickPinLimiter(n *NativeChannel) *rateLimiter     { return n.pinLimiter }
+func pickPairLimiter(n *NativeChannel) *rateLimiter    { return n.pairLimiter }
+func pickRefreshLimiter(n *NativeChannel) *rateLimiter { return n.refreshLimiter }
+func pickAPILimiter(n *NativeChannel) *rateLimiter     { return n.apiLimiter }
+
+func limitNativeRequestBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxNativeRequestBodyBytes)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// SetRouteResolver makes the handlers registered by RegisterRoutes resolve the
+// native channel through fn at request time. Manager.ReloadConfig replaces the
+// channel instance, so a mux bound to one instance would otherwise keep
+// registering WebSocket clients and SSE subscribers into a stopped channel
+// while the dispatcher fans out on its replacement.
+func (n *NativeChannel) SetRouteResolver(fn func() *NativeChannel) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.routeResolver = fn
+}
+
+func (n *NativeChannel) resolveRouteChannel() *NativeChannel {
+	n.mu.RLock()
+	resolve := n.routeResolver
+	n.mu.RUnlock()
+
+	if resolve == nil {
+		return n
+	}
+	return resolve()
+}
+
 func (n *NativeChannel) RegisterRoutes(mux *http.ServeMux) {
-	withAuth := func(h http.HandlerFunc) http.HandlerFunc {
-		return n.authMiddleware(h).ServeHTTP
+	RegisterNativeRoutes(mux, n.resolveRouteChannel)
+}
+
+// RegisterNativeRoutes binds the native API handlers to resolve, which is
+// called once per request. A nil result answers 503 instead of serving through
+// a channel the manager no longer holds.
+func RegisterNativeRoutes(mux *http.ServeMux, resolve func() *NativeChannel) {
+	rt := &nativeRouter{resolve: resolve}
+
+	mux.HandleFunc("GET /api/v1/auth/pin", rt.authedRateLimited(pickPinLimiter, (*NativeChannel).handleGetPIN))
+	mux.HandleFunc("POST /api/v1/auth/pair", rt.rateLimited(pickPairLimiter, (*NativeChannel).handlePair))
+	mux.HandleFunc("POST /api/v1/auth/refresh", rt.rateLimited(pickRefreshLimiter, (*NativeChannel).handleRefresh))
+	mux.HandleFunc("GET /api/v1/auth/status", rt.rateLimited(pickAPILimiter, (*NativeChannel).handleAuthStatus))
+	mux.HandleFunc("GET /api/v1/auth/clients", rt.authed((*NativeChannel).handleListClients))
+	mux.HandleFunc("DELETE /api/v1/auth/clients/{clientID}", rt.authed((*NativeChannel).handleRemoveClient))
+	mux.HandleFunc("POST /api/v1/auth/logout", rt.authed((*NativeChannel).handleLogout))
+
+	mux.HandleFunc("GET /api/v1/ws", rt.h((*NativeChannel).handleWebSocket))
+
+	mux.HandleFunc("POST /api/v1/chat/send", rt.authedBody((*NativeChannel).handleChatSend))
+	mux.HandleFunc("POST /api/v1/chat/send/stream", rt.authedBody((*NativeChannel).handleChatSendStream))
+	mux.HandleFunc("GET /api/v1/chat/streams/{sessionKey}", rt.authed((*NativeChannel).handleStreamStatus))
+	mux.HandleFunc("GET /api/v1/chat/streams/{sessionKey}/{messageID}", rt.authed((*NativeChannel).handleStreamState))
+	mux.HandleFunc("GET /api/v1/chat/commands", rt.authed((*NativeChannel).handleChatCommands))
+	mux.HandleFunc("GET /api/v1/chat/sessions", rt.authed((*NativeChannel).handleChatSessions))
+	mux.HandleFunc("GET /api/v1/chat/sessions/meta", rt.authed((*NativeChannel).handleChatSessionsMeta))
+	mux.HandleFunc("POST /api/v1/chat/sessions", rt.authedBody((*NativeChannel).handleCreateSession))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/{$}", rt.authed((*NativeChannel).handleChatSessionGet))
+	mux.HandleFunc("DELETE /api/v1/chat/sessions/{sessionKey}/{$}", rt.authed((*NativeChannel).handleChatSessionDelete))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/clear", rt.authed((*NativeChannel).handleChatClear))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/approve", rt.authedBody((*NativeChannel).handleChatApprove))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/history", rt.authed((*NativeChannel).handleChatHistory))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/history/{subagentId}", rt.authed((*NativeChannel).handleChatHistory))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/model", rt.authed((*NativeChannel).handleSessionModel))
+	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/model", rt.authedBody((*NativeChannel).handleSessionModel))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/folder", rt.authed((*NativeChannel).handleSessionFolder))
+	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/folder", rt.authedBody((*NativeChannel).handleSessionFolder))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/agent", rt.authed((*NativeChannel).handleSessionAgent))
+	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/agent", rt.authedBody((*NativeChannel).handleSessionAgent))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/thinking", rt.authed((*NativeChannel).handleSessionThinking))
+	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/thinking", rt.authedBody((*NativeChannel).handleSessionThinking))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/name", rt.authed((*NativeChannel).handleSessionName))
+	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/name", rt.authedBody((*NativeChannel).handleSessionName))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/context", rt.authed((*NativeChannel).handleSessionContext))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/summary", rt.authed((*NativeChannel).handleSessionSummary))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/compact", rt.authed((*NativeChannel).handleSessionCompact))
+	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/subagents", rt.authed((*NativeChannel).handleSessionSubagents))
+
+	mux.HandleFunc("GET /api/v1/agents", rt.authed((*NativeChannel).handleAgents))
+	mux.HandleFunc("GET /api/v1/agents/{agentID}", rt.authed((*NativeChannel).handleAgentInfo))
+	mux.HandleFunc("GET /api/v1/agents/{agentID}/status", rt.authed((*NativeChannel).handleAgentStatus))
+	mux.HandleFunc("GET /api/v1/agents/{agentID}/catalog", rt.authed((*NativeChannel).handleAgentCatalog))
+	mux.HandleFunc("GET /api/v1/agents/{agentID}/files", rt.authed((*NativeChannel).handleAgentFiles))
+	mux.HandleFunc("GET /api/v1/agents/{agentID}/files/{fileName}", rt.authed((*NativeChannel).handleAgentFileRead))
+	mux.HandleFunc("PUT /api/v1/agents/{agentID}/files/{fileName}", rt.authedBody((*NativeChannel).handleAgentFileSave))
+
+	mux.HandleFunc("PUT /api/v1/agents/{agentID}/skills/{name}/toggle", rt.authedBody((*NativeChannel).handleAgentSkillToggle))
+	mux.HandleFunc("DELETE /api/v1/agents/{agentID}/skills/{name}", rt.authed((*NativeChannel).handleAgentSkillRemove))
+	mux.HandleFunc("POST /api/v1/agents/{agentID}/skills/install", rt.authedBody((*NativeChannel).handleAgentSkillInstall))
+	mux.HandleFunc("POST /api/v1/agents/{agentID}/skills/install-batch", rt.authedBody((*NativeChannel).handleAgentSkillInstallBatch))
+
+	mux.HandleFunc("GET /api/v1/agents/{agentID}/commands", rt.authed((*NativeChannel).handleAgentCommands))
+	mux.HandleFunc("GET /api/v1/agents/{agentID}/commands/{name}", rt.authed((*NativeChannel).handleAgentCommandDetail))
+	mux.HandleFunc("POST /api/v1/agents/{agentID}/commands", rt.authedBody((*NativeChannel).handleAgentCommandCreate))
+	mux.HandleFunc("PUT /api/v1/agents/{agentID}/commands/{name}", rt.authedBody((*NativeChannel).handleAgentCommandUpdate))
+	mux.HandleFunc("DELETE /api/v1/agents/{agentID}/commands/{name}", rt.authed((*NativeChannel).handleAgentCommandDelete))
+
+	mux.HandleFunc("GET /api/v1/config", rt.authed((*NativeChannel).handleGetConfig))
+	mux.HandleFunc("PUT /api/v1/config", rt.authedBody((*NativeChannel).handlePutConfig))
+	mux.HandleFunc("POST /api/v1/config/validate", rt.authedBody((*NativeChannel).handleValidateConfig))
+
+	mux.HandleFunc("GET /api/v1/system/version", rt.authed((*NativeChannel).handleSystemVersion))
+	mux.HandleFunc("GET /api/v1/system/updates/check", rt.authedRateLimited(pickAPILimiter, (*NativeChannel).handleUpdatesCheck))
+	mux.HandleFunc("POST /api/v1/system/updates/apply", rt.authedBody((*NativeChannel).handleUpdatesApply))
+	mux.HandleFunc("GET /api/v1/system/updates/status", rt.authed((*NativeChannel).handleUpdatesStatus))
+	mux.HandleFunc("POST /api/v1/system/updates/rollback", rt.authed((*NativeChannel).handleUpdatesRollback))
+	mux.HandleFunc("POST /api/v1/system/restart", rt.authed((*NativeChannel).handleSystemRestart))
+
+	mux.HandleFunc("GET /api/v1/tools", rt.authed((*NativeChannel).handleTools))
+	mux.HandleFunc("GET /api/v1/models", rt.authed((*NativeChannel).handleModels))
+	mux.HandleFunc("GET /api/v1/providers/{name}/models", rt.authed((*NativeChannel).handleProviderModels))
+
+	mux.HandleFunc("GET /api/v1/catalog/providers", rt.authed((*NativeChannel).handleCatalogProviders))
+	mux.HandleFunc("GET /api/v1/catalog/models", rt.authed((*NativeChannel).handleCatalogModels))
+	mux.HandleFunc("POST /api/v1/catalog/prefetch", rt.authedBody((*NativeChannel).handleCatalogPrefetch))
+
+	mux.HandleFunc("GET /api/v1/skills", rt.authed((*NativeChannel).handleSkills))
+	mux.HandleFunc("POST /api/v1/skills", rt.authedBody((*NativeChannel).handleSkillInstall))
+	mux.HandleFunc("GET /api/v1/skills/available", rt.authed((*NativeChannel).handleSkillsAvailable))
+	mux.HandleFunc("DELETE /api/v1/skills/{name}", rt.authed((*NativeChannel).handleSkillRemove))
+	mux.HandleFunc("POST /api/v1/skills/scan", rt.authedBody((*NativeChannel).handleSkillScan))
+	mux.HandleFunc("POST /api/v1/skills/install-batch", rt.authedBody((*NativeChannel).handleSkillInstallBatch))
+	mux.HandleFunc("PUT /api/v1/skills/{name}/toggle", rt.authedBody((*NativeChannel).handleSkillToggle))
+	mux.HandleFunc("GET /api/v1/skills/workspace-config", rt.authed((*NativeChannel).handleSkillWorkspaceConfig))
+
+	mux.HandleFunc("GET /api/v1/mcp", rt.authed((*NativeChannel).handleMCPInventory))
+	mux.HandleFunc("GET /api/v1/mcp/{layer}/{doc}", rt.authed((*NativeChannel).handleMCPRawDoc))
+	mux.HandleFunc("PUT /api/v1/mcp/{layer}/raw", rt.authedBody((*NativeChannel).handleMCPRawPut))
+	mux.HandleFunc("PUT /api/v1/mcp/{layer}/servers/{name}/toggle", rt.authedBody((*NativeChannel).handleMCPToggle))
+	mux.HandleFunc("POST /api/v1/mcp/validate", rt.authedBody((*NativeChannel).handleMCPValidate))
+
+	mux.HandleFunc("POST /api/v1/mcp/servers/{name}/auth", rt.authedBody((*NativeChannel).handleMCPAuthStart))
+	mux.HandleFunc("DELETE /api/v1/mcp/servers/{name}/auth", rt.authed((*NativeChannel).handleMCPAuthLogout))
+	mux.HandleFunc("GET /api/v1/mcp/auth/{flow_id}", rt.authed((*NativeChannel).handleMCPAuthStatus))
+	mux.HandleFunc("POST /api/v1/mcp/auth/{flow_id}/complete", rt.authedBody((*NativeChannel).handleMCPAuthComplete))
+	mux.HandleFunc("DELETE /api/v1/mcp/auth/{flow_id}", rt.authed((*NativeChannel).handleMCPAuthCancel))
+	mux.HandleFunc("GET /api/v1/status", rt.authed((*NativeChannel).handleStatus))
+	mux.HandleFunc("GET /api/v1/channels", rt.authed((*NativeChannel).handleChannels))
+	mux.HandleFunc("GET /api/v1/logs", rt.authed((*NativeChannel).handleLogs))
+	mux.HandleFunc("GET /api/v1/logs/dates", rt.authed((*NativeChannel).handleLogsDates))
+
+	mux.HandleFunc("GET /api/v1/background-exec", rt.authed((*NativeChannel).handleBackgroundExecs))
+	mux.HandleFunc("GET /api/v1/background-exec/{id}/output", rt.authed((*NativeChannel).handleBackgroundExecOutput))
+	mux.HandleFunc("POST /api/v1/background-exec/{id}/stop", rt.authed((*NativeChannel).handleBackgroundExecStop))
+	mux.HandleFunc("GET /api/v1/background-exec/{id}/stream", rt.authed((*NativeChannel).handleBackgroundExecStream))
+
+	mux.HandleFunc("GET /api/v1/cron", rt.authed((*NativeChannel).handleCronList))
+	mux.HandleFunc("POST /api/v1/cron", rt.authedBody((*NativeChannel).handleCronCreate))
+	mux.HandleFunc("GET /api/v1/cron/{id}", rt.authed((*NativeChannel).handleCronGet))
+	mux.HandleFunc("PUT /api/v1/cron/{id}", rt.authedBody((*NativeChannel).handleCronUpdate))
+	mux.HandleFunc("DELETE /api/v1/cron/{id}", rt.authed((*NativeChannel).handleCronDelete))
+	mux.HandleFunc("POST /api/v1/cron/{id}/enable", rt.authed((*NativeChannel).handleCronEnable))
+	mux.HandleFunc("POST /api/v1/cron/{id}/disable", rt.authed((*NativeChannel).handleCronDisable))
+	mux.HandleFunc("POST /api/v1/cron/{id}/run", rt.authed((*NativeChannel).handleCronRun))
+
+	mux.HandleFunc("GET /api/v1/secrets", rt.authed((*NativeChannel).handleSecretsList))
+	mux.HandleFunc("POST /api/v1/secrets", rt.authedBody((*NativeChannel).handleSecretCreate))
+	mux.HandleFunc("PUT /api/v1/secrets/{name}", rt.authedBody((*NativeChannel).handleSecretUpdate))
+	mux.HandleFunc("GET /api/v1/secrets/status", rt.authed((*NativeChannel).handleSecretsStatus))
+	mux.HandleFunc("GET /api/v1/secrets/audit", rt.authed((*NativeChannel).handleSecretsAudit))
+	mux.HandleFunc("GET /api/v1/secrets/{name}", rt.authed((*NativeChannel).handleSecretGet))
+	mux.HandleFunc("DELETE /api/v1/secrets/{name}", rt.authed((*NativeChannel).handleSecretDelete))
+
+	mux.HandleFunc("POST /api/v1/files/upload", rt.authed((*NativeChannel).handleFileUpload))
+	mux.HandleFunc("GET /api/v1/files/view", rt.h((*NativeChannel).handleFileView))
+	mux.HandleFunc("GET /api/v1/files/view-secure", rt.authed((*NativeChannel).handleFileViewSecure))
+
+	mux.HandleFunc("GET /api/v1/fs/list", rt.authed((*NativeChannel).handleFsList))
+
+	mux.HandleFunc("GET /api/v1/locales", rt.authed((*NativeChannel).handleLocalesList))
+	mux.HandleFunc("POST /api/v1/locales/refresh", rt.authed((*NativeChannel).handleLocalesRefresh))
+	mux.HandleFunc("GET /api/v1/locales/{code}", rt.authed((*NativeChannel).handleLocaleGet))
+	mux.HandleFunc("POST /api/v1/locales/{code}/install", rt.authedRateLimited(pickAPILimiter, (*NativeChannel).handleLocaleInstall))
+	mux.HandleFunc("DELETE /api/v1/locales/{code}", rt.authed((*NativeChannel).handleLocaleUninstall))
+
+}
+
+type nativeRouter struct {
+	resolve func() *NativeChannel
+}
+
+func (rt *nativeRouter) dispatch(build nativeRouteHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := rt.resolve()
+		if n == nil {
+			writeError(w, http.StatusServiceUnavailable, "native channel is not available", "channel_unavailable")
+			return
+		}
+		build(n, w, r)
 	}
+}
 
-	withBodyLimit := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-			next.ServeHTTP(w, r)
-		})
-	}
+func (rt *nativeRouter) h(build nativeRouteHandler) http.HandlerFunc {
+	return rt.dispatch(build)
+}
 
-	applyBodyLimit := func(h http.HandlerFunc) http.HandlerFunc {
-		return withBodyLimit(h).ServeHTTP
-	}
+func (rt *nativeRouter) authed(build nativeRouteHandler) http.HandlerFunc {
+	return rt.dispatch(func(n *NativeChannel, w http.ResponseWriter, r *http.Request) {
+		n.authMiddleware(nativeHandler(build, n)).ServeHTTP(w, r)
+	})
+}
 
-	mux.HandleFunc("GET /api/v1/auth/pin", n.rateLimitMiddleware(n.pinLimiter, withAuth(n.handleGetPIN)).ServeHTTP)
-	mux.HandleFunc("POST /api/v1/auth/pair", n.rateLimitMiddleware(n.pairLimiter, http.HandlerFunc(n.handlePair)).ServeHTTP)
-	mux.HandleFunc("POST /api/v1/auth/refresh", n.rateLimitMiddleware(n.refreshLimiter, http.HandlerFunc(n.handleRefresh)).ServeHTTP)
-	mux.HandleFunc("GET /api/v1/auth/status", n.rateLimitMiddleware(n.apiLimiter, http.HandlerFunc(n.handleAuthStatus)).ServeHTTP)
-	mux.HandleFunc("GET /api/v1/auth/clients", withAuth(n.handleListClients))
-	mux.HandleFunc("DELETE /api/v1/auth/clients/{clientID}", withAuth(n.handleRemoveClient))
-	mux.HandleFunc("POST /api/v1/auth/logout", withAuth(n.handleLogout))
+func (rt *nativeRouter) authedBody(build nativeRouteHandler) http.HandlerFunc {
+	return rt.dispatch(func(n *NativeChannel, w http.ResponseWriter, r *http.Request) {
+		limitNativeRequestBody(n.authMiddleware(nativeHandler(build, n))).ServeHTTP(w, r)
+	})
+}
 
-	mux.HandleFunc("GET /api/v1/ws", n.handleWebSocket)
+func (rt *nativeRouter) rateLimited(pick nativeLimiterPicker, build nativeRouteHandler) http.HandlerFunc {
+	return rt.dispatch(func(n *NativeChannel, w http.ResponseWriter, r *http.Request) {
+		n.rateLimitMiddleware(pick(n), nativeHandler(build, n)).ServeHTTP(w, r)
+	})
+}
 
-	mux.HandleFunc("POST /api/v1/chat/send", withAuth(applyBodyLimit(n.handleChatSend)))
-	mux.HandleFunc("POST /api/v1/chat/send/stream", withAuth(applyBodyLimit(n.handleChatSendStream)))
-	mux.HandleFunc("GET /api/v1/chat/streams/{sessionKey}", withAuth(n.handleStreamStatus))
-	mux.HandleFunc("GET /api/v1/chat/streams/{sessionKey}/{messageID}", withAuth(n.handleStreamState))
-	mux.HandleFunc("GET /api/v1/chat/commands", withAuth(n.handleChatCommands))
-	mux.HandleFunc("GET /api/v1/chat/sessions", withAuth(n.handleChatSessions))
-	mux.HandleFunc("GET /api/v1/chat/sessions/meta", withAuth(n.handleChatSessionsMeta))
-	mux.HandleFunc("POST /api/v1/chat/sessions", withAuth(applyBodyLimit(n.handleCreateSession)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/{$}", withAuth(n.handleChatSessionGet))
-	mux.HandleFunc("DELETE /api/v1/chat/sessions/{sessionKey}/{$}", withAuth(n.handleChatSessionDelete))
-	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/clear", withAuth(n.handleChatClear))
-	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/approve", withAuth(applyBodyLimit(n.handleChatApprove)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/history", withAuth(n.handleChatHistory))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/history/{subagentId}", withAuth(n.handleChatHistory))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/model", withAuth(n.handleSessionModel))
-	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/model", withAuth(applyBodyLimit(n.handleSessionModel)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/folder", withAuth(n.handleSessionFolder))
-	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/folder", withAuth(applyBodyLimit(n.handleSessionFolder)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/agent", withAuth(n.handleSessionAgent))
-	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/agent", withAuth(applyBodyLimit(n.handleSessionAgent)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/thinking", withAuth(n.handleSessionThinking))
-	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/thinking", withAuth(applyBodyLimit(n.handleSessionThinking)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/name", withAuth(n.handleSessionName))
-	mux.HandleFunc("PATCH /api/v1/chat/sessions/{sessionKey}/name", withAuth(applyBodyLimit(n.handleSessionName)))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/context", withAuth(n.handleSessionContext))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/summary", withAuth(n.handleSessionSummary))
-	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/compact", withAuth(n.handleSessionCompact))
-	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/subagents", withAuth(n.handleSessionSubagents))
+func (rt *nativeRouter) authedRateLimited(pick nativeLimiterPicker, build nativeRouteHandler) http.HandlerFunc {
+	return rt.dispatch(func(n *NativeChannel, w http.ResponseWriter, r *http.Request) {
+		n.rateLimitMiddleware(pick(n), n.authMiddleware(nativeHandler(build, n))).ServeHTTP(w, r)
+	})
+}
 
-	mux.HandleFunc("GET /api/v1/agents", withAuth(n.handleAgents))
-	mux.HandleFunc("GET /api/v1/agents/{agentID}", withAuth(n.handleAgentInfo))
-	mux.HandleFunc("GET /api/v1/agents/{agentID}/status", withAuth(n.handleAgentStatus))
-	mux.HandleFunc("GET /api/v1/agents/{agentID}/catalog", withAuth(n.handleAgentCatalog))
-	mux.HandleFunc("GET /api/v1/agents/{agentID}/files", withAuth(n.handleAgentFiles))
-	mux.HandleFunc("GET /api/v1/agents/{agentID}/files/{fileName}", withAuth(n.handleAgentFileRead))
-	mux.HandleFunc("PUT /api/v1/agents/{agentID}/files/{fileName}", withAuth(applyBodyLimit(n.handleAgentFileSave)))
-
-	mux.HandleFunc("PUT /api/v1/agents/{agentID}/skills/{name}/toggle", withAuth(applyBodyLimit(n.handleAgentSkillToggle)))
-	mux.HandleFunc("DELETE /api/v1/agents/{agentID}/skills/{name}", withAuth(n.handleAgentSkillRemove))
-	mux.HandleFunc("POST /api/v1/agents/{agentID}/skills/install", withAuth(applyBodyLimit(n.handleAgentSkillInstall)))
-	mux.HandleFunc("POST /api/v1/agents/{agentID}/skills/install-batch", withAuth(applyBodyLimit(n.handleAgentSkillInstallBatch)))
-
-	mux.HandleFunc("GET /api/v1/agents/{agentID}/commands", withAuth(n.handleAgentCommands))
-	mux.HandleFunc("GET /api/v1/agents/{agentID}/commands/{name}", withAuth(n.handleAgentCommandDetail))
-	mux.HandleFunc("POST /api/v1/agents/{agentID}/commands", withAuth(applyBodyLimit(n.handleAgentCommandCreate)))
-	mux.HandleFunc("PUT /api/v1/agents/{agentID}/commands/{name}", withAuth(applyBodyLimit(n.handleAgentCommandUpdate)))
-	mux.HandleFunc("DELETE /api/v1/agents/{agentID}/commands/{name}", withAuth(n.handleAgentCommandDelete))
-
-	mux.HandleFunc("GET /api/v1/config", withAuth(n.handleGetConfig))
-	mux.HandleFunc("PUT /api/v1/config", withAuth(applyBodyLimit(n.handlePutConfig)))
-	mux.HandleFunc("POST /api/v1/config/validate", withAuth(applyBodyLimit(n.handleValidateConfig)))
-
-	mux.HandleFunc("GET /api/v1/system/version", withAuth(n.handleSystemVersion))
-	mux.HandleFunc("GET /api/v1/system/updates/check", n.rateLimitMiddleware(n.apiLimiter, withAuth(n.handleUpdatesCheck)).ServeHTTP)
-	mux.HandleFunc("POST /api/v1/system/updates/apply", withAuth(applyBodyLimit(n.handleUpdatesApply)))
-	mux.HandleFunc("GET /api/v1/system/updates/status", withAuth(n.handleUpdatesStatus))
-	mux.HandleFunc("POST /api/v1/system/updates/rollback", withAuth(n.handleUpdatesRollback))
-	mux.HandleFunc("POST /api/v1/system/restart", withAuth(n.handleSystemRestart))
-
-	mux.HandleFunc("GET /api/v1/tools", withAuth(n.handleTools))
-	mux.HandleFunc("GET /api/v1/models", withAuth(n.handleModels))
-	mux.HandleFunc("GET /api/v1/providers/{name}/models", withAuth(n.handleProviderModels))
-
-	mux.HandleFunc("GET /api/v1/catalog/providers", withAuth(n.handleCatalogProviders))
-	mux.HandleFunc("GET /api/v1/catalog/models", withAuth(n.handleCatalogModels))
-	mux.HandleFunc("POST /api/v1/catalog/prefetch", withAuth(applyBodyLimit(n.handleCatalogPrefetch)))
-
-	mux.HandleFunc("GET /api/v1/skills", withAuth(n.handleSkills))
-	mux.HandleFunc("POST /api/v1/skills", withAuth(applyBodyLimit(n.handleSkillInstall)))
-	mux.HandleFunc("GET /api/v1/skills/available", withAuth(n.handleSkillsAvailable))
-	mux.HandleFunc("DELETE /api/v1/skills/{name}", withAuth(n.handleSkillRemove))
-	mux.HandleFunc("POST /api/v1/skills/scan", withAuth(applyBodyLimit(n.handleSkillScan)))
-	mux.HandleFunc("POST /api/v1/skills/install-batch", withAuth(applyBodyLimit(n.handleSkillInstallBatch)))
-	mux.HandleFunc("PUT /api/v1/skills/{name}/toggle", withAuth(applyBodyLimit(n.handleSkillToggle)))
-	mux.HandleFunc("GET /api/v1/skills/workspace-config", withAuth(n.handleSkillWorkspaceConfig))
-
-	mux.HandleFunc("GET /api/v1/mcp", withAuth(n.handleMCPInventory))
-	mux.HandleFunc("GET /api/v1/mcp/{layer}/{doc}", withAuth(n.handleMCPRawDoc))
-	mux.HandleFunc("PUT /api/v1/mcp/{layer}/raw", withAuth(applyBodyLimit(n.handleMCPRawPut)))
-	mux.HandleFunc("PUT /api/v1/mcp/{layer}/servers/{name}/toggle", withAuth(applyBodyLimit(n.handleMCPToggle)))
-	mux.HandleFunc("POST /api/v1/mcp/validate", withAuth(applyBodyLimit(n.handleMCPValidate)))
-
-	mux.HandleFunc("POST /api/v1/mcp/servers/{name}/auth", withAuth(applyBodyLimit(n.handleMCPAuthStart)))
-	mux.HandleFunc("DELETE /api/v1/mcp/servers/{name}/auth", withAuth(n.handleMCPAuthLogout))
-	mux.HandleFunc("GET /api/v1/mcp/auth/{flow_id}", withAuth(n.handleMCPAuthStatus))
-	mux.HandleFunc("POST /api/v1/mcp/auth/{flow_id}/complete", withAuth(applyBodyLimit(n.handleMCPAuthComplete)))
-	mux.HandleFunc("DELETE /api/v1/mcp/auth/{flow_id}", withAuth(n.handleMCPAuthCancel))
-	mux.HandleFunc("GET /api/v1/status", withAuth(n.handleStatus))
-	mux.HandleFunc("GET /api/v1/channels", withAuth(n.handleChannels))
-	mux.HandleFunc("GET /api/v1/logs", withAuth(n.handleLogs))
-	mux.HandleFunc("GET /api/v1/logs/dates", withAuth(n.handleLogsDates))
-
-	mux.HandleFunc("GET /api/v1/background-exec", withAuth(n.handleBackgroundExecs))
-	mux.HandleFunc("GET /api/v1/background-exec/{id}/output", withAuth(n.handleBackgroundExecOutput))
-	mux.HandleFunc("POST /api/v1/background-exec/{id}/stop", withAuth(n.handleBackgroundExecStop))
-	mux.HandleFunc("GET /api/v1/background-exec/{id}/stream", withAuth(n.handleBackgroundExecStream))
-
-	mux.HandleFunc("GET /api/v1/cron", withAuth(n.handleCronList))
-	mux.HandleFunc("POST /api/v1/cron", withAuth(applyBodyLimit(n.handleCronCreate)))
-	mux.HandleFunc("GET /api/v1/cron/{id}", withAuth(n.handleCronGet))
-	mux.HandleFunc("PUT /api/v1/cron/{id}", withAuth(applyBodyLimit(n.handleCronUpdate)))
-	mux.HandleFunc("DELETE /api/v1/cron/{id}", withAuth(n.handleCronDelete))
-	mux.HandleFunc("POST /api/v1/cron/{id}/enable", withAuth(n.handleCronEnable))
-	mux.HandleFunc("POST /api/v1/cron/{id}/disable", withAuth(n.handleCronDisable))
-	mux.HandleFunc("POST /api/v1/cron/{id}/run", withAuth(n.handleCronRun))
-
-	mux.HandleFunc("GET /api/v1/secrets", withAuth(n.handleSecretsList))
-	mux.HandleFunc("POST /api/v1/secrets", withAuth(applyBodyLimit(n.handleSecretCreate)))
-	mux.HandleFunc("PUT /api/v1/secrets/{name}", withAuth(applyBodyLimit(n.handleSecretUpdate)))
-	mux.HandleFunc("GET /api/v1/secrets/status", withAuth(n.handleSecretsStatus))
-	mux.HandleFunc("GET /api/v1/secrets/audit", withAuth(n.handleSecretsAudit))
-	mux.HandleFunc("GET /api/v1/secrets/{name}", withAuth(n.handleSecretGet))
-	mux.HandleFunc("DELETE /api/v1/secrets/{name}", withAuth(n.handleSecretDelete))
-
-	mux.HandleFunc("POST /api/v1/files/upload", withAuth(n.handleFileUpload))
-	mux.HandleFunc("GET /api/v1/files/view", n.handleFileView)
-	mux.HandleFunc("GET /api/v1/files/view-secure", withAuth(n.handleFileViewSecure))
-
-	mux.HandleFunc("GET /api/v1/fs/list", withAuth(n.handleFsList))
-
-	mux.HandleFunc("GET /api/v1/locales", withAuth(n.handleLocalesList))
-	mux.HandleFunc("POST /api/v1/locales/refresh", withAuth(n.handleLocalesRefresh))
-	mux.HandleFunc("GET /api/v1/locales/{code}", withAuth(n.handleLocaleGet))
-	mux.HandleFunc("POST /api/v1/locales/{code}/install", n.rateLimitMiddleware(n.apiLimiter, withAuth(n.handleLocaleInstall)).ServeHTTP)
-	mux.HandleFunc("DELETE /api/v1/locales/{code}", withAuth(n.handleLocaleUninstall))
+func nativeHandler(build nativeRouteHandler, n *NativeChannel) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		build(n, w, r)
+	})
 }
 
 func (n *NativeChannel) isOriginAllowed(origin string) bool {
@@ -975,10 +1104,31 @@ const (
 	wsMaxPendingMsgs  = 512
 )
 
-func (n *NativeChannel) addWSClient(client *WSClient) {
+// addWSClient registers a socket with this instance and reports whether the
+// instance took it. Stop closes the client map exactly once, so a socket added
+// after that has nothing that would ever deliver to it and nothing that would
+// close it: its own write loop keeps answering pings, which looks healthy to the
+// client while it receives nothing. A handshake that started before a reload
+// resolved the old instance and lands here after its Stop; refusing the
+// registration makes the client reconnect, which resolves the live instance.
+func (n *NativeChannel) addWSClient(client *WSClient) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+
+	if n.stopped {
+		return false
+	}
 	n.wsClients[client.ID] = client
+	return true
+}
+
+// acceptsNewClients reports whether this instance can still take WebSocket
+// clients and SSE subscribers, so a route resolved during a reload answers 503
+// instead of registering into a channel whose Stop already ran.
+func (n *NativeChannel) acceptsNewClients() bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return !n.stopped
 }
 
 func closeDoneChan(ch chan struct{}) {
@@ -1309,6 +1459,10 @@ func (n *NativeChannel) processAttachments(paths []string, sessionKey string) []
 const maxSubagentOwnershipDepth = 8
 
 func (n *NativeChannel) validateSessionOwnership(clientID, sessionKey string) bool {
+	if n.auth == nil {
+		return false
+	}
+
 	client, ok := n.auth.GetClient(clientID)
 	if !ok {
 		return false

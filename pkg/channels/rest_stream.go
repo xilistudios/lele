@@ -25,26 +25,35 @@ type restStreamEvent struct {
 
 type restStreamSubscriber struct {
 	id         string
+	clientID   string
 	sessionKey string
 	messageID  string
 	ch         chan restStreamEvent
 }
 
-func (n *NativeChannel) registerRESTStreamSubscriber(sessionKey, messageID string) *restStreamSubscriber {
+// registerRESTStreamSubscriber subscribes to one session's events and returns
+// nil when the instance has already been stopped: the fan-out of a stopped
+// channel never sees the subscriber, so the stream would hang until its
+// deadline instead of failing fast with a 503.
+func (n *NativeChannel) registerRESTStreamSubscriber(clientID, sessionKey, messageID string) *restStreamSubscriber {
 	sub := &restStreamSubscriber{
 		id:         uuid.New().String(),
+		clientID:   clientID,
 		sessionKey: sessionKey,
 		messageID:  messageID,
 		ch:         make(chan restStreamEvent, 512),
 	}
 
 	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if n.stopped {
+		return nil
+	}
 	if n.restStreams == nil {
 		n.restStreams = make(map[string]*restStreamSubscriber)
 	}
 	n.restStreams[sub.id] = sub
-	n.mu.Unlock()
-
 	return sub
 }
 
@@ -66,9 +75,11 @@ func (n *NativeChannel) emitNativeEvent(sessionKey, event string, data interface
 }
 
 func (n *NativeChannel) fanoutRESTStream(sessionKey, event string, data interface{}, messageID string) {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
+	evt := restStreamEvent{event: event, data: data}
+	terminal := restStreamTerminalEvents[event]
 
+	n.mu.RLock()
+	var overflowed []string
 	for _, sub := range n.restStreams {
 		if !sessionKeyMatches(sub.sessionKey, sessionKey) {
 			continue
@@ -77,10 +88,57 @@ func (n *NativeChannel) fanoutRESTStream(sessionKey, event string, data interfac
 			continue
 		}
 
-		select {
-		case sub.ch <- restStreamEvent{event: event, data: data}:
-		default:
+		if enqueueRESTStreamEvent(sub, evt) || !terminal {
+			continue
 		}
+		overflowed = append(overflowed, sub.id)
+	}
+	n.mu.RUnlock()
+
+	for _, id := range overflowed {
+		logger.WarnCF("native", "closing SSE stream that cannot keep up with terminal events", map[string]interface{}{
+			"stream_id": id,
+		})
+		n.unregisterRESTStreamSubscriber(id)
+	}
+}
+
+// restStreamTerminalEvents are the events that end or complete a turn. Losing
+// one leaves the reader waiting for the stream deadline and reporting a timeout
+// although the turn finished, so they are never dropped silently.
+var restStreamTerminalEvents = map[string]bool{
+	"message.complete": true,
+	"history.updated":  true,
+	"error":            true,
+	"cancel.ack":       true,
+}
+
+// enqueueRESTStreamEvent hands an event to a subscriber without blocking the
+// dispatcher. Stream chunks are dropped when the subscriber is behind: the
+// buffer stays bounded and the next chunk carries the following content. A
+// terminal event evicts the oldest buffered chunk to make room instead.
+func enqueueRESTStreamEvent(sub *restStreamSubscriber, evt restStreamEvent) bool {
+	select {
+	case sub.ch <- evt:
+		return true
+	default:
+	}
+
+	if !restStreamTerminalEvents[evt.event] {
+		return false
+	}
+
+	select {
+	case <-sub.ch:
+	default:
+		return false
+	}
+
+	select {
+	case sub.ch <- evt:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -143,7 +201,11 @@ func (n *NativeChannel) handleChatSendStream(w http.ResponseWriter, r *http.Requ
 		ackSessionKey = n.agentLoop.ResolveSessionKey(sessionKey)
 	}
 
-	sub := n.registerRESTStreamSubscriber(ackSessionKey, messageID)
+	sub := n.registerRESTStreamSubscriber(clientID, ackSessionKey, messageID)
+	if sub == nil {
+		writeError(w, http.StatusServiceUnavailable, "native channel is not available", "channel_unavailable")
+		return
+	}
 	defer n.unregisterRESTStreamSubscriber(sub.id)
 
 	attachments := n.processAttachments(req.Attachments, sessionKey)

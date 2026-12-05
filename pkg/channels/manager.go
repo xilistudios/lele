@@ -11,6 +11,7 @@ import (
 	"github.com/xilistudios/lele/pkg/constants"
 	"github.com/xilistudios/lele/pkg/logger"
 	"github.com/xilistudios/lele/pkg/store"
+	"github.com/xilistudios/lele/pkg/voice"
 )
 
 type Manager struct {
@@ -28,6 +29,8 @@ type Manager struct {
 
 	nativeClientRepo *store.NativeClientRepo
 	inboundSpooler   InboundSpooler
+	telegramKVRepo   *store.KVRepo
+	transcriber      *voice.GroqTranscriber
 
 	nativeStoreUnavailable error
 
@@ -193,6 +196,7 @@ func (m *Manager) initChannels() error {
 				"error": err.Error(),
 			})
 		} else {
+			native.SetRouteResolver(m.CurrentNativeChannel)
 			m.channels["native"] = native
 			m.dispatchQueues["native"] = make(chan bus.OutboundMessage, 200)
 		}
@@ -244,6 +248,7 @@ func (m *Manager) ReloadConfig(cfg *config.Config) error {
 	m.mu.Lock()
 	ctx := m.runCtx
 	oldChannels := m.channels
+	prevNative, _ := oldChannels[ChannelName].(*NativeChannel)
 	oldDispatch := m.dispatchTask
 	m.config = cfg
 	m.channels = make(map[string]Channel)
@@ -267,6 +272,17 @@ func (m *Manager) ReloadConfig(cfg *config.Config) error {
 		m.mu.Unlock()
 		return err
 	}
+	if prevNative != nil {
+		if nc := m.nativeChannelLocked(); nc != nil {
+			nc.adoptRuntime(prevNative)
+		}
+	}
+	if m.telegramKVRepo != nil {
+		if tgc := m.telegramChannelLocked(); tgc != nil {
+			tgc.SetKVRepo(m.telegramKVRepo)
+		}
+	}
+	m.applyTranscriberLocked(m.transcriber)
 	if m.nativeClientRepo != nil {
 		if ch, ok := m.channels["native"]; ok {
 			if nc, ok := ch.(*NativeChannel); ok {
@@ -453,6 +469,28 @@ func (m *Manager) GetChannel(name string) (Channel, bool) {
 	return channel, ok
 }
 
+// CurrentNativeChannel returns the native channel the manager holds right now,
+// which is the instance the outbound dispatcher resolves. RegisterRoutes
+// handlers resolve through it on every request, so a config reload cannot split
+// the HTTP routes from the dispatcher.
+func (m *Manager) CurrentNativeChannel() *NativeChannel {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.nativeChannelLocked()
+}
+
+func (m *Manager) nativeChannelLocked() *NativeChannel {
+	ch, ok := m.channels[ChannelName]
+	if !ok {
+		return nil
+	}
+	nc, ok := ch.(*NativeChannel)
+	if !ok {
+		return nil
+	}
+	return nc
+}
+
 func (m *Manager) SetOutboundSpooler(s OutboundCompleter, f PeerFlusher) {
 	m.mu.Lock()
 	m.outboundSpooler = s
@@ -552,6 +590,60 @@ func (m *Manager) SetNativeClientStore(repo *store.NativeClientRepo) {
 			nc.auth.SetStore(repo)
 		}
 	}
+}
+
+// SetTelegramKVRepo stores the KV table used for the Telegram update offset and
+// wires it into the current channel. ReloadConfig re-applies it to the
+// replacement channel: with a KV repo the offset is persisted only there, so a
+// channel built without it starts long polling again at offset 1.
+func (m *Manager) SetTelegramKVRepo(repo *store.KVRepo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.telegramKVRepo = repo
+
+	if tgc := m.telegramChannelLocked(); tgc != nil {
+		tgc.SetKVRepo(repo)
+	}
+}
+
+type transcriberSetter interface {
+	SetTranscriber(transcriber *voice.GroqTranscriber)
+}
+
+// SetTranscriber stores the voice transcriber and wires it into every channel
+// that can transcribe voice messages. ReloadConfig rebuilds those channels, so
+// the manager keeps the reference and re-applies it: a channel built without it
+// silently stops transcribing voice notes after any config save.
+func (m *Manager) SetTranscriber(transcriber *voice.GroqTranscriber) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.transcriber = transcriber
+	m.applyTranscriberLocked(transcriber)
+}
+
+func (m *Manager) applyTranscriberLocked(transcriber *voice.GroqTranscriber) {
+	if transcriber == nil {
+		return
+	}
+	for _, channel := range m.channels {
+		if setter, ok := channel.(transcriberSetter); ok {
+			setter.SetTranscriber(transcriber)
+		}
+	}
+}
+
+func (m *Manager) telegramChannelLocked() *TelegramChannel {
+	ch, ok := m.channels["telegram"]
+	if !ok {
+		return nil
+	}
+	tgc, ok := ch.(*TelegramChannel)
+	if !ok {
+		return nil
+	}
+	return tgc
 }
 
 func (m *Manager) SetNativeStoreUnavailable(err error) {
