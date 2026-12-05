@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,12 +37,16 @@ func migrateStorageCmd() {
 
 	leleDir := config.GetLeleDir()
 
+	var err error
 	if rollback {
-		migrateStorageRollback(leleDir)
-		return
+		err = migrateStorageRollback(leleDir)
+	} else {
+		err = migrateStorageForward(leleDir, dryRun)
 	}
-
-	migrateStorageForward(leleDir, dryRun)
+	if err != nil {
+		fmt.Printf("\n❌ %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func migrateStorageHelp() {
@@ -60,7 +65,43 @@ func migrateStorageHelp() {
 	fmt.Println("  lele migrate-storage --rollback   Restore from backup")
 }
 
-func migrateStorageForward(leleDir string, dryRun bool) {
+type migrationFailures struct {
+	order  []string
+	counts map[string]int
+}
+
+func newMigrationFailures() *migrationFailures {
+	return &migrationFailures{counts: make(map[string]int)}
+}
+
+func (m *migrationFailures) add(source string) {
+	if m.counts[source] == 0 {
+		m.order = append(m.order, source)
+	}
+	m.counts[source]++
+}
+
+func (m *migrationFailures) failed(source string) bool {
+	return m.counts[source] > 0
+}
+
+func (m *migrationFailures) total() int {
+	total := 0
+	for _, count := range m.counts {
+		total += count
+	}
+	return total
+}
+
+func (m *migrationFailures) summary() string {
+	parts := make([]string, 0, len(m.order))
+	for _, source := range m.order {
+		parts = append(parts, fmt.Sprintf("%s: %d", source, m.counts[source]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func migrateStorageForward(leleDir string, dryRun bool) error {
 	dbPath := filepath.Join(leleDir, "lele.db")
 
 	if dryRun {
@@ -69,10 +110,11 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 
 	dbStore, err := store.Open(dbPath)
 	if err != nil {
-		fmt.Printf("Error opening store: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("opening store: %w", err)
 	}
 	defer dbStore.Close()
+
+	failures := newMigrationFailures()
 
 	totalSessions := 0
 	totalMessages := 0
@@ -84,7 +126,11 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 
 	sessionsDir := filepath.Join(leleDir, "sessions")
 	if info, err := os.Stat(sessionsDir); err == nil && info.IsDir() {
-		entries, _ := os.ReadDir(sessionsDir)
+		entries, err := os.ReadDir(sessionsDir)
+		if err != nil {
+			fmt.Printf("  [sessions] cannot read directory: %v\n", err)
+			failures.add("sessions")
+		}
 		for _, e := range entries {
 			if e.IsDir() || e.Name() == "_index.json" || !strings.HasSuffix(e.Name(), ".json") {
 				continue
@@ -94,6 +140,7 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 			data, err := os.ReadFile(sessionPath)
 			if err != nil {
 				fmt.Printf("  [sessions] skip %s: %v\n", key, err)
+				failures.add("sessions")
 				continue
 			}
 
@@ -114,6 +161,7 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 			}
 			if err := json.Unmarshal(data, &raw); err != nil {
 				fmt.Printf("  [sessions] skip %s: parse error: %v\n", key, err)
+				failures.add("sessions")
 				continue
 			}
 
@@ -123,7 +171,7 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 
 			var messages []json.RawMessage
 			if raw.Messages != nil {
-				json.Unmarshal(raw.Messages, &messages)
+				_ = json.Unmarshal(raw.Messages, &messages)
 			}
 
 			if !dryRun {
@@ -143,21 +191,28 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 				}
 				if err := dbStore.Sessions().UpsertSession(meta); err != nil {
 					fmt.Printf("  [sessions] skip %s: upsert: %v\n", key, err)
+					failures.add("sessions")
 					continue
 				}
 
+				messageFailed := false
 				for i, msgRaw := range messages {
 					var roleHolder struct {
 						Role               string `json:"role"`
 						ExcludeFromContext bool   `json:"exclude_from_context"`
 					}
-					json.Unmarshal(msgRaw, &roleHolder)
+					_ = json.Unmarshal(msgRaw, &roleHolder)
 
 					if err := dbStore.Sessions().InsertMessage(raw.Key, i, roleHolder.Role, string(msgRaw), roleHolder.ExcludeFromContext); err != nil {
 						fmt.Printf("  [sessions] %s msg %d: insert: %v\n", key, i, err)
+						failures.add("sessions")
+						messageFailed = true
 					} else {
 						totalMessages++
 					}
+				}
+				if messageFailed {
+					continue
 				}
 			}
 			totalSessions++
@@ -198,6 +253,7 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 					}
 					if err := dbStore.Cron().UpsertCronJob(row); err != nil {
 						fmt.Printf("  [cron] %s: upsert: %v\n", job.ID, err)
+						failures.add("cron")
 						continue
 					}
 				}
@@ -206,6 +262,7 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 			}
 		} else {
 			fmt.Printf("  [cron] parse error: %v\n", err)
+			failures.add("cron")
 		}
 	} else {
 		fmt.Println("  [cron] jobs.json not found, skipping")
@@ -213,7 +270,11 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 
 	goalsDir := filepath.Join(leleDir, "goals")
 	if info, err := os.Stat(goalsDir); err == nil && info.IsDir() {
-		entries, _ := os.ReadDir(goalsDir)
+		entries, err := os.ReadDir(goalsDir)
+		if err != nil {
+			fmt.Printf("  [goals] cannot read directory: %v\n", err)
+			failures.add("goals")
+		}
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 				continue
@@ -221,11 +282,14 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 			sessionKey := strings.TrimSuffix(e.Name(), ".json")
 			data, err := os.ReadFile(filepath.Join(goalsDir, e.Name()))
 			if err != nil {
+				fmt.Printf("  [goals] %s: %v\n", sessionKey, err)
+				failures.add("goals")
 				continue
 			}
 			if !dryRun {
 				if err := dbStore.Goals().SetGoal(sessionKey, string(data)); err != nil {
 					fmt.Printf("  [goals] %s: %v\n", sessionKey, err)
+					failures.add("goals")
 					continue
 				}
 			}
@@ -238,7 +302,11 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 
 	groupsDir := filepath.Join(leleDir, "groups")
 	if info, err := os.Stat(groupsDir); err == nil && info.IsDir() {
-		entries, _ := os.ReadDir(groupsDir)
+		entries, err := os.ReadDir(groupsDir)
+		if err != nil {
+			fmt.Printf("  [groups] cannot read directory: %v\n", err)
+			failures.add("groups")
+		}
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 				continue
@@ -246,11 +314,14 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 			groupID := strings.TrimSuffix(e.Name(), ".json")
 			data, err := os.ReadFile(filepath.Join(groupsDir, e.Name()))
 			if err != nil {
+				fmt.Printf("  [groups] %s: %v\n", groupID, err)
+				failures.add("groups")
 				continue
 			}
 			if !dryRun {
 				if err := dbStore.Groups().SetGroupState(groupID, string(data)); err != nil {
 					fmt.Printf("  [groups] %s: %v\n", groupID, err)
+					failures.add("groups")
 					continue
 				}
 			}
@@ -271,12 +342,16 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 				if !dryRun {
 					if err := dbStore.Auth().SetCredential(key, string(cred)); err != nil {
 						fmt.Printf("  [auth] %s: %v\n", key, err)
+						failures.add("auth")
 						continue
 					}
 				}
 				totalAuth++
 				fmt.Printf("  [auth] %s\n", key)
 			}
+		} else {
+			fmt.Printf("  [auth] parse error: %v\n", err)
+			failures.add("auth")
 		}
 	} else {
 		fmt.Println("  [auth] auth.json not found, skipping")
@@ -292,12 +367,16 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 				if !dryRun {
 					if err := dbStore.NativeClients().SetClient(id, string(clientJSON)); err != nil {
 						fmt.Printf("  [native-clients] %s: %v\n", id, err)
+						failures.add("native-clients")
 						continue
 					}
 				}
 				totalClients++
 				fmt.Printf("  [native-clients] %s\n", id)
 			}
+		} else {
+			fmt.Printf("  [native-clients] parse error: %v\n", err)
+			failures.add("native-clients")
 		}
 	} else {
 		fmt.Println("  [native-clients] native_clients.json not found, skipping")
@@ -308,9 +387,15 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 		offset := strings.TrimSpace(string(data))
 		if _, err := strconv.Atoi(offset); err == nil {
 			if !dryRun {
-				dbStore.KV().Set("telegram:offset", offset)
+				if err := dbStore.KV().Set("telegram:offset", offset); err != nil {
+					fmt.Printf("  [kv] telegram:offset: %v\n", err)
+					failures.add("kv")
+				}
 			}
 			fmt.Printf("  [kv] telegram:offset = %s\n", offset)
+		} else {
+			fmt.Printf("  [kv] telegram_offset.txt is not a number: %q\n", offset)
+			failures.add("kv")
 		}
 	} else {
 		fmt.Println("  [kv] telegram_offset.txt not found, skipping")
@@ -328,102 +413,174 @@ func migrateStorageForward(leleDir string, dryRun bool) {
 
 	if dryRun {
 		fmt.Println("=== DRY RUN — no changes were made ===")
-		return
+		return nil
 	}
 
-	timestamp := time.Now().Format("20060102-150405")
-	backupDir := filepath.Join(leleDir, "backup-json-"+timestamp)
-	if _, err := os.Stat(backupDir); err == nil {
-		for i := 1; ; i++ {
-			candidate := fmt.Sprintf("%s-%d", backupDir, i)
-			if _, err := os.Stat(candidate); os.IsNotExist(err) {
-				backupDir = candidate
-				break
-			}
-		}
-	}
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
-		fmt.Printf("Error creating backup dir: %v\n", err)
-		os.Exit(1)
+	if err := dbStore.KV().Set("migrated_from_json", time.Now().Format(time.RFC3339)); err != nil {
+		return fmt.Errorf("recording the migration marker in %s: %w (no legacy file was moved)", dbPath, err)
 	}
 
-	moveToBackup := func(src string, name string) {
-		if _, err := os.Stat(src); err != nil {
-			return
-		}
-		dst := filepath.Join(backupDir, name)
-		if err := os.Rename(src, dst); err != nil {
-			fmt.Printf("  ⚠ could not move %s: %v\n", name, err)
-		} else {
-			fmt.Printf("  ✓ moved %s → backup\n", name)
-		}
+	backupDir, err := moveMigratedSources(leleDir, failures)
+	if err != nil {
+		return err
 	}
 
-	moveToBackup(sessionsDir, "sessions")
-	moveToBackup(filepath.Join(leleDir, "cron"), "cron")
-	moveToBackup(goalsDir, "goals")
-	moveToBackup(groupsDir, "groups")
-	moveToBackup(authPath, "auth.json")
-	moveToBackup(clientsPath, "native_clients.json")
-	moveToBackup(offsetPath, "telegram_offset.txt")
-
-	dbStore.KV().Set("migrated_from_json", time.Now().Format(time.RFC3339))
+	if failures.total() > 0 {
+		return fmt.Errorf("migration incomplete: %s could not be migrated and was left in place; re-run once the cause is fixed (nothing was deleted)",
+			failures.summary())
+	}
 
 	fmt.Printf("\n✅ Migration complete. Backup at: %s\n", backupDir)
+	return nil
 }
 
-func migrateStorageRollback(leleDir string) {
-	entries, err := os.ReadDir(leleDir)
+type legacySource struct {
+	name string
+	path string
+}
+
+func legacySources(leleDir string) []legacySource {
+	return []legacySource{
+		{name: "sessions", path: filepath.Join(leleDir, "sessions")},
+		{name: "cron", path: filepath.Join(leleDir, "cron")},
+		{name: "goals", path: filepath.Join(leleDir, "goals")},
+		{name: "groups", path: filepath.Join(leleDir, "groups")},
+		{name: "auth", path: filepath.Join(leleDir, "auth.json")},
+		{name: "native-clients", path: filepath.Join(leleDir, "native_clients.json")},
+		{name: "kv", path: filepath.Join(leleDir, "telegram_offset.txt")},
+	}
+}
+
+func moveMigratedSources(leleDir string, failures *migrationFailures) (string, error) {
+	var pending []legacySource
+	for _, source := range legacySources(leleDir) {
+		if _, err := os.Stat(source.path); err != nil {
+			continue
+		}
+		if failures.failed(source.name) {
+			fmt.Printf("  ⚠ left in place: %s (not fully migrated)\n", source.name)
+			continue
+		}
+		pending = append(pending, source)
+	}
+	if len(pending) == 0 {
+		return "", nil
+	}
+
+	backupDir := uniqueBackupDir(leleDir, time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return "", fmt.Errorf("creating backup dir: %w", err)
+	}
+
+	for _, source := range pending {
+		dst := filepath.Join(backupDir, filepath.Base(source.path))
+		if err := os.Rename(source.path, dst); err != nil {
+			return backupDir, fmt.Errorf("moving %s into %s: %w (the previous data is still in place)", source.path, backupDir, err)
+		}
+		fmt.Printf("  ✓ moved %s → backup\n", source.name)
+	}
+	return backupDir, nil
+}
+
+func uniqueBackupDir(leleDir, stamp string) string {
+	base := filepath.Join(leleDir, "backup-json-"+stamp)
+	if _, err := os.Stat(base); os.IsNotExist(err) {
+		return base
+	}
+	for i := 1; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", base, i)
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+	}
+}
+
+func migrateStorageRollback(leleDir string) error {
+	backupDir, err := latestJSONBackup(leleDir)
 	if err != nil {
-		fmt.Printf("Error reading lele dir: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-
-	var latestBackup string
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "backup-json-") {
-			candidate := filepath.Join(leleDir, e.Name())
-			if latestBackup == "" || candidate > latestBackup {
-				latestBackup = candidate
-			}
-		}
-	}
-
-	if latestBackup == "" {
+	if backupDir == "" {
 		fmt.Println("No backup found. Nothing to rollback.")
-		return
+		return nil
 	}
 
-	fmt.Printf("Restoring from: %s\n", latestBackup)
+	fmt.Printf("Restoring from: %s\n", backupDir)
 
-	dbPath := filepath.Join(leleDir, "lele.db")
-	if _, err := os.Stat(dbPath); err == nil {
-		if err := os.Remove(dbPath); err != nil {
-			fmt.Printf("Error deleting DB: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Println("  ✓ Deleted lele.db")
+	if err := restoreJSONBackup(backupDir, leleDir); err != nil {
+		return err
 	}
-
-	restoreFromBackup := func(name string, dest string) {
-		src := filepath.Join(latestBackup, name)
-		if _, err := os.Stat(src); err != nil {
-			return
-		}
-		if err := os.Rename(src, dest); err != nil {
-			fmt.Printf("  ⚠ could not restore %s: %v\n", name, err)
-		} else {
-			fmt.Printf("  ✓ restored %s\n", name)
-		}
+	if err := removeStore(leleDir); err != nil {
+		return err
 	}
-
-	restoreFromBackup("sessions", filepath.Join(leleDir, "sessions"))
-	restoreFromBackup("cron", filepath.Join(leleDir, "cron"))
-	restoreFromBackup("goals", filepath.Join(leleDir, "goals"))
-	restoreFromBackup("groups", filepath.Join(leleDir, "groups"))
-	restoreFromBackup("auth.json", filepath.Join(leleDir, "auth.json"))
-	restoreFromBackup("native_clients.json", filepath.Join(leleDir, "native_clients.json"))
-	restoreFromBackup("telegram_offset.txt", filepath.Join(leleDir, "telegram_offset.txt"))
 
 	fmt.Println("\n✅ Rollback complete.")
+	return nil
+}
+
+func latestJSONBackup(leleDir string) (string, error) {
+	entries, err := os.ReadDir(leleDir)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", leleDir, err)
+	}
+
+	var candidates []string
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "backup-json-") {
+			candidates = append(candidates, filepath.Join(leleDir, e.Name()))
+		}
+	}
+	if len(candidates) == 0 {
+		return "", nil
+	}
+	sort.Strings(candidates)
+	return candidates[len(candidates)-1], nil
+}
+
+func restoreJSONBackup(backupDir, leleDir string) error {
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		return fmt.Errorf("reading backup %s: %w", backupDir, err)
+	}
+
+	type restore struct {
+		name string
+		src  string
+		dst  string
+	}
+	plan := make([]restore, 0, len(entries))
+	for _, e := range entries {
+		dst := filepath.Join(leleDir, e.Name())
+		if _, err := os.Lstat(dst); err == nil {
+			return fmt.Errorf("cannot restore %s: %s already exists (stop the gateway and move it aside), nothing was restored and %s was kept",
+				e.Name(), dst, storeFileName)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("checking %s: %w", dst, err)
+		}
+		plan = append(plan, restore{name: e.Name(), src: filepath.Join(backupDir, e.Name()), dst: dst})
+	}
+
+	for _, r := range plan {
+		if err := os.Rename(r.src, r.dst); err != nil {
+			return fmt.Errorf("restoring %s: %w (the backup and %s were kept)", r.name, err, storeFileName)
+		}
+		fmt.Printf("  ✓ restored %s\n", r.name)
+	}
+	return nil
+}
+
+const storeFileName = "lele.db"
+
+func removeStore(leleDir string) error {
+	for _, name := range []string{storeFileName, storeFileName + "-wal", storeFileName + "-shm"} {
+		path := filepath.Join(leleDir, name)
+		if err := os.Remove(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("deleting %s: %w (the JSON files are already restored, delete it manually)", path, err)
+		}
+		fmt.Printf("  ✓ deleted %s\n", name)
+	}
+	return nil
 }

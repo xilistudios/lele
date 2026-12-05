@@ -1,0 +1,208 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const validSessionJSON = `{"key":"s1","name":"one","messages":[{"role":"user","content":"hi"}]}`
+
+func mustWriteFile(t *testing.T, path, content string) {
+	t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("creating %s: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+func mustExist(t *testing.T, path string) {
+	t.Helper()
+
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("%s should still exist: %v", path, err)
+	}
+}
+
+func mustNotExist(t *testing.T, path string) {
+	t.Helper()
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s should be gone, stat error = %v", path, err)
+	}
+}
+
+func TestMigrateStorageFailsHonestlyAndKeepsTheUnmigratedSource(t *testing.T) {
+	leleDir := t.TempDir()
+
+	mustWriteFile(t, filepath.Join(leleDir, "sessions", "good.json"), validSessionJSON)
+	mustWriteFile(t, filepath.Join(leleDir, "sessions", "broken.json"), "{this is not json")
+	mustWriteFile(t, filepath.Join(leleDir, "goals", "s1.json"), `{"goal":"ship it"}`)
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageForward(leleDir, false)
+	})
+
+	if err == nil {
+		t.Fatal("migrateStorageForward returned no error although one session could not be migrated; the command would exit 0")
+	}
+	if !strings.Contains(err.Error(), "sessions") {
+		t.Errorf("error %q should name the source that failed", err)
+	}
+	if strings.Contains(out, "Migration complete") {
+		t.Error("a failed migration must not print the success banner")
+	}
+	if !strings.Contains(out, "left in place") {
+		t.Errorf("output should say that the partially migrated source was left in place, got:\n%s", out)
+	}
+
+	mustExist(t, filepath.Join(leleDir, "sessions", "good.json"))
+	mustExist(t, filepath.Join(leleDir, "sessions", "broken.json"))
+
+	mustNotExist(t, filepath.Join(leleDir, "goals"))
+
+	backups, err := os.ReadDir(leleDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	for _, e := range backups {
+		if !strings.HasPrefix(e.Name(), "backup-json-") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(leleDir, e.Name(), "goals", "s1.json")); err == nil {
+			restored = true
+		}
+		if _, err := os.Stat(filepath.Join(leleDir, e.Name(), "sessions")); err == nil {
+			t.Error("the partially migrated sessions directory must not be moved into the backup")
+		}
+	}
+	if !restored {
+		t.Error("the fully migrated goals source should have been moved into the backup directory")
+	}
+}
+
+func TestMigrateStorageSucceedsWhenEverythingMigrates(t *testing.T) {
+	leleDir := t.TempDir()
+
+	mustWriteFile(t, filepath.Join(leleDir, "sessions", "s1.json"), validSessionJSON)
+	mustWriteFile(t, filepath.Join(leleDir, "goals", "s1.json"), `{"goal":"ship it"}`)
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageForward(leleDir, false)
+	})
+	if err != nil {
+		t.Fatalf("migrateStorageForward: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Migration complete") {
+		t.Errorf("a successful migration should print the success banner, got:\n%s", out)
+	}
+	mustNotExist(t, filepath.Join(leleDir, "sessions"))
+	mustExist(t, filepath.Join(leleDir, "lele.db"))
+}
+
+func TestMigrateStorageDryRunReportsNoFailure(t *testing.T) {
+	leleDir := t.TempDir()
+	mustWriteFile(t, filepath.Join(leleDir, "sessions", "broken.json"), "{this is not json")
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageForward(leleDir, true)
+	})
+	if err != nil {
+		t.Fatalf("dry run must not fail: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "Migration complete") {
+		t.Error("a dry run must not claim the migration completed")
+	}
+	mustExist(t, filepath.Join(leleDir, "sessions", "broken.json"))
+}
+
+func writeRollbackFixture(t *testing.T, leleDir string) string {
+	t.Helper()
+
+	backup := filepath.Join(leleDir, "backup-json-20261128-120000")
+	mustWriteFile(t, filepath.Join(backup, "sessions", "s1.json"), validSessionJSON)
+	mustWriteFile(t, filepath.Join(backup, "auth.json"), `{"credentials":{}}`)
+	return backup
+}
+
+func TestMigrateStorageRollbackRefusesToTouchAnythingWhenADestinationExists(t *testing.T) {
+	leleDir := t.TempDir()
+	backup := writeRollbackFixture(t, leleDir)
+
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite")
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db-wal"), "wal")
+	mustWriteFile(t, filepath.Join(leleDir, "sessions", "recreated.json"), validSessionJSON)
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageRollback(leleDir)
+	})
+
+	if err == nil {
+		t.Fatal("rollback reported success although sessions/ already exists and cannot be restored")
+	}
+	if !strings.Contains(err.Error(), "sessions") {
+		t.Errorf("error %q should name the conflicting destination", err)
+	}
+	if strings.Contains(out, "Rollback complete") {
+		t.Error("a failed rollback must not print the success banner")
+	}
+
+	mustExist(t, filepath.Join(leleDir, "lele.db"))
+	mustExist(t, filepath.Join(leleDir, "lele.db-wal"))
+	mustExist(t, filepath.Join(leleDir, "sessions", "recreated.json"))
+	mustExist(t, filepath.Join(backup, "sessions", "s1.json"))
+	mustExist(t, filepath.Join(backup, "auth.json"))
+}
+
+func TestMigrateStorageRollbackRestoresThenDeletesTheStore(t *testing.T) {
+	leleDir := t.TempDir()
+	backup := writeRollbackFixture(t, leleDir)
+
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite")
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db-wal"), "wal")
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db-shm"), "shm")
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageRollback(leleDir)
+	})
+	if err != nil {
+		t.Fatalf("migrateStorageRollback: %v\n%s", err, out)
+	}
+
+	mustExist(t, filepath.Join(leleDir, "sessions", "s1.json"))
+	mustExist(t, filepath.Join(leleDir, "auth.json"))
+	mustNotExist(t, filepath.Join(leleDir, "lele.db"))
+	mustNotExist(t, filepath.Join(leleDir, "lele.db-wal"))
+	mustNotExist(t, filepath.Join(leleDir, "lele.db-shm"))
+	mustNotExist(t, filepath.Join(backup, "sessions"))
+	if !strings.Contains(out, "Rollback complete") {
+		t.Errorf("output should report the completed rollback, got:\n%s", out)
+	}
+}
+
+func TestMigrateStorageRollbackWithoutBackupIsANoop(t *testing.T) {
+	leleDir := t.TempDir()
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite")
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageRollback(leleDir)
+	})
+	if err != nil {
+		t.Fatalf("rollback without a backup must not fail: %v", err)
+	}
+	if !strings.Contains(out, "No backup found") {
+		t.Errorf("output should say there is nothing to roll back, got:\n%s", out)
+	}
+	mustExist(t, filepath.Join(leleDir, "lele.db"))
+}
