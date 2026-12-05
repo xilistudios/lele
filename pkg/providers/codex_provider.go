@@ -161,31 +161,52 @@ func (p *CodexProvider) Chat(ctx context.Context, messages []Message, tools []To
 	return parseCodexResponse(resp), nil
 }
 
+var codexDeterministicFailureCodes = map[string]struct{}{
+	"invalid_prompt":       {},
+	"content_filter":       {},
+	"invalid_image":        {},
+	"invalid_image_format": {},
+	"invalid_image_url":    {},
+	"invalid_base64_image": {},
+	"image_too_large":      {},
+	"image_too_small":      {},
+}
+
 func codexTerminalEventError(terminalEvent string, resp *responses.Response) error {
 	switch terminalEvent {
 	case codexEventFailed:
-		code := string(resp.Error.Code)
-		message := resp.Error.Message
-		switch {
-		case code != "" && message != "":
-			return fmt.Errorf("codex API call: response failed: %s: %s", code, message)
-		case message != "":
-			return fmt.Errorf("codex API call: response failed: %s", message)
-		case code != "":
-			return fmt.Errorf("codex API call: response failed: %s", code)
-		default:
-			return fmt.Errorf("codex API call: response failed without an error code or message")
-		}
+		return codexFailedResponseError(string(resp.Error.Code), resp.Error.Message)
 	case codexEventIncomplete:
-		if resp.IncompleteDetails.Reason == "max_output_tokens" {
+		reason := resp.IncompleteDetails.Reason
+		switch reason {
+		case "max_output_tokens":
 			return nil
+		case "":
+			return errors.New("codex API call: response incomplete without a reason")
 		}
-		if resp.IncompleteDetails.Reason == "" {
-			return fmt.Errorf("codex API call: response incomplete without a reason")
-		}
-		return fmt.Errorf("codex API call: response incomplete: %s", resp.IncompleteDetails.Reason)
+		return codexFailureError(fmt.Errorf("codex API call: response incomplete: %s", reason), reason)
 	}
 	return nil
+}
+
+func codexFailedResponseError(code, message string) error {
+	switch {
+	case code != "" && message != "":
+		return codexFailureError(fmt.Errorf("codex API call: response failed: %s: %s", code, message), code)
+	case message != "":
+		return codexFailureError(fmt.Errorf("codex API call: response failed: %s", message), "")
+	case code != "":
+		return codexFailureError(fmt.Errorf("codex API call: response failed: %s", code), code)
+	default:
+		return errors.New("codex API call: response failed without an error code or message")
+	}
+}
+
+func codexFailureError(err error, code string) error {
+	if _, deterministic := codexDeterministicFailureCodes[strings.ToLower(strings.TrimSpace(code))]; !deterministic {
+		return err
+	}
+	return &FailoverError{Reason: FailoverFormat, Wrapped: err}
 }
 
 func (p *CodexProvider) GetDefaultModel() string {

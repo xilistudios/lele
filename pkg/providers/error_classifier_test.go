@@ -263,6 +263,41 @@ func TestClassifyError_ProviderModelPropagation(t *testing.T) {
 	}
 }
 
+func TestClassifyError_PreservesAnAlreadyClassifiedFailoverError(t *testing.T) {
+	inner := errors.New("the bridge rejected the credentials")
+	classified := ClassifyError(&FailoverError{Reason: FailoverAuth, Wrapped: inner}, "claude-code", "sonnet")
+	if classified == nil {
+		t.Fatal("expected non-nil")
+	}
+	if classified.Reason != FailoverAuth {
+		t.Errorf("reason = %q, want the reason the provider chose (%q)", classified.Reason, FailoverAuth)
+	}
+	if !errors.Is(classified, inner) {
+		t.Errorf("Wrapped = %v, want the original error kept", classified.Wrapped)
+	}
+	if classified.Provider != "claude-code" || classified.Model != "sonnet" {
+		t.Errorf("provider/model = %q/%q, want the candidate identity filled in", classified.Provider, classified.Model)
+	}
+	if got := ClassifyError(&FailoverError{Reason: FailoverFormat, Wrapped: errors.New("bad prompt")}, "openai", "gpt-5.2"); got == nil || got.IsRetriable() {
+		t.Errorf("format FailoverError classified as %+v, want it kept non-retriable", got)
+	}
+	kept := &FailoverError{Reason: FailoverRateLimit, Provider: "custom", Model: "custom-model"}
+	if got := ClassifyError(kept, "openai", "gpt-5.2"); got.Provider != "custom" || got.Model != "custom-model" {
+		t.Errorf("provider/model = %q/%q, want the provider's own identity kept", got.Provider, got.Model)
+	}
+}
+
+func TestClassifyError_ReclassifiesFailoverErrorWithoutReason(t *testing.T) {
+	err := &FailoverError{Wrapped: errors.New("429 too many requests")}
+	result := ClassifyError(err, "openai", "gpt-4")
+	if result == nil {
+		t.Fatal("expected non-nil")
+	}
+	if result.Reason != FailoverRateLimit {
+		t.Errorf("reason = %q, want the message-based classification rate_limit", result.Reason)
+	}
+}
+
 func TestFailoverError_IsRetriable(t *testing.T) {
 	tests := []struct {
 		reason    FailoverReason

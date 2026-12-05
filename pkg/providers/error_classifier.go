@@ -132,6 +132,10 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 		return nil
 	}
 
+	if fe := existingFailoverError(err, provider, model); fe != nil {
+		return fe
+	}
+
 	if errors.Is(err, context.DeadlineExceeded) {
 		return &FailoverError{
 			Reason:   FailoverTimeout,
@@ -201,6 +205,21 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 		Model:    model,
 		Wrapped:  err,
 	}
+}
+
+func existingFailoverError(err error, provider, model string) *FailoverError {
+	var fe *FailoverError
+	if !errors.As(err, &fe) || fe.Reason == "" {
+		return nil
+	}
+	classified := *fe
+	if classified.Provider == "" {
+		classified.Provider = provider
+	}
+	if classified.Model == "" {
+		classified.Model = model
+	}
+	return &classified
 }
 
 type httpStatusError interface {
