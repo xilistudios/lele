@@ -436,6 +436,41 @@ func TestSubmitManualFlowWithoutLoopback(t *testing.T) {
 	}
 }
 
+func TestSubmitBareCodePasteCompletesTheFlow(t *testing.T) {
+	f := newAuthFixture(t)
+	ctx := context.Background()
+	const manualRedirect = "https://client.example/cb"
+
+	flow, err := StartAuth(ctx, "srv", f.serverConfig(), f.store, AuthOptions{RedirectURI: manualRedirect})
+	if err != nil {
+		t.Fatalf("StartAuth: %v", err)
+	}
+	defer flow.Cancel()
+
+	loc := authorizeRedirect(t, f.noRedirect, flow.URL())
+	code := loc.Query().Get("code")
+	if code == "" {
+		t.Fatalf("no code in redirect %q", loc.String())
+	}
+
+	pastedCode, pastedState, perr := ParseAuthPaste(code)
+	if perr != nil {
+		t.Fatalf("ParseAuthPaste(%q): %v — a bare code is a documented paste form", code, perr)
+	}
+	if pastedState != "" {
+		t.Fatalf("ParseAuthPaste(%q) state = %q, want empty", code, pastedState)
+	}
+	if err := flow.Submit(ctx, pastedCode, pastedState); err != nil {
+		t.Fatalf("Submit of a bare code: %v — the help and docs/mcp.md promise it works", err)
+	}
+	if state, ferr := flow.Status(); state != authStatusDone || ferr != nil {
+		t.Fatalf("Status = (%q, %v), want done", state, ferr)
+	}
+	if !f.store.Authenticated("srv", f.mcpURL) {
+		t.Fatal("token not stored after a bare-code Submit")
+	}
+}
+
 func TestSubmitRejectsStateMismatch(t *testing.T) {
 	f := newAuthFixture(t)
 	ctx := context.Background()
