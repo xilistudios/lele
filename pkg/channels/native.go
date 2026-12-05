@@ -44,6 +44,7 @@ type NativeChannel struct {
 	agentLoop       AgentProvidable
 	approvalManager *ApprovalManager
 	running         bool
+	stopped         bool
 	wsClients       map[string]*WSClient
 	restStreams     map[string]*restStreamSubscriber
 
@@ -322,6 +323,7 @@ func (n *NativeChannel) Start(ctx context.Context) error {
 	n.startLoop(n.loopCtx, n.runAuthRevocationReconcile)
 	startCatalogPrefetch()
 
+	n.stopped = false
 	n.running = true
 	n.base.setRunning(true)
 
@@ -383,6 +385,7 @@ func (n *NativeChannel) Stop(ctx context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
+	n.stopped = true
 	if !n.running {
 		return nil
 	}
@@ -1101,10 +1104,31 @@ const (
 	wsMaxPendingMsgs  = 512
 )
 
-func (n *NativeChannel) addWSClient(client *WSClient) {
+// addWSClient registers a socket with this instance and reports whether the
+// instance took it. Stop closes the client map exactly once, so a socket added
+// after that has nothing that would ever deliver to it and nothing that would
+// close it: its own write loop keeps answering pings, which looks healthy to the
+// client while it receives nothing. A handshake that started before a reload
+// resolved the old instance and lands here after its Stop; refusing the
+// registration makes the client reconnect, which resolves the live instance.
+func (n *NativeChannel) addWSClient(client *WSClient) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+
+	if n.stopped {
+		return false
+	}
 	n.wsClients[client.ID] = client
+	return true
+}
+
+// acceptsNewClients reports whether this instance can still take WebSocket
+// clients and SSE subscribers, so a route resolved during a reload answers 503
+// instead of registering into a channel whose Stop already ran.
+func (n *NativeChannel) acceptsNewClients() bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return !n.stopped
 }
 
 func closeDoneChan(ch chan struct{}) {

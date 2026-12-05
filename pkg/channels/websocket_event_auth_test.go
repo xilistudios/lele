@@ -56,7 +56,9 @@ func readyWSClient(t *testing.T, nc *NativeChannel, clientInfo *ClientInfo, sess
 	t.Helper()
 
 	client := newWSClient("stale-session-socket", nil, clientInfo, sessionKey)
-	nc.addWSClient(client)
+	if !nc.addWSClient(client) {
+		t.Fatal("addWSClient() refused a native channel that was never stopped")
+	}
 	return client
 }
 

@@ -122,6 +122,11 @@ func (n *NativeChannel) handleWebSocket(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if !n.acceptsNewClients() {
+		writeError(w, http.StatusServiceUnavailable, "native channel is not available", "channel_unavailable")
+		return
+	}
+
 	clientInfo, authenticated := n.authenticateWSToken(r, candidates)
 	if !authenticated {
 		writeError(w, http.StatusUnauthorized, "invalid token", "token_invalid")
@@ -185,7 +190,10 @@ func (n *NativeChannel) handleWebSocket(w http.ResponseWriter, r *http.Request) 
 	clientID := uuid.New().String()
 	client := newWSClient(clientID, conn, clientInfo, sessionKey)
 
-	n.addWSClient(client)
+	if !n.addWSClient(client) {
+		conn.Close()
+		return
+	}
 
 	logger.InfoCF("native", "WebSocket client connected", map[string]interface{}{
 		"client_id":   clientID,

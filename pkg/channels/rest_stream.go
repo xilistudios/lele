@@ -31,6 +31,10 @@ type restStreamSubscriber struct {
 	ch         chan restStreamEvent
 }
 
+// registerRESTStreamSubscriber subscribes to one session's events and returns
+// nil when the instance has already been stopped: the fan-out of a stopped
+// channel never sees the subscriber, so the stream would hang until its
+// deadline instead of failing fast with a 503.
 func (n *NativeChannel) registerRESTStreamSubscriber(clientID, sessionKey, messageID string) *restStreamSubscriber {
 	sub := &restStreamSubscriber{
 		id:         uuid.New().String(),
@@ -41,12 +45,15 @@ func (n *NativeChannel) registerRESTStreamSubscriber(clientID, sessionKey, messa
 	}
 
 	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if n.stopped {
+		return nil
+	}
 	if n.restStreams == nil {
 		n.restStreams = make(map[string]*restStreamSubscriber)
 	}
 	n.restStreams[sub.id] = sub
-	n.mu.Unlock()
-
 	return sub
 }
 
@@ -195,6 +202,10 @@ func (n *NativeChannel) handleChatSendStream(w http.ResponseWriter, r *http.Requ
 	}
 
 	sub := n.registerRESTStreamSubscriber(clientID, ackSessionKey, messageID)
+	if sub == nil {
+		writeError(w, http.StatusServiceUnavailable, "native channel is not available", "channel_unavailable")
+		return
+	}
 	defer n.unregisterRESTStreamSubscriber(sub.id)
 
 	attachments := n.processAttachments(req.Attachments, sessionKey)
