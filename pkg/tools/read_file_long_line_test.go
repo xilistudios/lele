@@ -134,3 +134,22 @@ func TestReadFileRangedReadKeepsLastLineWithoutTrailingNewline(t *testing.T) {
 		t.Errorf("payload = %q, want %q (the last line has no trailing newline and must still be returned)", result.ForLLM, want)
 	}
 }
+func TestReadFileRangedReadStripsOneLineTerminator(t *testing.T) {
+	path := writeRawFixture(t, "cr-before-terminator.txt", "v\r\r\nw\n")
+
+	tool := NewReadFileTool(filepath.Dir(path), false, 500)
+	result := tool.Execute(context.Background(), map[string]interface{}{
+		"path": path,
+		"from": float64(1),
+		"to":   float64(2),
+	})
+
+	if result.IsError {
+		t.Fatalf("ranged read failed: %s", result.ForLLM)
+	}
+
+	want := "(showing lines 1-2)\n\nv\r\nw\n"
+	if result.ForLLM != want {
+		t.Errorf("payload = %q, want %q (a literal CR before the line terminator must survive)", result.ForLLM, want)
+	}
+}

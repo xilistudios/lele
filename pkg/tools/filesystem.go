@@ -220,8 +220,12 @@ func readLineBounded(reader *bufio.Reader) (string, bool, error) {
 			continue
 		}
 
-		return strings.TrimRight(line.String(), "\r\n"), truncated, readErr
+		return trimLineTerminator(line.String()), truncated, readErr
 	}
+}
+
+func trimLineTerminator(line string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 }
 
 func readFileChunk(path string, fromLine, toLine int) (string, int, int, error) {
