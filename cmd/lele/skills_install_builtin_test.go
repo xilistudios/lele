@@ -125,7 +125,7 @@ func TestInstallBuiltinSkillsForceOverwritesExisting(t *testing.T) {
 	}
 }
 
-func TestInstallBuiltinSkillsReportsPartialFailure(t *testing.T) {
+func TestInstallBuiltinSkillsReportsEveryFailure(t *testing.T) {
 	workspace := t.TempDir()
 	blocker := filepath.Join(workspace, "skills")
 	if err := os.WriteFile(blocker, []byte("not a directory"), 0644); err != nil {
@@ -218,5 +218,48 @@ func TestSkillsInstallBuiltinCmdIsIdempotentOnAnOnboardedWorkspace(t *testing.T)
 	}
 	if !strings.Contains(out, "already") {
 		t.Fatalf("output = %q, want it to report that the skills are already present", out)
+	}
+}
+func TestSkillsInstallBuiltinCmdReportsPartialFailure(t *testing.T) {
+	names := embeddedBuiltinSkillNames(t)
+	broken := names[0]
+
+	workspace := t.TempDir()
+	blocked := filepath.Join(workspace, "skills", broken)
+	if err := os.MkdirAll(filepath.Dir(blocked), 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), blocked); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	code := 0
+	out := captureOutput(func() {
+		code = skillsInstallBuiltinCmd(repoWorkspaceFS(), workspace)
+	})
+
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 when one builtin skill fails\noutput:\n%s", code, out)
+	}
+	if !strings.Contains(out, "✗ 1 builtin skill(s) failed to install") {
+		t.Fatalf("output = %q, want the single-failure summary", out)
+	}
+	if !strings.Contains(out, "✗ "+broken+":") {
+		t.Fatalf("output = %q, want it to name %q as failed", out, broken)
+	}
+	if strings.Contains(out, "✓ Installed") {
+		t.Fatalf("output = %q, want no success banner on a partial failure", out)
+	}
+
+	for _, name := range names {
+		if name == broken {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(workspace, "skills", name, "SKILL.md")); err != nil {
+			t.Errorf("stat installed %s: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(blocked); err != nil {
+		t.Errorf("lstat %s: %v, want the blocked target left untouched", blocked, err)
 	}
 }
