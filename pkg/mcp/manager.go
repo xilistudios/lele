@@ -169,10 +169,10 @@ func (m *Manager) LoadServer(ctx context.Context, name string) ([]tools.LoadedMC
 	m.inflight[name] = flight
 	m.mu.Unlock()
 
-	remoteTools, err := m.fetchTools(ctx, name, cfg)
+	remoteTools, schemas, err := m.fetchTools(ctx, name, cfg)
 	var specs []tools.LoadedMCPTool
 	if err == nil {
-		specs = buildSpecs(name, remoteTools)
+		specs = buildSpecs(name, remoteTools, schemas)
 	}
 
 	m.mu.Lock()
@@ -187,20 +187,20 @@ func (m *Manager) LoadServer(ctx context.Context, name string) ([]tools.LoadedMC
 	return specs, err
 }
 
-func (m *Manager) fetchTools(ctx context.Context, name string, cfg ServerConfig) ([]mcp.Tool, error) {
+func (m *Manager) fetchTools(ctx context.Context, name string, cfg ServerConfig) ([]mcp.Tool, map[string]json.RawMessage, error) {
 	conn, err := m.conn(ctx, name, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("mcp load %q: %w", name, err)
+		return nil, nil, fmt.Errorf("mcp load %q: %w", name, err)
 	}
 	list, err := conn.ListTools(ctx)
 	if err == nil || ctx.Err() != nil {
-		return list, wrapLoad(name, err)
+		return list, rawToolSchemasOf(conn), wrapLoad(name, err)
 	}
 	if authRequiredError(err) {
-		return nil, fmt.Errorf("mcp load %q: %w", name, ErrAuthRequired)
+		return nil, nil, fmt.Errorf("mcp load %q: %w", name, ErrAuthRequired)
 	}
 	if !isTransportFailure(err) {
-		return list, wrapLoad(name, err)
+		return list, rawToolSchemasOf(conn), wrapLoad(name, err)
 	}
 	m.dropConn(name, conn)
 	cfg2, err2 := m.resolve(name)
@@ -209,13 +209,13 @@ func (m *Manager) fetchTools(ctx context.Context, name string, cfg ServerConfig)
 	}
 	conn, err = m.conn(ctx, name, cfg2)
 	if err != nil {
-		return nil, fmt.Errorf("mcp load %q: reconnect: %w", name, err)
+		return nil, nil, fmt.Errorf("mcp load %q: reconnect: %w", name, err)
 	}
 	list, err = conn.ListTools(ctx)
 	if err != nil {
-		return nil, wrapLoad(name, err)
+		return nil, nil, wrapLoad(name, err)
 	}
-	return list, nil
+	return list, rawToolSchemasOf(conn), nil
 }
 
 func wrapLoad(name string, err error) error {
@@ -225,7 +225,7 @@ func wrapLoad(name string, err error) error {
 	return fmt.Errorf("mcp load %q: %w", name, err)
 }
 
-func buildSpecs(server string, remoteTools []mcp.Tool) []tools.LoadedMCPTool {
+func buildSpecs(server string, remoteTools []mcp.Tool, rawSchemas map[string]json.RawMessage) []tools.LoadedMCPTool {
 	specs := make([]tools.LoadedMCPTool, 0, len(remoteTools))
 	for _, t := range remoteTools {
 		specs = append(specs, tools.LoadedMCPTool{
@@ -233,7 +233,7 @@ func buildSpecs(server string, remoteTools []mcp.Tool) []tools.LoadedMCPTool {
 			Server:      server,
 			RemoteName:  t.Name,
 			Description: t.Description,
-			InputSchema: SchemaFromMCPTool(t),
+			InputSchema: SchemaFromMCPTool(t, rawSchemas[t.Name]),
 		})
 	}
 	return specs
@@ -263,20 +263,8 @@ func (m *Manager) CallRemote(ctx context.Context, server, remoteTool string, arg
 		return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, err)
 	}
 	m.dropConn(server, conn)
-	cfg2, err2 := m.resolve(server)
-	if err2 != nil {
-		cfg2 = cfg
-	}
-	conn, err = m.conn(ctx, server, cfg2)
-	if err != nil {
-		return nil, fmt.Errorf("mcp call %s.%s: reconnect: %w", server, remoteTool, err)
-	}
-	res, err = conn.CallTool(ctx, remoteTool, args)
-	if err != nil {
-		return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, err)
-	}
-	m.usage.inc(server, remoteTool)
-	return res, nil
+	return nil, fmt.Errorf("mcp call %s.%s: connection lost after the request was sent (%v); %w — check its effect before retrying",
+		server, remoteTool, err, ErrToolMayHaveRun)
 }
 
 func (m *Manager) ToolUsage(server string) map[string]uint64 {

@@ -217,7 +217,9 @@ func (f *AuthFlow) Done() bool {
 }
 
 func (f *AuthFlow) Submit(ctx context.Context, code, state string) error {
-	if state != "" && state != f.state {
+	if state == "" {
+		state = f.state
+	} else if state != f.state {
 		return errAuthStateMismatch
 	}
 	if code == "" {

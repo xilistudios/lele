@@ -423,7 +423,7 @@ func infoNames(infos []tools.MCPServerInfo) []string {
 }
 
 func TestE2EServerDiesReconnectOnce(t *testing.T) {
-	t.Run("redial fails cleanly", func(t *testing.T) {
+	t.Run("dead connection is reported and the next call redials", func(t *testing.T) {
 		paths := e2ePaths(t)
 		writeFileAt(t, filepath.Join(paths.AgentWorkspace, "mcp.json"),
 			`{"mcpServers": {"dying": {"command": "dying-bin", "description": "Dying server"}}}`)
@@ -464,24 +464,24 @@ func TestE2EServerDiesReconnectOnce(t *testing.T) {
 		if !dead.IsError {
 			t.Fatalf("call after death succeeded: %s", dead.ForLLM)
 		}
-		if !strings.Contains(dead.ForLLM, "reconnect") {
-			t.Errorf("error lacks the reconnect context: %s", dead.ForLLM)
+		if !strings.Contains(dead.ForLLM, "may already have run") {
+			t.Errorf("error must warn that the tool may have run: %s", dead.ForLLM)
 		}
-		if !strings.Contains(dead.ForLLM, "redial refused") {
-			t.Errorf("error lacks the dialer failure: %s", dead.ForLLM)
-		}
-		if n := dialer.dials("dying-bin"); n != 2 {
-			t.Errorf("dials = %d, want 2 (initial + one redial)", n)
+		if n := dialer.dials("dying-bin"); n != 1 {
+			t.Errorf("dials = %d, want 1 (tools/call is not re-issued)", n)
 		}
 
 		if _, err := mgr.CallRemote(ctx, "dying", "echo", map[string]interface{}{"message": "x"}); err == nil {
 			t.Error("CallRemote after death succeeded")
-		} else if !strings.Contains(err.Error(), "no dial scripted") {
+		} else if !strings.Contains(err.Error(), "redial refused") {
 			t.Errorf("CallRemote error = %v, want the dialer failure", err)
+		}
+		if n := dialer.dials("dying-bin"); n != 2 {
+			t.Errorf("dials = %d, want 2 (the next call redials)", n)
 		}
 	})
 
-	t.Run("redial succeeds on a fresh server", func(t *testing.T) {
+	t.Run("next call runs on a fresh server", func(t *testing.T) {
 		paths := e2ePaths(t)
 		writeFileAt(t, filepath.Join(paths.AgentWorkspace, "mcp.json"),
 			`{"mcpServers": {"flip": {"command": "flip-bin", "description": "Flipping server"}}}`)
@@ -519,12 +519,23 @@ func TestE2EServerDiesReconnectOnce(t *testing.T) {
 
 		killOld()
 
+		dropped := echo.Execute(ctx, map[string]interface{}{"message": "hola"})
+		if !dropped.IsError {
+			t.Fatalf("call on the dead server succeeded: %s", dropped.ForLLM)
+		}
+		if !strings.Contains(dropped.ForLLM, "may already have run") {
+			t.Errorf("error must warn that the tool may have run: %s", dropped.ForLLM)
+		}
+		if n := dialer.dials("flip-bin"); n != 1 {
+			t.Errorf("dials = %d, want 1 (tools/call is not re-issued)", n)
+		}
+
 		second := echo.Execute(ctx, map[string]interface{}{"message": "hola"})
 		if second.IsError {
-			t.Fatalf("call after reconnect failed: %s", second.ForLLM)
+			t.Fatalf("call after the reconnect failed: %s", second.ForLLM)
 		}
 		if second.ForLLM != "new:hola" {
-			t.Errorf("call after reconnect = %q, want new:hola (retried on the redialed connection)", second.ForLLM)
+			t.Errorf("next call = %q, want new:hola (runs on the redialed connection)", second.ForLLM)
 		}
 		if n := dialer.dials("flip-bin"); n != 2 {
 			t.Errorf("dials = %d, want 2", n)

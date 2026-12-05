@@ -765,8 +765,10 @@ the authorization server **refusing** the request and is reported as such
 (`the authorization server refused the authorization (access_denied)`) instead
 of being submitted as a code; the error code is echoed only when it survives the
 engine's sanitizer, so a hostile redirect cannot push arbitrary bytes onto the
-terminal. The state is optional: a bare code leaves it empty and the engine takes
-the callback's word for it.
+terminal. The state is optional: a bare code carries none, and the engine
+submits it with the state it generated for the flow, so a code that was not
+issued for lele's own authorization request is still rejected (PKCE binds the
+exchange to the verifier lele generated).
 
 A **failed** token exchange does not end the flow — the engine keeps it open and
 retryable — so `--manual` prints the value-free failure and asks again,
