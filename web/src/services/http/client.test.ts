@@ -537,7 +537,7 @@ describe('refresh failure and session survival', () => {
   })
 
   test('a 401 with no refresh token reports a dead credential exactly once', async () => {
-    mockServer({ refreshes: [], deny: 999 })
+    const server = mockServer({ refreshes: [], deny: 999 })
     const api = createApiClient('http://127.0.0.1:18793')
     const reports: boolean[] = []
     api.setToken('access-1', '')
@@ -550,6 +550,7 @@ describe('refresh failure and session survival', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]).toBe(true)
     expect(api.getToken()).toBeNull()
+    expect(server.calls).toHaveLength(1)
   })
 
   test('a 401 that a refresh recovers never reports the credential dead', async () => {

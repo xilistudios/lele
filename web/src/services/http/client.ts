@@ -405,7 +405,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
           if (error.status >= 400 && error.status < 500 && error.status !== 401) {
             throw error
           }
-          if (error.status === 401 && (retryCount > 0 || refreshTried)) {
+          if (error.status === 401 && (retryCount > 0 || refreshTried || !tokenState.token)) {
             throw error
           }
         }
