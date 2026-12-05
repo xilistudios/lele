@@ -28,7 +28,7 @@ type builtinSkillsInstall struct {
 func skillsHelp() {
 	fmt.Println("\nSkills commands:")
 	fmt.Println("  list                    List installed skills")
-	fmt.Println("  install <repo>          Install skill from GitHub")
+	fmt.Println("  install <repo>          Install a skill's SKILL.md from GitHub")
 	fmt.Println("  install-builtin [--force] Copy the embedded builtin skills to the workspace")
 	fmt.Println("  list-builtin             List available builtin skills")
 	fmt.Println("  remove <name>           Remove installed skill")
@@ -37,7 +37,7 @@ func skillsHelp() {
 	fmt.Println()
 	fmt.Println("Examples:")
 	fmt.Println("  lele skills list")
-	fmt.Println("  lele skills install sipeed/lele-skills/weather")
+	fmt.Println("  lele skills install xilistudios/awesome-lele/skills/memory")
 	fmt.Println("  lele skills install-builtin")
 	fmt.Println("  lele skills install-builtin --force")
 	fmt.Println("  lele skills list-builtin")
@@ -65,7 +65,8 @@ func skillsListCmd(loader *skills.SkillsLoader) {
 func skillsInstallCmd(installer *skills.SkillInstaller) {
 	if len(os.Args) < 4 {
 		fmt.Println("Usage: lele skills install <github-repo>")
-		fmt.Println("Example: lele skills install sipeed/lele-skills/weather")
+		fmt.Println("Example: lele skills install xilistudios/awesome-lele/skills/memory")
+		fmt.Println("Installs SKILL.md only; other files in the skill directory are not copied.")
 		return
 	}
 

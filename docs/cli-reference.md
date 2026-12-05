@@ -144,7 +144,7 @@ Examples:
 ```bash
 lele skills list
 lele skills search
-lele skills install sipeed/lele-skills/weather
+lele skills install xilistudios/awesome-lele/skills/memory
 lele skills show weather
 lele skills remove weather
 lele skills install-builtin --force

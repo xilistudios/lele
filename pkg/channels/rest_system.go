@@ -149,6 +149,11 @@ func (n *NativeChannel) handleSkillInstall(w http.ResponseWriter, r *http.Reques
 }
 
 func (n *NativeChannel) handleSkillsAvailable(w http.ResponseWriter, r *http.Request) {
+	if n.skillInstaller == nil {
+		writeError(w, http.StatusInternalServerError, "skills not available", "skills_unavailable")
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 

@@ -66,7 +66,7 @@ func main() {
 		}
 
 		workspace := cfg.WorkspacePath()
-		installer := skills.NewSkillInstaller(workspace)
+		installer := skills.NewSkillInstaller(workspace).WithCatalogURL(cfg.Skills.CatalogURL)
 		globalDir := filepath.Dir(getConfigPath())
 		globalSkillsDir := filepath.Join(globalDir, "skills")
 		builtinSkillsDir := filepath.Join(globalDir, "lele", "skills")

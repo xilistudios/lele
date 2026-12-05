@@ -1169,7 +1169,7 @@
     "searchSkills": "Search skills...",
     "installFromUrl": "Install from URL",
     "githubRepo": "GitHub repository",
-    "githubRepoHint": "e.g. sipeed/lele-skills/weather",
+    "githubRepoHint": "e.g. xilistudios/awesome-lele/skills/memory",
     "install": "Install",
     "installing": "Installing...",
     "source": {

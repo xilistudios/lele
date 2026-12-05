@@ -25,6 +25,7 @@ config/config.example.json
 - `heartbeat`
 - `devices`
 - `gateway`
+- `skills`
 - `logs`
 
 ## `agents`
@@ -411,6 +412,29 @@ Controls self-update behavior (CLI `lele update` and Web UI).
 
 Env overrides: `LELE_UPDATES_ENABLED`, `LELE_UPDATES_CHANNEL`, `LELE_UPDATES_REPO`.
 
+## `skills`
+
+Controls where the community skills catalog comes from. The catalog is what the
+Web UI **Browse** tab and `lele skills search` list; installing a catalog entry
+fetches `[subpath/]SKILL.md` from the same GitHub repository.
+
+```json
+{
+  "skills": {
+    "catalog_url": "https://raw.githubusercontent.com/xilistudios/awesome-lele/main/skills/index.json"
+  }
+}
+```
+
+- `catalog_url` — absolute `http`/`https` URL of a catalog index (a JSON array of
+  `{name, repository, description, author, tags}`); empty means the catalog
+  shipped with lele (`xilistudios/awesome-lele`, `skills/index.json`).
+  Set it to a mirror or to your own index to browse an internal catalog.
+  An invalid URL (relative path, non-http scheme, missing host) makes
+  `LoadConfig` fail with a `skills.catalog_url` error.
+
+Env override: `LELE_SKILLS_CATALOG_URL`.
+
 ## `logs`
 
 Controls:
@@ -485,6 +509,7 @@ Examples:
 - `LELE_CHANNELS_NATIVE_RATE_LIMIT_WS_MESSAGES_PER_MINUTE`
 - `LELE_TOOLS_CRON_EXEC_TIMEOUT_MINUTES`
 - `LELE_LOGS_PATH`
+- `LELE_SKILLS_CATALOG_URL`
 
 Providers have their own family. `LELE_PROVIDERS_<NAME>_<FIELD>` overrides one
 field of one provider, where `<NAME>` is the provider key upper-cased with every

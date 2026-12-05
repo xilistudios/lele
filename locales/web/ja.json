@@ -998,7 +998,7 @@
     "searchSkills": "スキルを検索...",
     "installFromUrl": "URL からインストール",
     "githubRepo": "GitHub リポジトリ",
-    "githubRepoHint": "例：sipeed/lele-skills/weather",
+    "githubRepoHint": "例：xilistudios/awesome-lele/skills/memory",
     "install": "インストール",
     "installing": "インストール中...",
     "source": {
