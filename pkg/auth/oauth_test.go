@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -1436,7 +1437,7 @@ func TestDoTokenRequestWire(t *testing.T) {
 			captured = capture{}
 			mu.Unlock()
 
-			resp, err := doTokenRequest(tc.cfg, endpoint, params)
+			resp, err := doTokenRequest(context.Background(), tc.cfg, endpoint, params)
 			if err != nil {
 				t.Fatalf("doTokenRequest() error: %v", err)
 			}
@@ -1516,8 +1517,8 @@ func TestOAuthHTTPClientUsesConfig(t *testing.T) {
 		t.Errorf("requested path = %q, want /oauth/token", path)
 	}
 
-	if oauthHTTPClient(OAuthProviderConfig{}) != http.DefaultClient {
-		t.Error("oauthHTTPClient with nil HTTPClient should return http.DefaultClient")
+	if client := oauthHTTPClient(OAuthProviderConfig{}); client == http.DefaultClient || client.Timeout <= 0 {
+		t.Error("oauthHTTPClient with nil HTTPClient should return a bounded client, not http.DefaultClient")
 	}
 	if oauthHTTPClient(cfg) != cfg.HTTPClient {
 		t.Error("oauthHTTPClient should return cfg.HTTPClient when set")
@@ -1556,7 +1557,7 @@ func TestFormBodyParityWithPostForm(t *testing.T) {
 	}
 	endpoint := server.URL + "/oauth/token"
 
-	resp, err := doTokenRequest(OAuthProviderConfig{}, endpoint, params)
+	resp, err := doTokenRequest(context.Background(), OAuthProviderConfig{}, endpoint, params)
 	if err != nil {
 		t.Fatalf("doTokenRequest() error: %v", err)
 	}

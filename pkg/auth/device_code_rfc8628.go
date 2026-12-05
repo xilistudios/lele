@@ -144,8 +144,11 @@ func rfc8628DisplayURI(cfg OAuthProviderConfig, auth *rfc8628DeviceAuth) string 
 	return cfg.DeviceVerifyURL
 }
 
-func rfc8628Poll(cfg OAuthProviderConfig, tokenURL string, params url.Values, interval time.Duration, provider string) (*AuthCredential, time.Duration, error) {
-	resp, err := doTokenRequest(cfg, tokenURL, params)
+func rfc8628Poll(ctx context.Context, cfg OAuthProviderConfig, tokenURL string, params url.Values, interval time.Duration, provider string) (*AuthCredential, time.Duration, error) {
+	reqCtx, cancel := oauthRequestContext(ctx)
+	defer cancel()
+
+	resp, err := doTokenRequest(reqCtx, cfg, tokenURL, params)
 	if err != nil {
 		return nil, interval, fmt.Errorf("polling device code token: %w", err)
 	}
@@ -267,7 +270,7 @@ func LoginDeviceCodeRFC8628(ctx context.Context, cfg OAuthProviderConfig, opts D
 			return nil, fmt.Errorf("device code authentication cancelled: %w", err)
 		}
 
-		cred, nextInterval, err := rfc8628Poll(cfg, tokenURL, params, interval, provider)
+		cred, nextInterval, err := rfc8628Poll(ctx, cfg, tokenURL, params, interval, provider)
 		if err != nil {
 			return nil, err
 		}
