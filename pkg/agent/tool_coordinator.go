@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xilistudios/lele/pkg/bus"
@@ -47,6 +48,7 @@ type toolCoordinator interface {
 
 type toolCoordinatorImpl struct {
 	al          *AgentLoop
+	mu          sync.RWMutex
 	subagents   map[string]*tools.SubagentManager
 	bgManagers  map[string]*tools.BackgroundProcessManager
 	mcpManagers *mcpManagerSet
@@ -114,9 +116,35 @@ func (tc *toolCoordinatorImpl) updateToolContexts(agent *AgentInstance, channel,
 	}
 }
 
+func (tc *toolCoordinatorImpl) subagentManagers() []*tools.SubagentManager {
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	managers := make([]*tools.SubagentManager, 0, len(tc.subagents))
+	for _, manager := range tc.subagents {
+		managers = append(managers, manager)
+	}
+	return managers
+}
+
+func (tc *toolCoordinatorImpl) subagentManagerFor(agentID string) *tools.SubagentManager {
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	return tc.subagents[agentID]
+}
+
+func (tc *toolCoordinatorImpl) bgProcessManagers() []*tools.BackgroundProcessManager {
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	managers := make([]*tools.BackgroundProcessManager, 0, len(tc.bgManagers))
+	for _, manager := range tc.bgManagers {
+		managers = append(managers, manager)
+	}
+	return managers
+}
+
 func (tc *toolCoordinatorImpl) stopAllSubagents() int {
 	totalStopped := 0
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		if manager != nil {
 			stopped := manager.StopAll()
 			totalStopped += stopped
@@ -139,7 +167,7 @@ func (tc *toolCoordinatorImpl) sessionCancellationKeys(sessionKey string) []stri
 func (tc *toolCoordinatorImpl) stopSessionSubagents(sessionKey string) int {
 	keys := tc.sessionCancellationKeys(sessionKey)
 	totalStopped := 0
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		if manager != nil {
 			for _, task := range manager.ListTasks() {
 				if tools.TaskBelongsToSession(task, keys) {
@@ -168,7 +196,7 @@ func (tc *toolCoordinatorImpl) cancelSessionTree(sessionKey string) (subagents, 
 		}
 	}
 
-	for _, mgr := range tc.bgManagers {
+	for _, mgr := range tc.bgProcessManagers() {
 		if mgr == nil {
 			continue
 		}
@@ -186,11 +214,28 @@ func (tc *toolCoordinatorImpl) cancelRemovedSubagents(liveAgentIDs []string) int
 		live[id] = true
 	}
 
-	stopped := 0
+	removed := make(map[string]*tools.SubagentManager)
+	removedBg := make(map[string]*tools.BackgroundProcessManager)
+
+	tc.mu.Lock()
 	for agentID, manager := range tc.subagents {
 		if live[agentID] {
 			continue
 		}
+		removed[agentID] = manager
+		delete(tc.subagents, agentID)
+	}
+	for agentID, manager := range tc.bgManagers {
+		if live[agentID] {
+			continue
+		}
+		removedBg[agentID] = manager
+		delete(tc.bgManagers, agentID)
+	}
+	tc.mu.Unlock()
+
+	stopped := 0
+	for agentID, manager := range removed {
 		if manager != nil {
 			stopped += manager.StopAll()
 			manager.StopRetentionCleanup()
@@ -198,11 +243,9 @@ func (tc *toolCoordinatorImpl) cancelRemovedSubagents(liveAgentIDs []string) int
 		if tc.al != nil && tc.al.groupManager != nil {
 			tc.al.groupManager.StopByAgent(agentID)
 		}
-		if bgm := tc.bgManagers[agentID]; bgm != nil {
+		if bgm := removedBg[agentID]; bgm != nil {
 			bgm.StopAll()
 		}
-		delete(tc.subagents, agentID)
-		delete(tc.bgManagers, agentID)
 	}
 	return stopped
 }
@@ -213,7 +256,7 @@ func (tc *toolCoordinatorImpl) cancelSession(sessionKey string) {
 
 func (tc *toolCoordinatorImpl) listRunningSubagentTasks() []*tools.SubagentTask {
 	tasks := make([]*tools.SubagentTask, 0)
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		for _, task := range manager.ListTasks() {
 			if task.Status == tools.SubagentStatusRunning || task.Status == tools.SubagentStatusNeedsContext {
 				tasks = append(tasks, task)
@@ -224,7 +267,7 @@ func (tc *toolCoordinatorImpl) listRunningSubagentTasks() []*tools.SubagentTask 
 }
 
 func (tc *toolCoordinatorImpl) getSubagentTask(taskID string) (*tools.SubagentTask, bool) {
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		if task, ok := manager.GetTask(taskID); ok {
 			return task, true
 		}
@@ -233,7 +276,7 @@ func (tc *toolCoordinatorImpl) getSubagentTask(taskID string) (*tools.SubagentTa
 }
 
 func (tc *toolCoordinatorImpl) claimSubagentResultForInjection(taskID string) bool {
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		if _, ok := manager.GetTask(taskID); ok {
 			return manager.ClaimResultForInjection(taskID)
 		}
@@ -242,7 +285,7 @@ func (tc *toolCoordinatorImpl) claimSubagentResultForInjection(taskID string) bo
 }
 
 func (tc *toolCoordinatorImpl) stopSubagentTask(taskID string) bool {
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		if manager.StopTask(taskID) {
 			return true
 		}
@@ -251,7 +294,7 @@ func (tc *toolCoordinatorImpl) stopSubagentTask(taskID string) bool {
 }
 
 func (tc *toolCoordinatorImpl) continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
-	for _, manager := range tc.subagents {
+	for _, manager := range tc.subagentManagers() {
 		task, ok := manager.GetTask(taskID)
 		if !ok {
 			continue
@@ -284,7 +327,7 @@ func (tc *toolCoordinatorImpl) renderSubagentLedgerDigest(agentID, sessionKey st
 		return ""
 	}
 
-	sm := tc.subagents[agentID]
+	sm := tc.subagentManagerFor(agentID)
 	if sm == nil {
 		return ""
 	}
@@ -415,11 +458,23 @@ func (tc *toolCoordinatorImpl) RegisterTool(tool tools.Tool) {
 }
 
 func (tc *toolCoordinatorImpl) GetSubagents() map[string]*tools.SubagentManager {
-	return tc.subagents
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	snapshot := make(map[string]*tools.SubagentManager, len(tc.subagents))
+	for agentID, manager := range tc.subagents {
+		snapshot[agentID] = manager
+	}
+	return snapshot
 }
 
 func (tc *toolCoordinatorImpl) GetBgManagers() map[string]*tools.BackgroundProcessManager {
-	return tc.bgManagers
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
+	snapshot := make(map[string]*tools.BackgroundProcessManager, len(tc.bgManagers))
+	for agentID, manager := range tc.bgManagers {
+		snapshot[agentID] = manager
+	}
+	return snapshot
 }
 
 type BackgroundExecInfo struct {
@@ -436,7 +491,7 @@ type BackgroundExecInfo struct {
 
 func (tc *toolCoordinatorImpl) getBackgroundExecs(includeCompleted bool) []BackgroundExecInfo {
 	var result []BackgroundExecInfo
-	for agentID, mgr := range tc.bgManagers {
+	for agentID, mgr := range tc.GetBgManagers() {
 		var procs []*tools.BackgroundProcess
 		if includeCompleted {
 			procs = mgr.List()
@@ -461,7 +516,7 @@ func (tc *toolCoordinatorImpl) getBackgroundExecs(includeCompleted bool) []Backg
 }
 
 func (tc *toolCoordinatorImpl) getBackgroundExecOutput(id string, tail int) (output string, status string, elapsed time.Duration, err error) {
-	for _, mgr := range tc.bgManagers {
+	for _, mgr := range tc.bgProcessManagers() {
 		if p, ok := mgr.Get(id); ok {
 			if tail > 0 {
 				output = p.OutputTail(tail)
@@ -475,7 +530,7 @@ func (tc *toolCoordinatorImpl) getBackgroundExecOutput(id string, tail int) (out
 }
 
 func (tc *toolCoordinatorImpl) stopBackgroundExec(id string) error {
-	for _, mgr := range tc.bgManagers {
+	for _, mgr := range tc.bgProcessManagers() {
 		if p, ok := mgr.Get(id); ok {
 			if p.Status != tools.BgExecStatusRunning {
 				return fmt.Errorf("process %s is not running (status: %s)", id, p.Status)

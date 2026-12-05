@@ -117,7 +117,7 @@ func (al *AgentLoop) ReloadRegistry(cfg *config.Config) {
 	al.cfgPtr.Store(cfg)
 
 	existingSubagents := al.toolCoordinator.GetSubagents()
-	existingBgManagers := al.toolCoordinator.(*toolCoordinatorImpl).bgManagers
+	existingBgManagers := al.toolCoordinator.(*toolCoordinatorImpl).GetBgManagers()
 	existingMCPManagers := al.toolCoordinator.(*toolCoordinatorImpl).mcpManagers
 	updatedSubagents, updatedBgManagers := updateSharedTools(cfg, al.bus, al.registry, al.approvalManager, existingSubagents, existingBgManagers, al.groupManager, al.keyringService)
 
