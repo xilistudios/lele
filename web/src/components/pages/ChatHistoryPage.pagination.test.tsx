@@ -47,6 +47,45 @@ function installSessionServer(requests: PageRequest[], sessions = ALL_SESSIONS) 
   }) as unknown as typeof fetch
 }
 
+type DeferredServer = { release: () => void }
+
+function installDeferredSessionServer(
+  requests: PageRequest[],
+  sessions: ChatSession[],
+  deferRequest: number,
+): DeferredServer {
+  let pending: (() => void) | null = null
+  globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (!url.split('?')[0].endsWith('/api/v1/chat/sessions')) {
+      return new Response(JSON.stringify({ error: `unexpected fetch: ${url}` }), { status: 404 })
+    }
+    const params = new URL(url).searchParams
+    const offset = Number(params.get('offset') ?? '0')
+    const limit = Number(params.get('limit') ?? String(CHAT_PAGE_SIZE))
+    requests.push({ offset, limit })
+    const payload = JSON.stringify({
+      sessions: sessions.slice(offset, offset + limit),
+      total: sessions.length,
+      has_more: offset + limit < sessions.length,
+    })
+    const respond = () =>
+      new Response(payload, { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (requests.length !== deferRequest) return respond()
+    return new Promise<Response>((resolve) => {
+      pending = () => resolve(respond())
+    })
+  }) as unknown as typeof fetch
+  return {
+    release: () => {
+      if (!pending) throw new Error('no deferred page request in flight')
+      const resolve = pending
+      pending = null
+      resolve()
+    },
+  }
+}
+
 type ObserverRecord = {
   callback: IntersectionObserverCallback
   targets: Set<Element>
@@ -109,7 +148,7 @@ const authValue = {
   session: { token: 'token', client_id: 'client-1' },
 } as unknown as AuthContextValue
 
-function makeLogicValue(sessions: ChatSession[]) {
+function makeLogicValue(sessions: ChatSession[], overrides: Partial<AppLogicContextValue> = {}) {
   return {
     sessions,
     currentSessionKey: null,
@@ -127,17 +166,18 @@ function makeLogicValue(sessions: ChatSession[]) {
     onToggleSidebar: () => undefined,
     onSelectMode: () => undefined,
     onLogout: async () => undefined,
+    ...overrides,
   } as unknown as AppLogicContextValue
 }
 
-function renderPage(sessions: ChatSession[]) {
+function renderPage(sessions: ChatSession[], overrides: Partial<AppLogicContextValue> = {}) {
   return render(
     createElement(
       AuthContext.Provider,
       { value: authValue },
       createElement(
         AppLogicContext.Provider,
-        { value: makeLogicValue(sessions) },
+        { value: makeLogicValue(sessions, overrides) },
         createElement(MemoryRouter, { initialEntries: ['/chats'] }, createElement(ChatHistoryPage)),
       ),
     ),
@@ -328,4 +368,119 @@ describe('ChatHistoryPage pagination', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(requests).toHaveLength(2)
   })
+})
+function clickRowButtonWithText(view: RenderedView, rowName: string, text: string) {
+  const select = view.getByRole('button', { name: new RegExp(`^${rowName}`) })
+  const row = select.parentElement as HTMLElement
+  const button = Array.from(row.querySelectorAll('button')).find(
+    (candidate) => candidate !== select && candidate.textContent?.trim() === text,
+  )
+  if (!button) throw new Error(`no "${text}" button in the row for ${rowName}`)
+  fireEvent.click(button)
+}
+
+function openRowMenu(view: RenderedView, rowName: string) {
+  const select = view.getByRole('button', { name: new RegExp(`^${rowName}`) })
+  const row = select.parentElement as HTMLElement
+  const menu = Array.from(row.querySelectorAll('button')).find((candidate) => candidate !== select)
+  if (!menu) throw new Error(`no menu button in the row for ${rowName}`)
+  fireEvent.click(menu)
+}
+
+function deleteRow(view: RenderedView, rowName: string) {
+  openRowMenu(view, rowName)
+  clickRowButtonWithText(view, rowName, i18n.t('chat.deleteSession'))
+  clickRowButtonWithText(view, rowName, i18n.t('chat.confirmDelete'))
+}
+
+function installDeletingLogic(server: ChatSession[]) {
+  return {
+    onDeleteSession: async (key: string) => {
+      const index = server.findIndex((session) => session.key === key)
+      if (index >= 0) server.splice(index, 1)
+      return null
+    },
+  }
+}
+
+describe('ChatHistoryPage — deleting a session', () => {
+  test('a deleted session leaves the list instead of returning from the fetched pages', async () => {
+    const requests: PageRequest[] = []
+    const server = ALL_SESSIONS.slice(0, 25)
+    installSessionServer(requests, server)
+
+    const view = renderPage([], installDeletingLogic(server))
+    await settle(() => renderedChatCount(view) === CHAT_PAGE_SIZE, 'the first page renders')
+    expect(sessionCount(view, /^Chat 012/)).toBe(1)
+
+    deleteRow(view, 'Chat 012')
+
+    await settle(() => sessionCount(view, /^Chat 012/) === 0, 'the deleted row is gone for good')
+  }, 30_000)
+
+  test('loading the next page after a delete does not skip the row at the page boundary', async () => {
+    const requests: PageRequest[] = []
+    const server = ALL_SESSIONS.slice(0, 45)
+    installSessionServer(requests, server)
+    installIntersectionObserver()
+
+    const view = renderPage([], installDeletingLogic(server))
+    await settle(() => renderedChatCount(view) === CHAT_PAGE_SIZE, 'the first page renders')
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 1,
+      'the second page is prefetched',
+    )
+
+    deleteRow(view, 'Chat 025')
+    await settle(() => sessionCount(view, /^Chat 025/) === 0, 'the deleted row is gone')
+
+    await settle(hasLiveSentinel, 'the sentinel is observed')
+    scrollSentinelIntoView()
+
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 2,
+      'the third page is requested',
+    )
+    expect(requests.filter((request) => request.offset > 0)[1]?.offset).toBe(CHAT_PAGE_SIZE * 2 - 1)
+
+    await settle(
+      () => sessionCount(view, /^Chat 040/) === 1,
+      'the session at the page boundary is not skipped',
+    )
+  }, 30_000)
+
+  test('a delete during an in-flight page request does not shift the window by a phantom row', async () => {
+    const requests: PageRequest[] = []
+    const server = ALL_SESSIONS.slice(0, 45)
+    const deferred = installDeferredSessionServer(requests, server, 2)
+    installIntersectionObserver()
+
+    const view = renderPage([], installDeletingLogic(server))
+    await settle(() => renderedChatCount(view) === CHAT_PAGE_SIZE, 'the first page renders')
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 1,
+      'the second page is requested and still in flight',
+    )
+
+    deleteRow(view, 'Chat 003')
+    await settle(() => sessionCount(view, /^Chat 003/) === 0, 'the deleted row is gone')
+
+    deferred.release()
+    await settle(
+      hasLiveSentinel,
+      'the deferred second page lands after the delete and the sentinel is observed',
+    )
+    scrollSentinelIntoView()
+
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 2,
+      'the third page is requested',
+    )
+    expect(requests.filter((request) => request.offset > 0)[1]?.offset).toBe(CHAT_PAGE_SIZE * 2 - 1)
+
+    await settle(
+      () => sessionCount(view, /^Chat 040/) === 1,
+      'the row at the shifted page boundary is not skipped',
+    )
+  }, 30_000)
 })

@@ -11,6 +11,7 @@ import {
   serializeCommandMarkdown,
 } from '../../../lib/commandMarkdown'
 import type {
+  AgentCommandDetail,
   AgentCommandInfo,
   AgentCommandSource,
   AgentCommandWriteRequest,
@@ -112,25 +113,24 @@ export function AgentCommandEditorDialog({
   const [form, setForm] = useState<FormState>(() => initialState(target))
   const [serverError, setServerError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const appliedKeyRef = useRef<string | null>(null)
+  const appliedContentRef = useRef<AgentCommandDetail | null>(null)
 
   const { available: models } = useAvailableModels(api)
 
-  const openKey = isOpen ? `${target?.mode}:${target?.name}` : ''
   useEffect(() => {
     if (!target) return
     setForm(initialState(target))
     setServerError(null)
-    appliedKeyRef.current = null
+    appliedContentRef.current = null
   }, [target])
 
   const detailName = isOpen && mode === 'edit' ? (target?.name ?? null) : null
   const detail = useAgentCommandDetail(api, agentId, detailName)
 
   useEffect(() => {
-    if (!detail.data || !detailName || !openKey) return
-    if (appliedKeyRef.current === openKey) return
-    appliedKeyRef.current = openKey
+    if (!detail.data || !detailName) return
+    if (appliedContentRef.current === detail.data) return
+    appliedContentRef.current = detail.data
     const parsed = parseCommandMarkdown(detail.data.content)
     setForm((previous) => ({
       ...previous,
@@ -141,13 +141,13 @@ export function AgentCommandEditorDialog({
       allowAbsolute: triState(parsed.fields.allow_absolute_files),
       template: parsed.body,
     }))
-  }, [detail.data, detailName, openKey])
+  }, [detail.data, detailName])
 
   useEffect(() => {
-    if (detail.isError && detailName && appliedKeyRef.current !== openKey) {
+    if (detail.isError && detailName && appliedContentRef.current === null) {
       setServerError(t('settings.agentPage.commands.editor.loadError'))
     }
-  }, [detail.isError, detailName, openKey, t])
+  }, [detail.isError, detailName, t])
 
   const nameError = (() => {
     if (mode !== 'create' || form.name.trim().length === 0) return null

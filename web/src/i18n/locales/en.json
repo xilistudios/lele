@@ -805,6 +805,11 @@
     "modified": "Modified",
     "saved": "Saved successfully",
     "unsavedChanges": "Unsaved changes",
+    "leaveGuard": {
+      "body": "Leaving this page discards the changes you have not saved yet.",
+      "stay": "Stay",
+      "discard": "Discard"
+    },
     "validationErrors": "{{count}} validation errors",
     "literalValue": "Value",
     "envVariable": "Environment variable",

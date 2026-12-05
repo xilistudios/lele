@@ -35,6 +35,7 @@ export function ChatHistoryPage() {
 
   const [activeKind, setActiveKind] = useState<KindTab>('all')
   const [allFetchedSessions, setAllFetchedSessions] = useState<ChatSession[]>([])
+  const [nextOffset, setNextOffset] = useState(0)
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -53,6 +54,7 @@ export function ChatHistoryPage() {
     setLoading(true)
     setLoadError(null)
     setAllFetchedSessions([])
+    setNextOffset(0)
     setHasMore(false)
     setTotal(0)
     const kindParam = activeKind === 'all' ? undefined : activeKind
@@ -61,6 +63,7 @@ export function ChatHistoryPage() {
       .then((data) => {
         if (!cancelled) {
           setAllFetchedSessions(data?.sessions ?? [])
+          setNextOffset(data?.sessions?.length ?? 0)
           setHasMore(data?.has_more ?? false)
           setTotal(data?.total ?? 0)
         }
@@ -83,12 +86,13 @@ export function ChatHistoryPage() {
     setLoadingMore(true)
     try {
       const data = await api.sessions(undefined, kindParam, true, {
-        offset: allFetchedSessions.length,
+        offset: nextOffset,
         limit: CHAT_PAGE_SIZE,
       })
       if (kindRef.current !== requestedKind) return
       if (data?.sessions?.length) {
         setAllFetchedSessions((prev) => [...prev, ...data.sessions])
+        setNextOffset((offset) => offset + data.sessions.length)
       }
       setHasMore(data?.has_more ?? false)
       setTotal(data?.total ?? 0)
@@ -98,7 +102,7 @@ export function ChatHistoryPage() {
     } finally {
       setLoadingMore(false)
     }
-  }, [api, activeKind, allFetchedSessions.length, hasMore, loadingMore])
+  }, [api, activeKind, nextOffset, hasMore, loadingMore])
 
   const allSessions = useMemo(() => {
     const kindFiltered =
@@ -160,8 +164,11 @@ export function ChatHistoryPage() {
   const handleDelete = useCallback(
     async (key: string) => {
       await onDeleteSession(key)
+      const wasFetched = allFetchedSessions.some((session) => session.key === key)
+      setAllFetchedSessions((prev) => prev.filter((session) => session.key !== key))
+      if (wasFetched) setNextOffset((offset) => Math.max(0, offset - 1))
     },
-    [onDeleteSession],
+    [onDeleteSession, allFetchedSessions],
   )
 
   const handleClear = useCallback(

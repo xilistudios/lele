@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 import App from '../App'
 import { ThemeProvider } from '../contexts/ThemeContext'
 import { queryClient } from '../lib/queryClient'
@@ -320,9 +320,11 @@ function renderApp(route: string) {
   return render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[route]}>
-          <App />
-        </MemoryRouter>
+        <RouterProvider
+          router={createMemoryRouter([{ path: '*', element: <App /> }], {
+            initialEntries: [route],
+          })}
+        />
       </QueryClientProvider>
     </ThemeProvider>,
   )

@@ -1,10 +1,11 @@
 import '../../../test/setup'
 import { describe, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import '../../../test/i18n'
 import { SettingsProvider } from '../../../contexts/SettingsContext'
+import { agentCommandsQueryKey } from '../../../hooks/useAgentCommands'
 import type {
   AgentCommandInfo,
   AgentCommandsResponse,
@@ -549,5 +550,130 @@ describe('AgentCommandsSection — cache invalidation', () => {
     fireEvent.click(byTestId('command-remove-yes-deploy') as HTMLElement)
     await waitFor(() => expect(calls.filter((c) => c.kind === 'remove').length).toBe(1))
     await waitFor(() => expect(listCalls.length).toBe(2))
+  })
+})
+function setupStateful() {
+  let stored = DEPLOY_MARKDOWN
+  const calls: Call[] = []
+  const api = {
+    models: async () => ({ models: ['gpt-5', 'claude-opus'], model_groups: [] }),
+    agentCommands: async () => RESPONSE,
+    agentCommand: async (agentId: string, name: string) => {
+      calls.push({ kind: 'detail', agentId, name })
+      return {
+        name,
+        content: stored,
+        path: `${WS_DIR}/${name}.md`,
+        source: 'workspace',
+        deletable: true,
+      }
+    },
+    agentCommandCreate: async () => ({ ok: true }),
+    agentCommandUpdate: async (agentId: string, name: string, body: { content: string }) => {
+      calls.push({ kind: 'update', agentId, name, body })
+      stored = body.content
+      return { ok: true }
+    },
+    agentCommandRemove: async () => ({ ok: true }),
+  } as unknown as ApiClient
+  const state = makeState([AGENT])
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <SettingsProvider settingsState={state} api={api}>
+        <MemoryRouter initialEntries={['/agents/coder/commands']}>
+          <AgentCommandsSection agent={AGENT} agentId="coder" />
+        </MemoryRouter>
+      </SettingsProvider>
+    </QueryClientProvider>,
+  )
+  const byTestId = (id: string) => utils.container.querySelector(`[data-testid="${id}"]`)
+  const requireTestId = (id: string): HTMLElement => {
+    const element = byTestId(id)
+    if (!element) throw new Error(`expected element with data-testid="${id}"`)
+    return element as HTMLElement
+  }
+  return {
+    ...utils,
+    queryClient,
+    calls,
+    callsOf: (kind: Call['kind']) => calls.filter((call) => call.kind === kind),
+    byTestId,
+    requireTestId,
+    field: <T extends HTMLElement>(id: string) => requireTestId(id) as T,
+    setStored: (content: string) => {
+      stored = content
+    },
+  }
+}
+
+async function openStatefulEditor(u: ReturnType<typeof setupStateful>, name: string) {
+  await waitFor(() => expect(u.byTestId(`command-row-${name}`)).toBeTruthy())
+  fireEvent.click(u.requireTestId(`command-edit-${name}`))
+}
+
+describe('AgentCommandEditorDialog — content stays coherent with the file on disk', () => {
+  test('a reopened editor shows the content that was just saved, not the pre-save file', async () => {
+    const u = setupStateful()
+    await openStatefulEditor(u, 'deploy')
+    await waitFor(() =>
+      expect(u.field<HTMLInputElement>('command-editor-description').value).toBe(
+        'Deploy the current branch',
+      ),
+    )
+
+    fireEvent.change(u.requireTestId('command-editor-description'), {
+      target: { value: 'Deploy staging' },
+    })
+    fireEvent.click(u.requireTestId('command-editor-save'))
+
+    await waitFor(() => expect(u.callsOf('update').length).toBe(1))
+    await waitFor(() => expect(u.byTestId('command-editor-save')).toBeNull())
+
+    fireEvent.click(u.requireTestId('command-edit-deploy'))
+    await waitFor(() =>
+      expect(u.field<HTMLInputElement>('command-editor-description').value).toBe('Deploy staging'),
+    )
+  })
+
+  test('a background refetch applies fresh file content to the editor that is already open', async () => {
+    const u = setupStateful()
+    await openStatefulEditor(u, 'deploy')
+    await waitFor(() =>
+      expect(u.field<HTMLInputElement>('command-editor-model').value).toBe('gpt-5'),
+    )
+
+    u.setStored(['---', 'description: "Deploy hotfixes"', '---', 'Ship fast'].join('\n'))
+    await act(async () => {
+      await u.queryClient.invalidateQueries({ queryKey: agentCommandsQueryKey('coder') })
+    })
+
+    await waitFor(() =>
+      expect(u.field<HTMLInputElement>('command-editor-description').value).toBe('Deploy hotfixes'),
+    )
+  })
+
+  test('an identical background refetch never resets the text the user is typing', async () => {
+    const u = setupStateful()
+    await openStatefulEditor(u, 'deploy')
+    await waitFor(() =>
+      expect(u.field<HTMLInputElement>('command-editor-description').value).toBe(
+        'Deploy the current branch',
+      ),
+    )
+    const detailCalls = u.callsOf('detail').length
+
+    fireEvent.change(u.requireTestId('command-editor-description'), {
+      target: { value: 'MY TYPING' },
+    })
+    await act(async () => {
+      await u.queryClient.invalidateQueries({ queryKey: agentCommandsQueryKey('coder') })
+    })
+    await waitFor(() => expect(u.callsOf('detail').length).toBe(detailCalls + 1))
+
+    expect(u.field<HTMLInputElement>('command-editor-description').value).toBe('MY TYPING')
+    expect(u.field<HTMLTextAreaElement>('command-editor-template').value).toBe(
+      'Ship $1 from @src/main.ts',
+    )
   })
 })
