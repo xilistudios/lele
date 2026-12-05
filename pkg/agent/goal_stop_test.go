@@ -236,3 +236,67 @@ func TestStopDuringGoalJudgeDiscardsDoneVerdict(t *testing.T) {
 		t.Fatal("goal loop still marked active after /stop")
 	}
 }
+
+type contextAwareGoalJudge struct {
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (j *contextAwareGoalJudge) JudgeGoal(ctx context.Context, _ string, _ string, _ string) (bool, string, error) {
+	j.once.Do(func() { close(j.entered) })
+	<-ctx.Done()
+	return false, "", ctx.Err()
+}
+
+func TestStopCommandCancelsTheGoalContext(t *testing.T) {
+	al, runner, agent, gm := newGoalStopTestLoop(t)
+	const sessionKey = "test-session-ctx-cancel"
+
+	judge := &contextAwareGoalJudge{entered: make(chan struct{})}
+	gm.SetJudge(judge)
+	gm.Set(sessionKey, "Ship the fix", 10)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runner.maybeRunGoalContinuation(agent, processOptions{
+			SessionKey: sessionKey,
+			Channel:    "native",
+			ChatID:     "chat-1",
+		}, "working on it")
+	}()
+
+	select {
+	case <-judge.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("goal loop never reached the judge")
+	}
+	waitForGoalLoopActive(t, al, sessionKey)
+
+	if _, handled := al.commandHandler.handleCommand(context.Background(), bus.InboundMessage{
+		Channel:    "native",
+		SenderID:   "tui",
+		ChatID:     "chat-1",
+		Content:    "/stop",
+		SessionKey: sessionKey,
+	}); !handled {
+		t.Fatal("/stop was not handled")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("/stop did not cancel the goal context: the judge is still blocked on ctx.Done()")
+	}
+
+	goal := gm.Get(sessionKey)
+	if goal == nil {
+		t.Fatal("goal disappeared after /stop")
+	}
+	if goal.Status != GoalPaused {
+		t.Fatalf("goal status after /stop = %q, want %q", goal.Status, GoalPaused)
+	}
+	if al.isGoalLoopActive(sessionKey) {
+		t.Fatal("goal loop still marked active after /stop")
+	}
+}
