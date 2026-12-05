@@ -9,7 +9,7 @@ import type { ApiClient } from '../services/http/client'
 export const agentCommandsQueryKey = (agentId: string) => ['agentCommands', agentId] as const
 
 export const agentCommandDetailQueryKey = (agentId: string, name: string | null) =>
-  ['agentCommand', agentId, name ?? ''] as const
+  ['agentCommands', agentId, name ?? ''] as const
 
 export function invalidateAgentCommands(queryClient: QueryClient, agentId: string) {
   queryClient.invalidateQueries({ queryKey: agentCommandsQueryKey(agentId) })
