@@ -61,7 +61,7 @@ func parseCLIArgs(args []string, defaultSession string) (message, sessionKey str
 	return message, sessionKey, debug, verbose
 }
 
-func agentCmd(sessionID string) {
+var agentCmd = func(sessionID string) {
 	message, sessionKey, debug, verbose := parseCLIArgs(os.Args[2:], sessionID)
 
 	logger.SetQuiet(true)

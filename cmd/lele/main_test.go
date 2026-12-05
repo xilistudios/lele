@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"reflect"
 	"testing"
 )
@@ -163,6 +164,116 @@ func TestParseConfigDirFlag(t *testing.T) {
 			}
 			if !reflect.DeepEqual(gotRemaining, tt.wantRemaining) {
 				t.Errorf("remaining = %v, want %v", gotRemaining, tt.wantRemaining)
+			}
+		})
+	}
+}
+
+type dispatchCapture struct {
+	agentSessions []string
+	tuiSessions   []string
+}
+
+func captureDispatch(t *testing.T, argv []string) *dispatchCapture {
+	t.Helper()
+
+	originalArgs, originalAgentCmd, originalTuiCmd := os.Args, agentCmd, tuiCmd
+	t.Cleanup(func() {
+		os.Args, agentCmd, tuiCmd = originalArgs, originalAgentCmd, originalTuiCmd
+	})
+
+	capture := &dispatchCapture{}
+	agentCmd = func(sessionID string) {
+		capture.agentSessions = append(capture.agentSessions, sessionID)
+	}
+	tuiCmd = func(sessionID string) {
+		capture.tuiSessions = append(capture.tuiSessions, sessionID)
+	}
+
+	os.Args = argv
+	main()
+
+	return capture
+}
+
+func assertCapturedSessions(t *testing.T, handler string, got, want []string) {
+	t.Helper()
+
+	if len(got) != len(want) {
+		t.Fatalf("%s called with %q (%d times), want %q (%d times)", handler, got, len(got), want, len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%s call %d received session %q, want %q", handler, i, got[i], want[i])
+		}
+	}
+}
+
+func TestMainDispatchesSessionToCommandHandlers(t *testing.T) {
+	tests := []struct {
+		name                string
+		argv                []string
+		wantAgentSessions   []string
+		wantTuiSessions     []string
+		wantAgentSessionKey string
+	}{
+		{
+			name:                "session flag before the subcommand reaches the agent",
+			argv:                []string{"lele", "-s", "project-a", "agent", "-m", "hi"},
+			wantAgentSessions:   []string{"project-a"},
+			wantAgentSessionKey: "project-a",
+		},
+		{
+			name:                "session flag after the subcommand reaches the agent",
+			argv:                []string{"lele", "agent", "-s", "project-a", "-m", "hi"},
+			wantAgentSessions:   []string{"project-a"},
+			wantAgentSessionKey: "project-a",
+		},
+		{
+			name:                "long session flag after the subcommand reaches the agent",
+			argv:                []string{"lele", "agent", "--session", "project-a", "-m", "hi"},
+			wantAgentSessions:   []string{"project-a"},
+			wantAgentSessionKey: "project-a",
+		},
+		{
+			name:                "agent without a session flag falls back to the CLI session",
+			argv:                []string{"lele", "agent", "-m", "hi"},
+			wantAgentSessions:   []string{""},
+			wantAgentSessionKey: defaultCLISession,
+		},
+		{
+			name:            "tui subcommand receives the session flag",
+			argv:            []string{"lele", "tui", "-s", "project-a"},
+			wantTuiSessions: []string{"project-a"},
+		},
+		{
+			name:            "lone session flag starts the tui",
+			argv:            []string{"lele", "-s", "project-a"},
+			wantTuiSessions: []string{"project-a"},
+		},
+		{
+			name:            "tui without a session flag is still dispatched",
+			argv:            []string{"lele", "tui"},
+			wantTuiSessions: []string{""},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			capture := captureDispatch(t, tt.argv)
+
+			assertCapturedSessions(t, "agentCmd", capture.agentSessions, tt.wantAgentSessions)
+			assertCapturedSessions(t, "tuiCmd", capture.tuiSessions, tt.wantTuiSessions)
+
+			if tt.wantAgentSessionKey == "" {
+				return
+			}
+			if len(os.Args) < 3 {
+				t.Fatalf("main() left os.Args = %v, want the agent arguments after the subcommand", os.Args)
+			}
+			_, sessionKey, _, _ := parseCLIArgs(os.Args[2:], capture.agentSessions[0])
+			if sessionKey != tt.wantAgentSessionKey {
+				t.Errorf("lele agent ran with session %q, want %q", sessionKey, tt.wantAgentSessionKey)
 			}
 		})
 	}

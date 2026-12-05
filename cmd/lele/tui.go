@@ -37,7 +37,7 @@ func shutdownTUI(model tuiCloser, cancel context.CancelFunc, loop turnJoiner) {
 	}
 }
 
-func tuiCmd(sessionID string) {
+var tuiCmd = func(sessionID string) {
 	logger.SetQuiet(true)
 
 	cfg, err := loadConfig()
