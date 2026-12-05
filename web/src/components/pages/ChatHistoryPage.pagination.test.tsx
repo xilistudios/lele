@@ -109,7 +109,7 @@ const authValue = {
   session: { token: 'token', client_id: 'client-1' },
 } as unknown as AuthContextValue
 
-function makeLogicValue(sessions: ChatSession[]) {
+function makeLogicValue(sessions: ChatSession[], overrides: Partial<AppLogicContextValue> = {}) {
   return {
     sessions,
     currentSessionKey: null,
@@ -127,17 +127,18 @@ function makeLogicValue(sessions: ChatSession[]) {
     onToggleSidebar: () => undefined,
     onSelectMode: () => undefined,
     onLogout: async () => undefined,
+    ...overrides,
   } as unknown as AppLogicContextValue
 }
 
-function renderPage(sessions: ChatSession[]) {
+function renderPage(sessions: ChatSession[], overrides: Partial<AppLogicContextValue> = {}) {
   return render(
     createElement(
       AuthContext.Provider,
       { value: authValue },
       createElement(
         AppLogicContext.Provider,
-        { value: makeLogicValue(sessions) },
+        { value: makeLogicValue(sessions, overrides) },
         createElement(MemoryRouter, { initialEntries: ['/chats'] }, createElement(ChatHistoryPage)),
       ),
     ),
@@ -328,4 +329,84 @@ describe('ChatHistoryPage pagination', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(requests).toHaveLength(2)
   })
+})
+function clickRowButtonWithText(view: RenderedView, rowName: string, text: string) {
+  const select = view.getByRole('button', { name: new RegExp(`^${rowName}`) })
+  const row = select.parentElement as HTMLElement
+  const button = Array.from(row.querySelectorAll('button')).find(
+    (candidate) => candidate !== select && candidate.textContent?.trim() === text,
+  )
+  if (!button) throw new Error(`no "${text}" button in the row for ${rowName}`)
+  fireEvent.click(button)
+}
+
+function openRowMenu(view: RenderedView, rowName: string) {
+  const select = view.getByRole('button', { name: new RegExp(`^${rowName}`) })
+  const row = select.parentElement as HTMLElement
+  const menu = Array.from(row.querySelectorAll('button')).find((candidate) => candidate !== select)
+  if (!menu) throw new Error(`no menu button in the row for ${rowName}`)
+  fireEvent.click(menu)
+}
+
+function deleteRow(view: RenderedView, rowName: string) {
+  openRowMenu(view, rowName)
+  clickRowButtonWithText(view, rowName, i18n.t('chat.deleteSession'))
+  clickRowButtonWithText(view, rowName, i18n.t('chat.confirmDelete'))
+}
+
+function installDeletingLogic(server: ChatSession[]) {
+  return {
+    onDeleteSession: async (key: string) => {
+      const index = server.findIndex((session) => session.key === key)
+      if (index >= 0) server.splice(index, 1)
+      return null
+    },
+  }
+}
+
+describe('ChatHistoryPage — deleting a session', () => {
+  test('a deleted session leaves the list instead of returning from the fetched pages', async () => {
+    const requests: PageRequest[] = []
+    const server = ALL_SESSIONS.slice(0, 25)
+    installSessionServer(requests, server)
+
+    const view = renderPage([], installDeletingLogic(server))
+    await settle(() => renderedChatCount(view) === CHAT_PAGE_SIZE, 'the first page renders')
+    expect(sessionCount(view, /^Chat 012/)).toBe(1)
+
+    deleteRow(view, 'Chat 012')
+
+    await settle(() => sessionCount(view, /^Chat 012/) === 0, 'the deleted row is gone for good')
+  }, 30_000)
+
+  test('loading the next page after a delete does not skip the row at the page boundary', async () => {
+    const requests: PageRequest[] = []
+    const server = ALL_SESSIONS.slice(0, 45)
+    installSessionServer(requests, server)
+    installIntersectionObserver()
+
+    const view = renderPage([], installDeletingLogic(server))
+    await settle(() => renderedChatCount(view) === CHAT_PAGE_SIZE, 'the first page renders')
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 1,
+      'the second page is prefetched',
+    )
+
+    deleteRow(view, 'Chat 025')
+    await settle(() => sessionCount(view, /^Chat 025/) === 0, 'the deleted row is gone')
+
+    await settle(hasLiveSentinel, 'the sentinel is observed')
+    scrollSentinelIntoView()
+
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 2,
+      'the third page is requested',
+    )
+    expect(requests.filter((request) => request.offset > 0)[1]?.offset).toBe(CHAT_PAGE_SIZE * 2 - 1)
+
+    await settle(
+      () => sessionCount(view, /^Chat 040/) === 1,
+      'the session at the page boundary is not skipped',
+    )
+  }, 30_000)
 })
