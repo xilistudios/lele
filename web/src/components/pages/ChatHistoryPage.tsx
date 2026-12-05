@@ -92,7 +92,7 @@ export function ChatHistoryPage() {
       if (kindRef.current !== requestedKind) return
       if (data?.sessions?.length) {
         setAllFetchedSessions((prev) => [...prev, ...data.sessions])
-        setNextOffset(nextOffset + data.sessions.length)
+        setNextOffset((offset) => offset + data.sessions.length)
       }
       setHasMore(data?.has_more ?? false)
       setTotal(data?.total ?? 0)

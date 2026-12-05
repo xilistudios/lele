@@ -47,6 +47,45 @@ function installSessionServer(requests: PageRequest[], sessions = ALL_SESSIONS) 
   }) as unknown as typeof fetch
 }
 
+type DeferredServer = { release: () => void }
+
+function installDeferredSessionServer(
+  requests: PageRequest[],
+  sessions: ChatSession[],
+  deferRequest: number,
+): DeferredServer {
+  let pending: (() => void) | null = null
+  globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (!url.split('?')[0].endsWith('/api/v1/chat/sessions')) {
+      return new Response(JSON.stringify({ error: `unexpected fetch: ${url}` }), { status: 404 })
+    }
+    const params = new URL(url).searchParams
+    const offset = Number(params.get('offset') ?? '0')
+    const limit = Number(params.get('limit') ?? String(CHAT_PAGE_SIZE))
+    requests.push({ offset, limit })
+    const payload = JSON.stringify({
+      sessions: sessions.slice(offset, offset + limit),
+      total: sessions.length,
+      has_more: offset + limit < sessions.length,
+    })
+    const respond = () =>
+      new Response(payload, { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (requests.length !== deferRequest) return respond()
+    return new Promise<Response>((resolve) => {
+      pending = () => resolve(respond())
+    })
+  }) as unknown as typeof fetch
+  return {
+    release: () => {
+      if (!pending) throw new Error('no deferred page request in flight')
+      const resolve = pending
+      pending = null
+      resolve()
+    },
+  }
+}
+
 type ObserverRecord = {
   callback: IntersectionObserverCallback
   targets: Set<Element>
@@ -407,6 +446,41 @@ describe('ChatHistoryPage — deleting a session', () => {
     await settle(
       () => sessionCount(view, /^Chat 040/) === 1,
       'the session at the page boundary is not skipped',
+    )
+  }, 30_000)
+
+  test('a delete during an in-flight page request does not shift the window by a phantom row', async () => {
+    const requests: PageRequest[] = []
+    const server = ALL_SESSIONS.slice(0, 45)
+    const deferred = installDeferredSessionServer(requests, server, 2)
+    installIntersectionObserver()
+
+    const view = renderPage([], installDeletingLogic(server))
+    await settle(() => renderedChatCount(view) === CHAT_PAGE_SIZE, 'the first page renders')
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 1,
+      'the second page is requested and still in flight',
+    )
+
+    deleteRow(view, 'Chat 003')
+    await settle(() => sessionCount(view, /^Chat 003/) === 0, 'the deleted row is gone')
+
+    deferred.release()
+    await settle(
+      hasLiveSentinel,
+      'the deferred second page lands after the delete and the sentinel is observed',
+    )
+    scrollSentinelIntoView()
+
+    await settle(
+      () => requests.filter((request) => request.offset > 0).length === 2,
+      'the third page is requested',
+    )
+    expect(requests.filter((request) => request.offset > 0)[1]?.offset).toBe(CHAT_PAGE_SIZE * 2 - 1)
+
+    await settle(
+      () => sessionCount(view, /^Chat 040/) === 1,
+      'the row at the shifted page boundary is not skipped',
     )
   }, 30_000)
 })
