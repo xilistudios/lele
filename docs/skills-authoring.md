@@ -30,6 +30,11 @@ lele skills install-builtin
 lele skills list-builtin
 ```
 
+`lele skills install-builtin` copies the builtin skills bundled in the binary
+into `<workspace>/skills`. Skills that already exist are left untouched; pass
+`--force` to overwrite them. It exits non-zero when a skill cannot be installed
+(or when the binary ships no builtin skills).
+
 ## How Skills Reach the Agent Context
 
 To keep the system prompt small, the agent only sees the **5 most used skills**

@@ -90,7 +90,9 @@ func main() {
 			}
 			skillsRemoveCmd(installer, os.Args[3])
 		case "install-builtin":
-			skillsInstallBuiltinCmd(workspace)
+			if code := skillsInstallBuiltinCmd(embeddedFiles, workspace); code != 0 {
+				os.Exit(code)
+			}
 		case "list-builtin":
 			skillsListBuiltinCmd()
 		case "search":

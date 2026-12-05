@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,11 +12,24 @@ import (
 	"github.com/xilistudios/lele/pkg/skills"
 )
 
+const builtinSkillsEmbedDir = "workspace/skills"
+
+type builtinSkillFailure struct {
+	Name string
+	Err  error
+}
+
+type builtinSkillsInstall struct {
+	Installed []string
+	Skipped   []string
+	Failed    []builtinSkillFailure
+}
+
 func skillsHelp() {
 	fmt.Println("\nSkills commands:")
 	fmt.Println("  list                    List installed skills")
 	fmt.Println("  install <repo>          Install skill from GitHub")
-	fmt.Println("  install-builtin          Install all builtin skills to workspace")
+	fmt.Println("  install-builtin [--force] Copy the embedded builtin skills to the workspace")
 	fmt.Println("  list-builtin             List available builtin skills")
 	fmt.Println("  remove <name>           Remove installed skill")
 	fmt.Println("  search                  Search available skills")
@@ -25,6 +39,7 @@ func skillsHelp() {
 	fmt.Println("  lele skills list")
 	fmt.Println("  lele skills install sipeed/lele-skills/weather")
 	fmt.Println("  lele skills install-builtin")
+	fmt.Println("  lele skills install-builtin --force")
 	fmt.Println("  lele skills list-builtin")
 	fmt.Println("  lele skills remove weather")
 }
@@ -79,40 +94,120 @@ func skillsRemoveCmd(installer *skills.SkillInstaller, skillName string) {
 	fmt.Printf("✓ Skill '%s' removed successfully!\n", skillName)
 }
 
-func skillsInstallBuiltinCmd(workspace string) {
-	builtinSkillsDir := "./lele/skills"
+func installBuiltinSkills(builtinFS fs.FS, sourceDir, workspace string, force bool) (builtinSkillsInstall, error) {
+	summary := builtinSkillsInstall{}
+
+	entries, err := fs.ReadDir(builtinFS, sourceDir)
+	if err != nil {
+		return summary, fmt.Errorf("read builtin skills from %s: %w", sourceDir, err)
+	}
+
 	workspaceSkillsDir := filepath.Join(workspace, "skills")
 
-	fmt.Printf("Copying builtin skills to workspace...\n")
-
-	skillsToInstall := []string{
-		"weather",
-		"news",
-		"stock",
-		"calculator",
-	}
-
-	for _, skillName := range skillsToInstall {
-		builtinPath := filepath.Join(builtinSkillsDir, skillName)
-		workspacePath := filepath.Join(workspaceSkillsDir, skillName)
-
-		if _, err := os.Stat(builtinPath); err != nil {
-			fmt.Printf("⊘ Builtin skill '%s' not found: %v\n", skillName, err)
+	for _, entry := range entries {
+		if !entry.IsDir() {
 			continue
 		}
 
-		if err := os.MkdirAll(workspacePath, 0755); err != nil {
-			fmt.Printf("✗ Failed to create directory for %s: %v\n", skillName, err)
+		name := entry.Name()
+		skillSource := sourceDir + "/" + name
+		skillTarget := filepath.Join(workspaceSkillsDir, name)
+
+		_, statErr := os.Stat(skillTarget)
+		switch {
+		case statErr == nil && !force:
+			summary.Skipped = append(summary.Skipped, name)
+			continue
+		case statErr == nil:
+			if err := os.RemoveAll(skillTarget); err != nil {
+				summary.Failed = append(summary.Failed, builtinSkillFailure{Name: name, Err: err})
+				continue
+			}
+		case !os.IsNotExist(statErr):
+			summary.Failed = append(summary.Failed, builtinSkillFailure{Name: name, Err: statErr})
 			continue
 		}
 
-		if err := copyDirectory(builtinPath, workspacePath); err != nil {
-			fmt.Printf("✗ Failed to copy %s: %v\n", skillName, err)
+		if err := copySkillTree(builtinFS, skillSource, skillTarget); err != nil {
+			summary.Failed = append(summary.Failed, builtinSkillFailure{Name: name, Err: err})
+			continue
 		}
+
+		summary.Installed = append(summary.Installed, name)
 	}
 
-	fmt.Println("\n✓ All builtin skills installed!")
+	return summary, nil
+}
+
+func skillInstallBuiltinForceFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--force" || arg == "-f" {
+			return true
+		}
+	}
+	return false
+}
+
+func copySkillTree(builtinFS fs.FS, sourceDir, targetDir string) error {
+	return fs.WalkDir(builtinFS, sourceDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		relative := strings.TrimPrefix(strings.TrimPrefix(path, sourceDir), "/")
+		target := filepath.Join(targetDir, filepath.FromSlash(relative))
+
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0755)
+		}
+
+		data, err := fs.ReadFile(builtinFS, path)
+		if err != nil {
+			return err
+		}
+
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return err
+		}
+
+		return os.WriteFile(target, data, 0644)
+	})
+}
+
+func skillsInstallBuiltinCmd(builtinFS fs.FS, workspace string) int {
+	force := skillInstallBuiltinForceFlag(os.Args[3:])
+	target := filepath.Join(workspace, "skills")
+
+	fmt.Printf("Copying builtin skills to %s...\n", target)
+
+	summary, err := installBuiltinSkills(builtinFS, builtinSkillsEmbedDir, workspace, force)
+
+	for _, name := range summary.Installed {
+		fmt.Printf("  ✓ %s\n", name)
+	}
+	for _, name := range summary.Skipped {
+		fmt.Printf("  ⊘ %s (already present, use --force to overwrite)\n", name)
+	}
+	for _, failure := range summary.Failed {
+		fmt.Printf("  ✗ %s: %v\n", failure.Name, failure.Err)
+	}
+
+	if err != nil {
+		fmt.Printf("\n✗ Failed to install builtin skills: %v\n", err)
+		return 1
+	}
+	if len(summary.Failed) > 0 {
+		fmt.Printf("\n✗ %d builtin skill(s) failed to install\n", len(summary.Failed))
+		return 1
+	}
+	if len(summary.Installed) == 0 {
+		fmt.Printf("\n⊘ Nothing installed: all %d builtin skill(s) are already present.\n", len(summary.Skipped))
+		return 0
+	}
+
+	fmt.Printf("\n✓ Installed %d builtin skill(s) into %s\n", len(summary.Installed), target)
 	fmt.Println("Now you can use them in your workspace.")
+	return 0
 }
 
 func skillsListBuiltinCmd() {

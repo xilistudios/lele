@@ -147,6 +147,7 @@ lele skills search
 lele skills install sipeed/lele-skills/weather
 lele skills show weather
 lele skills remove weather
+lele skills install-builtin --force
 ```
 
 ## `lele client`
