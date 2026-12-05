@@ -199,13 +199,13 @@ func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) *To
 	case "add":
 		return t.addJob(ctx, args)
 	case "list":
-		return t.listJobs()
+		return t.listJobs(ctx)
 	case "remove":
-		return t.removeJob(args)
+		return t.removeJob(ctx, args)
 	case "enable":
-		return t.enableJob(args, true)
+		return t.enableJob(ctx, args, true)
 	case "disable":
-		return t.enableJob(args, false)
+		return t.enableJob(ctx, args, false)
 	default:
 		return ErrorResult(fmt.Sprintf("unknown action: %s", action))
 	}
@@ -345,15 +345,22 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 	return SilentResult(fmt.Sprintf("Cron job added: %s (id: %s%s)", job.Name, job.ID, scopeInfo))
 }
 
-func (t *CronTool) listJobs() *ToolResult {
-	jobs := t.cronService.ListJobs(false)
+func (t *CronTool) listJobs(ctx context.Context) *ToolResult {
+	_, chatID, sessionKey := t.turnContext(ctx)
 
-	if len(jobs) == 0 {
+	var visible []cron.CronJob
+	for _, j := range t.cronService.ListJobs(false) {
+		if jobBelongsToCaller(&j, chatID, sessionKey) {
+			visible = append(visible, j)
+		}
+	}
+
+	if len(visible) == 0 {
 		return SilentResult("No scheduled jobs")
 	}
 
 	result := "Scheduled jobs:\n"
-	for _, j := range jobs {
+	for _, j := range visible {
 		var scheduleInfo string
 		if j.Schedule.Kind == "every" && j.Schedule.EveryMS != nil {
 			scheduleInfo = fmt.Sprintf("every %ds", *j.Schedule.EveryMS/1000)
@@ -376,10 +383,14 @@ func (t *CronTool) listJobs() *ToolResult {
 	return SilentResult(result)
 }
 
-func (t *CronTool) removeJob(args map[string]interface{}) *ToolResult {
+func (t *CronTool) removeJob(ctx context.Context, args map[string]interface{}) *ToolResult {
 	jobID, ok := args["job_id"].(string)
 	if !ok || jobID == "" {
 		return ErrorResult("job_id is required for remove")
+	}
+
+	if !t.callerOwnsJob(ctx, jobID) {
+		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
 	}
 
 	if t.cronService.RemoveJob(jobID) {
@@ -388,10 +399,14 @@ func (t *CronTool) removeJob(args map[string]interface{}) *ToolResult {
 	return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
 }
 
-func (t *CronTool) enableJob(args map[string]interface{}, enable bool) *ToolResult {
+func (t *CronTool) enableJob(ctx context.Context, args map[string]interface{}, enable bool) *ToolResult {
 	jobID, ok := args["job_id"].(string)
 	if !ok || jobID == "" {
 		return ErrorResult("job_id is required for enable/disable")
+	}
+
+	if !t.callerOwnsJob(ctx, jobID) {
+		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
 	}
 
 	job := t.cronService.EnableJob(jobID, enable)
@@ -404,6 +419,35 @@ func (t *CronTool) enableJob(args map[string]interface{}, enable bool) *ToolResu
 		status = "disabled"
 	}
 	return SilentResult(fmt.Sprintf("Cron job '%s' %s", job.Name, status))
+}
+
+func (t *CronTool) callerOwnsJob(ctx context.Context, jobID string) bool {
+	job := t.cronService.GetJob(jobID)
+	if job == nil {
+		return false
+	}
+	_, chatID, sessionKey := t.turnContext(ctx)
+	return jobBelongsToCaller(job, chatID, sessionKey)
+}
+
+func jobBelongsToCaller(job *cron.CronJob, callerChatID, callerSessionKey string) bool {
+	if callerSessionKey == "" {
+		return true
+	}
+	if owner := job.Payload.SessionKey; owner != "" {
+		return SessionKeysRelated(owner, callerSessionKey)
+	}
+	if job.Payload.To == "" {
+		return true
+	}
+	if callerChatID != "" && job.Payload.To == callerChatID {
+		return true
+	}
+	origin := job.Payload.To
+	if job.Payload.Channel != "" && !strings.Contains(origin, ":") {
+		origin = job.Payload.Channel + ":" + origin
+	}
+	return SessionKeysRelated(origin, callerSessionKey)
 }
 
 func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) string {
