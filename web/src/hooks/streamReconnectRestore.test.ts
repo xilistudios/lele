@@ -4,6 +4,7 @@ import type { ChatMessage } from '../lib/types'
 import {
   handleMessageComplete,
   handleMessageStream,
+  handleMessageThinking,
   handleWelcome,
 } from './event-handlers/streaming'
 import type { MessageEventContext } from './event-handlers/types'
@@ -17,6 +18,9 @@ const SNAPSHOT_A = 'Hello world, how '
 const SNAPSHOT_B = 'Hello world, how are'
 const DELTA = ' you?'
 const FULL = 'Hello world, how are you?'
+const REASONING_PARTIAL = 'think-1 '
+const REASONING_SNAPSHOT = 'think-1 think-2 '
+const REASONING_DELTA = 'think-3 '
 
 function appendDelta(messages: ChatMessage[], msgId: string, text: string): ChatMessage[] {
   return messages.map((m) => (m.id === msgId ? { ...m, content: `${m.content}${text}` } : m))
@@ -110,17 +114,6 @@ describe('migrateRestoreId — reconnect while the restore placeholder is live',
     expect(streamed.some((m) => m.id.startsWith('restore-'))).toBe(false)
   })
 
-  test('keeps the local partial when the server snapshot is empty', () => {
-    let streaming = reconnectSequence()
-    streaming = restoreInProgressAssistant(streaming, SESSION, '', '', false)
-
-    const reconciled = migrateRestoreId(streaming, 'X', SESSION)
-
-    const live = assistants(reconciled)
-    expect(live).toHaveLength(1)
-    expect(live[0].content).toBe(SNAPSHOT_B)
-    expect(live[0].streaming).toBe(true)
-  })
 })
 
 describe('mid-stream reconnect through the event handlers', () => {
@@ -153,6 +146,78 @@ describe('mid-stream reconnect through the event handlers', () => {
     expect(assistants(streamed)[0].id).toBe('X')
     expect(assistants(streamed)[0].content).toBe(FULL)
     expect(streamed.some((m) => m.id.startsWith('restore-'))).toBe(false)
+  })
+
+  test('an empty server snapshot keeps the local partial on the live bubble', () => {
+    const { ctx, getStreaming } = makeCtx(
+      finalizeStreamingAssistantsForSession(
+        [
+          createAssistantMessage({
+            id: 'X',
+            sessionKey: SESSION,
+            content: PARTIAL,
+            streaming: true,
+          }),
+        ],
+        SESSION,
+      ),
+    )
+
+    handleWelcome(ctx, {
+      session_key: SESSION,
+      processing: true,
+      in_progress_messages: [{ role: 'assistant', content: '' }],
+    })
+
+    expect(getStreaming().find((m) => m.id === `restore-${SESSION}`)?.content).toBe('')
+
+    handleMessageStream(ctx, { message_id: 'X', session_key: SESSION, chunk: DELTA })
+
+    const streamed = appendDelta(getStreaming(), 'X', DELTA)
+
+    expect(assistants(streamed)).toHaveLength(1)
+    expect(assistants(streamed)[0].id).toBe('X')
+    expect(assistants(streamed)[0].content).toBe(PARTIAL + DELTA)
+    expect(assistants(streamed)[0].streaming).toBe(true)
+    expect(streamed.some((m) => m.id.startsWith('restore-'))).toBe(false)
+  })
+
+  test('handleMessageThinking adopts the snapshot reasoning before appending its delta', () => {
+    const { ctx, getStreaming } = makeCtx(
+      finalizeStreamingAssistantsForSession(
+        [
+          createAssistantMessage({
+            id: 'X',
+            sessionKey: SESSION,
+            content: PARTIAL,
+            reasoningContent: REASONING_PARTIAL,
+            streaming: true,
+          }),
+        ],
+        SESSION,
+      ),
+    )
+
+    handleWelcome(ctx, {
+      session_key: SESSION,
+      processing: true,
+      in_progress_messages: [
+        { role: 'assistant', content: SNAPSHOT_B, reasoning_content: REASONING_SNAPSHOT },
+      ],
+    })
+    handleMessageThinking(ctx, {
+      message_id: 'X',
+      session_key: SESSION,
+      chunk: REASONING_DELTA,
+    })
+
+    const live = assistants(getStreaming())
+    expect(live).toHaveLength(1)
+    expect(live[0].id).toBe('X')
+    expect(live[0].streaming).toBe(true)
+    expect(live[0].reasoningContent).toBe(REASONING_SNAPSHOT + REASONING_DELTA)
+    expect(live[0].content).toBe(SNAPSHOT_B)
+    expect(getStreaming().some((m) => m.id.startsWith('restore-'))).toBe(false)
   })
 
   test('handleMessageComplete leaves one final message and no placeholder', () => {
