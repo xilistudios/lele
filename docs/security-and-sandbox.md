@@ -335,8 +335,11 @@ Hardening that needs no migration:
 - back up the vault **without** `keyring.key` (a backup of both is a backup of the plaintext), and keep the
   key off remote or cloud backups;
 - full-disk encryption on the host, and a `$HOME` that is not inside a world-readable path;
-- prefer a keychain backend where one is available (`keyring.backend: "auto"` uses it when present), so the
-  master key lives in the OS secret service instead of the filesystem;
+- prefer a keychain backend where one is available (`keyring.backend: "auto"`, the default, uses it when
+  present), so the master key lives in the OS secret service instead of the filesystem. `auto` never swaps
+  backends behind your back: once `<LeleDir>/keyring.key` exists that file key keeps opening the vault, and a
+  keychain that is locked or unreachable while a vault exists is reported as an error instead of minting a
+  new file key;
 - rotate on suspicion: delete `keyring.key` after re-entering the stored secrets, and treat anything that
   ever read the key as compromised.
 

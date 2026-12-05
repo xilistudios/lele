@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 )
@@ -17,7 +18,6 @@ const masterKeySize = 32
 type KeyProvider interface {
 	GetKey() ([]byte, error)
 	Backend() string
-	Available() bool
 }
 
 const (
@@ -60,14 +60,6 @@ func (p *OSKeychainProvider) GetKey() ([]byte, error) {
 
 func (p *OSKeychainProvider) Backend() string { return BackendKeychain }
 
-func (p *OSKeychainProvider) Available() bool {
-	_, err := keyring.Get(p.service, p.account)
-	if err == nil {
-		return true
-	}
-	return errors.Is(err, keyring.ErrNotFound)
-}
-
 type FileKeyProvider struct {
 	path string
 }
@@ -109,18 +101,78 @@ func (p *FileKeyProvider) GetKey() ([]byte, error) {
 
 func (p *FileKeyProvider) Backend() string { return BackendFile }
 
-func (p *FileKeyProvider) Available() bool {
-	dir := filepath.Dir(p.path)
-	if dir == "" || dir == "." {
-		return true
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false
-	}
-	return true
+type AutoKeyProvider struct {
+	keyFilePath string
+	vaultPath   string
+	keychain    KeyProvider
+
+	mu      sync.Mutex
+	backend string
 }
 
-func NewKeyProvider(leleDir, backend string) KeyProvider {
+func NewAutoKeyProvider(keyFilePath, vaultPath string) *AutoKeyProvider {
+	return &AutoKeyProvider{
+		keyFilePath: keyFilePath,
+		vaultPath:   vaultPath,
+		keychain:    NewOSKeychainProvider(),
+	}
+}
+
+func (p *AutoKeyProvider) GetKey() ([]byte, error) {
+	if key, found, err := p.existingFileKey(); err != nil {
+		return nil, err
+	} else if found {
+		p.setBackend(BackendFile)
+		return key, nil
+	}
+
+	key, keychainErr := p.keychain.GetKey()
+	if keychainErr == nil {
+		p.setBackend(BackendKeychain)
+		return key, nil
+	}
+	if _, statErr := os.Stat(p.vaultPath); statErr == nil {
+		return nil, fmt.Errorf("keyring: keychain backend unavailable and a vault already exists at %s, so falling back to the file backend would make it undecryptable: %w", p.vaultPath, keychainErr)
+	}
+
+	key, err := NewFileKeyProvider(p.keyFilePath).GetKey()
+	if err != nil {
+		return nil, err
+	}
+	p.setBackend(BackendFile)
+	return key, nil
+}
+
+func (p *AutoKeyProvider) existingFileKey() ([]byte, bool, error) {
+	if _, err := os.Stat(p.keyFilePath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("keyring: read key file: %w", err)
+	}
+	key, err := NewFileKeyProvider(p.keyFilePath).GetKey()
+	if err != nil {
+		return nil, false, err
+	}
+	return key, true, nil
+}
+
+func (p *AutoKeyProvider) setBackend(backend string) {
+	p.mu.Lock()
+	p.backend = backend
+	p.mu.Unlock()
+}
+
+func (p *AutoKeyProvider) Backend() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.backend == "" {
+		return BackendAuto
+	}
+	return p.backend
+}
+
+func NewKeyProvider(leleDir, vaultPath, backend string) KeyProvider {
 	keyFilePath := filepath.Join(leleDir, "keyring.key")
 
 	switch strings.ToLower(strings.TrimSpace(backend)) {
@@ -129,11 +181,7 @@ func NewKeyProvider(leleDir, backend string) KeyProvider {
 	case BackendKeychain:
 		return NewOSKeychainProvider()
 	default:
-		osProvider := NewOSKeychainProvider()
-		if osProvider.Available() {
-			return osProvider
-		}
-		return NewFileKeyProvider(keyFilePath)
+		return NewAutoKeyProvider(keyFilePath, vaultPath)
 	}
 }
 

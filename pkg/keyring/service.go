@@ -31,9 +31,9 @@ type Service struct {
 	keyProv KeyProvider
 	audit   *AuditRing
 
-	mu         sync.RWMutex
-	openedOnce sync.Once
-	openErr    error
+	mu     sync.RWMutex
+	openMu sync.Mutex
+	opened bool
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -46,7 +46,7 @@ func NewService(cfg ServiceConfig) *Service {
 	return &Service{
 		cfg:     cfg,
 		store:   NewFileStore(cfg.VaultPath),
-		keyProv: NewKeyProvider(cfg.LeleDir, cfg.Backend),
+		keyProv: NewKeyProvider(cfg.LeleDir, cfg.VaultPath, cfg.Backend),
 		audit:   NewAuditRing(cfg.AuditLogSize),
 	}
 }
@@ -74,15 +74,21 @@ func (s *Service) EnsureOpen() error {
 	if !s.cfg.Enabled {
 		return ErrDisabled
 	}
-	s.openedOnce.Do(func() {
-		key, err := s.keyProv.GetKey()
-		if err != nil {
-			s.openErr = err
-			return
-		}
-		s.openErr = s.store.Open(key)
-	})
-	return s.openErr
+	s.openMu.Lock()
+	defer s.openMu.Unlock()
+	if s.opened {
+		return nil
+	}
+
+	key, err := s.keyProv.GetKey()
+	if err != nil {
+		return err
+	}
+	if err := s.store.Open(key); err != nil {
+		return err
+	}
+	s.opened = true
+	return nil
 }
 
 func (s *Service) Backend() string {
@@ -314,10 +320,11 @@ func (s *Service) Count() int {
 }
 
 func (s *Service) Status() map[string]interface{} {
+	count := s.Count()
 	return map[string]interface{}{
 		"enabled": s.cfg.Enabled,
 		"backend": s.Backend(),
-		"count":   s.Count(),
+		"count":   count,
 	}
 }
 
