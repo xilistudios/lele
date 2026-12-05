@@ -395,12 +395,16 @@ func (n *NativeChannel) handleWSMessage(client *WSClient, msg WSMessage) {
 	}
 }
 
-// wsEventsRequiringSessionOwnership lists the inbound events that act on behalf
-// of the session the socket was opened for. A socket authenticates once, in the
-// handshake, so a client revoked afterwards (by this process or another one)
-// would otherwise keep approving commands and driving turns until its socket
-// happened to close.
-var wsEventsRequiringSessionOwnership = map[string]bool{
+// wsEventsRequiringValidClient lists the inbound events that act on behalf of
+// the authenticated client. A socket authenticates once, in the handshake, so a
+// client revoked afterwards (by this process or another one) would otherwise
+// keep approving commands and driving turns until its socket happened to close.
+//
+// The check is about the client, not about the session the socket was opened
+// for: message, subscribe and typing already validate the session their payload
+// targets, and a socket that outlives the deletion of its session must still be
+// able to subscribe to the next one.
+var wsEventsRequiringValidClient = map[string]bool{
 	"message":   true,
 	"approve":   true,
 	"subscribe": true,
@@ -409,13 +413,17 @@ var wsEventsRequiringSessionOwnership = map[string]bool{
 }
 
 func (n *NativeChannel) authorizeWSEvent(client *WSClient, event string) bool {
-	if !wsEventsRequiringSessionOwnership[event] {
+	if !wsEventsRequiringValidClient[event] {
 		return true
 	}
-	if client == nil || client.ClientInfo == nil {
+	if n.auth == nil || client == nil || client.ClientInfo == nil {
 		return false
 	}
-	return n.validateSessionOwnership(client.ClientInfo.ClientID, client.SessionKey)
+	// RemoveClient deletes the map entry, so a revoked client fails here even
+	// though its socket still holds a valid token. A rotated client keeps the
+	// same client ID and passes.
+	_, ok := n.auth.GetClient(client.ClientInfo.ClientID)
+	return ok
 }
 
 func (n *NativeChannel) handleWSClientMessage(client *WSClient, data json.RawMessage, eventID string) {
