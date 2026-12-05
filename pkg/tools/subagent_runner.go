@@ -493,11 +493,11 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 			logger.ErrorCF("subagent", "Subagent FAILED: "+errType, errDetails)
 
 			task.lastErr = err
+			task.Status = SubagentStatusFailed
+			task.Summary = fmt.Sprintf("Subagent execution failed [%s]", errType)
+			task.Result = fmt.Sprintf("Error [%s]: %v", errType, err)
 		}
 
-		task.Status = SubagentStatusFailed
-		task.Summary = fmt.Sprintf("Subagent execution failed [%s]", errType)
-		task.Result = fmt.Sprintf("Error [%s]: %v", errType, err)
 		task.ContextRequest = ""
 		task.Updated = time.Now().UnixMilli()
 		result = &ToolResult{

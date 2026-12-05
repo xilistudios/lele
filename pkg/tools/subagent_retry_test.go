@@ -294,8 +294,8 @@ func TestSubagentExplicitCancelDuringBackoff(t *testing.T) {
 	}
 
 	snap := task.Snapshot()
-	if snap.Status != SubagentStatusFailed {
-		t.Errorf("status = %q, want %q (terminal failure, no retry)", snap.Status, SubagentStatusFailed)
+	if snap.Status != SubagentStatusCancelled {
+		t.Errorf("status = %q, want %q (terminal cancellation, no retry)", snap.Status, SubagentStatusCancelled)
 	}
 	if snap.RetryCount != 0 {
 		t.Errorf("RetryCount = %d, want 0 (cancelled task must not retry)", snap.RetryCount)
