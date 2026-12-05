@@ -1444,8 +1444,13 @@ func assertNilProvidersPrecondition(t *testing.T, body string) {
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
 	}
-	if cfg.Providers != nil {
-		t.Fatalf("precondition: loadConfig().Providers = %+v, want nil for config %s", cfg.Providers, body)
+	if cfg.Providers == nil {
+		return
+	}
+	for name, provider := range cfg.Providers.Named {
+		if !provider.IsEmpty() {
+			t.Fatalf("precondition: loadConfig().Providers.Named[%q] = %+v, want no configured provider for config %s", name, provider, body)
+		}
 	}
 }
 

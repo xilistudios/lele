@@ -184,6 +184,9 @@ func (c *Config) clone() *Config {
 	cloned.rawDoc = c.rawDoc
 	cloned.base = c.base
 	cloned.gatewayHostExplicit = c.gatewayHostExplicit
+	if c.Providers != nil && cloned.Providers == nil {
+		cloned.Providers = &ProvidersConfig{}
+	}
 	return &cloned
 }
 
@@ -1520,8 +1523,11 @@ func LoadConfig(path string) (*Config, error) {
 			_, sessionEphemeralConfigured = rawSession["ephemeral"]
 		}
 	}
-	if providersRaw, ok := rawDoc["providers"]; ok && len(providersRaw) > 2 {
-		providersConfigured = true
+	if providersRaw, ok := rawDoc["providers"]; ok {
+		var providerEntries map[string]json.RawMessage
+		if err := json.Unmarshal(providersRaw, &providerEntries); err == nil && len(providerEntries) > 0 {
+			providersConfigured = true
+		}
 	}
 
 	if err := json.Unmarshal(expanded, cfg); err != nil {
@@ -1538,7 +1544,7 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	if !providersConfigured {
-		cfg.Providers = nil
+		cfg.Providers = &ProvidersConfig{}
 	}
 
 	if err := env.Parse(cfg); err != nil {
