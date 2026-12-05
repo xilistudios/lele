@@ -455,6 +455,17 @@ never lands in a file that did not carry it. Only a config object that never
 loaded a document at all — built in memory, as `lele setup` does — writes the
 whole runtime tree, because there is nothing to diff against.
 
+The Web UI settings document (`GET /api/v1/config`) follows the same rule from
+the other side. When `config.json` does not exist it is seeded from the built-in
+defaults, not from the env-applied runtime: nothing is stored, so nothing is
+offered as stored, and the page shows the default value of every field even
+where the environment supplies a different one — those values are in effect for
+the running instance only. A save over the missing file therefore creates it
+with the fields the page changed and no env-provided value. Once the file
+exists, the document reflects the env-applied configuration (a credential coming
+from the environment reads as stored and masked), and a save still writes only
+the delta against the file.
+
 ## Environment Variables
 
 Many config keys can be overridden via environment variables.
