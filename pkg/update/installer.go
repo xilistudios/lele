@@ -115,7 +115,9 @@ func backupStamp(path string) (time.Time, bool) {
 	if len(base) <= len(backupNameStampLayout) {
 		return time.Time{}, false
 	}
-	parsed, err := time.ParseInLocation(backupNameStampLayout, base[len(base)-len(backupNameStampLayout):], time.Local)
+	// Backup names carry a local wall-clock stamp (backup() formats time.Now()), so the
+	// stamp must be read in the host zone to stay comparable with file modification times.
+	parsed, err := time.ParseInLocation(backupNameStampLayout, base[len(base)-len(backupNameStampLayout):], time.Local) //nolint:gosmopolitan // host zone is inherent to the on-disk name format
 	if err != nil {
 		return time.Time{}, false
 	}
