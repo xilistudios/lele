@@ -139,3 +139,22 @@ func TestRemovedClientWebSocketCannotSendMessages(t *testing.T) {
 		t.Fatal("revoked socket received no forbidden error")
 	}
 }
+func TestWSWithoutAuthManagerDeniesInsteadOfCrashing(t *testing.T) {
+	nc := &NativeChannel{wsClients: map[string]*WSClient{}}
+	client := newWSClient("unauthenticated", nil, &ClientInfo{ClientID: "c1"}, "native:no-auth")
+
+	payload, err := json.Marshal(WSMessagePayload{Content: "run the turn"})
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	nc.handleWSMessage(client, WSMessage{Version: WSProtocolVersion, Event: "message", Data: payload})
+
+	select {
+	case frame := <-client.SendChan:
+		if !strings.Contains(string(frame), `"forbidden"`) {
+			t.Fatalf("frame = %s, want a forbidden error", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a channel without an auth manager answered nothing")
+	}
+}

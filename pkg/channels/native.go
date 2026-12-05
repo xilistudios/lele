@@ -1435,6 +1435,10 @@ func (n *NativeChannel) processAttachments(paths []string, sessionKey string) []
 const maxSubagentOwnershipDepth = 8
 
 func (n *NativeChannel) validateSessionOwnership(clientID, sessionKey string) bool {
+	if n.auth == nil {
+		return false
+	}
+
 	client, ok := n.auth.GetClient(clientID)
 	if !ok {
 		return false
