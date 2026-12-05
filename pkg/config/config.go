@@ -537,11 +537,11 @@ type ProvidersConfig struct {
 }
 
 type ProviderConfig struct {
-	APIKey      string            `json:"api_key" env:"LELE_PROVIDERS_{{.Name}}_API_KEY"`
-	APIBase     string            `json:"api_base" env:"LELE_PROVIDERS_{{.Name}}_API_BASE"`
-	Proxy       string            `json:"proxy,omitempty" env:"LELE_PROVIDERS_{{.Name}}_PROXY"`
-	AuthMethod  string            `json:"auth_method,omitempty" env:"LELE_PROVIDERS_{{.Name}}_AUTH_METHOD"`
-	ConnectMode string            `json:"connect_mode,omitempty" env:"LELE_PROVIDERS_{{.Name}}_CONNECT_MODE"`
+	APIKey      string            `json:"api_key"`
+	APIBase     string            `json:"api_base"`
+	Proxy       string            `json:"proxy,omitempty"`
+	AuthMethod  string            `json:"auth_method,omitempty"`
+	ConnectMode string            `json:"connect_mode,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
 }
 
@@ -1550,6 +1550,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err := env.Parse(cfg); err != nil {
 		return nil, err
 	}
+	cfg.applyProviderEnvOverrides()
 
 	cfg.gatewayHostExplicit = gatewayHostExplicitlyConfigured(rawDoc)
 	cfg.base = cfg.clone()

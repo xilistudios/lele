@@ -473,6 +473,27 @@ Examples:
 - `LELE_TOOLS_CRON_EXEC_TIMEOUT_MINUTES`
 - `LELE_LOGS_PATH`
 
+Providers have their own family. `LELE_PROVIDERS_<NAME>_<FIELD>` overrides one
+field of one provider, where `<NAME>` is the provider key upper-cased with every
+character outside `A-Z0-9` turned into `_` (`openai` → `OPENAI`,
+`alibaba_coding_plan` → `ALIBABA_CODING_PLAN`, a custom `my-proxy` →
+`MY_PROXY`) and `<FIELD>` is one of:
+
+- `API_KEY`
+- `API_BASE`
+- `PROXY`
+- `AUTH_METHOD`
+- `CONNECT_MODE`
+
+For example `LELE_PROVIDERS_ANTHROPIC_API_KEY=sk-…` gives the `anthropic`
+provider its key without putting it in `config.json`, and
+`LELE_PROVIDERS_OLLAMA_API_BASE=http://192.168.1.50:11434/v1` points `ollama` at
+another host. The variable applies to the provider table the runtime reads, so it
+works whether or not `config.json` carries that provider. A variable that is set
+wins over the value in the file; like every other `LELE_*` override it is never
+written back on save.
+`LELE_PROVIDERS_OPENAI_WEB_SEARCH` (`true`/`false`) toggles OpenAI web search.
+
 ## Related Docs
 
 - `docs/agents-models-providers.md`
