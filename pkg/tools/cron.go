@@ -92,7 +92,7 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			},
 			"session_key": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional: Explicit session key for session-scoped jobs. If not provided, uses the current session context.",
+				"description": "Optional: Session key to bind a session-scoped job to. It must be the current session or one of its subagent sessions; any other session key is rejected.",
 			},
 			"spawn": map[string]interface{}{
 				"type":        "object",
@@ -293,6 +293,9 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 
 	sessionKey := currentSessionKey
 	if sk, ok := args["session_key"].(string); ok && sk != "" {
+		if currentSessionKey == "" || !SessionKeysRelated(sk, currentSessionKey) {
+			return ErrorResult("session_key must be the current session or one of its subagent sessions")
+		}
 		sessionKey = sk
 	}
 

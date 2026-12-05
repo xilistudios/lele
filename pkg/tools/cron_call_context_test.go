@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,4 +72,72 @@ func TestCronToolAddUsesCallContextWithoutSharedState(t *testing.T) {
 	if job.Scope != "session" {
 		t.Errorf("Scope = %q, want %q", job.Scope, "session")
 	}
+}
+
+const (
+	scopedSessionA = "agent:main:telegram:direct:chat-A"
+	scopedSessionB = "agent:main:telegram:direct:chat-B"
+)
+
+func addWithSessionKey(t *testing.T, ctx context.Context, sessionKey string) (*cron.CronService, *ToolResult) {
+	t.Helper()
+	tool, svc := newScopedCronTool(t)
+	res := tool.Execute(ctx, map[string]interface{}{
+		"action":      "add",
+		"message":     "summarize this conversation",
+		"at_seconds":  float64(600),
+		"session_key": sessionKey,
+	})
+	return svc, res
+}
+
+func TestCronToolAddRejectsForeignSessionKey(t *testing.T) {
+	t.Run("another session's key is rejected and nothing is stored", func(t *testing.T) {
+		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", scopedSessionA), scopedSessionB)
+		if !res.IsError {
+			t.Fatalf("add with another session's key succeeded: %s", res.ForLLM)
+		}
+		if !strings.Contains(res.ForLLM, "session_key") {
+			t.Errorf("error = %q, want it to name the rejected argument", res.ForLLM)
+		}
+		if jobs := svc.ListJobs(true); len(jobs) != 0 {
+			t.Fatalf("jobs = %d, want nothing stored for a rejected session_key", len(jobs))
+		}
+	})
+
+	t.Run("the caller's own key is accepted", func(t *testing.T) {
+		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", scopedSessionA), scopedSessionA)
+		if res.IsError {
+			t.Fatalf("add with the caller's own key failed: %s", res.ForLLM)
+		}
+		job := jobByMessage(t, svc, "summarize this conversation")
+		if job.Payload.SessionKey != scopedSessionA {
+			t.Errorf("Payload.SessionKey = %q, want %q", job.Payload.SessionKey, scopedSessionA)
+		}
+		if job.Scope != "session" {
+			t.Errorf("Scope = %q, want %q", job.Scope, "session")
+		}
+	})
+
+	t.Run("a subagent key of the caller's session is accepted", func(t *testing.T) {
+		child := scopedSessionA + ":subagent-1"
+		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", scopedSessionA), child)
+		if res.IsError {
+			t.Fatalf("add with a subagent key of the caller failed: %s", res.ForLLM)
+		}
+		job := jobByMessage(t, svc, "summarize this conversation")
+		if job.Payload.SessionKey != child {
+			t.Errorf("Payload.SessionKey = %q, want %q", job.Payload.SessionKey, child)
+		}
+	})
+
+	t.Run("an explicit key without a session context fails closed", func(t *testing.T) {
+		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", ""), scopedSessionA)
+		if !res.IsError {
+			t.Fatalf("add with a session key and no session context succeeded: %s", res.ForLLM)
+		}
+		if jobs := svc.ListJobs(true); len(jobs) != 0 {
+			t.Fatalf("jobs = %d, want nothing stored without a session context", len(jobs))
+		}
+	})
 }
