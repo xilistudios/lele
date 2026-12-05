@@ -46,7 +46,7 @@ func newTestModelWithConfig(t *testing.T, cfg *config.Config, disableOnboarding 
 	msgBus := bus.NewMessageBus()
 	al := agent.NewAgentLoop(cfg, msgBus)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	go al.Run(ctx)
 
 	sessionMgr := al.SessionManager()
