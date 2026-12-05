@@ -20,7 +20,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.onboardingActive = false
 					m.obSkipConfirm = false
 					m.cfg.TUI.OnboardingCompleted = true
-					m.saveConfigToDisk()
+					if err := m.persistConfig(); err != nil {
+						m.onboardingActive = true
+					}
 				} else {
 					m.obSkipConfirm = false
 				}
@@ -63,7 +65,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			lang := langs[m.modalSelectedIdx]
-			_ = m.applyLanguage(lang)
+			if err := m.applyLanguage(lang); err != nil {
+				m.formError = formatLangFeedback(lang, err)
+			}
 			m.onboardingStep = obTheme
 			m.themePreviewName = m.currentThemeName
 			names := theme.Builtins()
@@ -131,7 +135,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.onboardingActive = false
 				m.cfg.TUI.OnboardingCompleted = true
-				m.saveConfigToDisk()
+				if err := m.persistConfig(); err != nil {
+					m.onboardingActive = true
+				}
 			}
 			m.modalSelectedIdx = 0
 		case "esc":
@@ -155,6 +161,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case obDone:
 		if msg.String() == "enter" {
+			if err := m.persistOnboardingCompletion(); err != nil {
+				return m, nil
+			}
 			m.onboardingActive = false
 			m.showWelcome = true
 			m.obVerifying = false

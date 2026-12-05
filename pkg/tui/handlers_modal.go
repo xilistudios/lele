@@ -1050,6 +1050,7 @@ func (m *Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.modalMode == ModalSkillInstall {
 			m.modalMode = ModalSkills
+			m.nextSkillsRequest()
 			m.textInput.SetValue("")
 			m.formError = ""
 			m.loadSkillsList()
@@ -1057,6 +1058,7 @@ func (m *Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.modalMode == ModalSkillPicker {
 			m.modalMode = ModalSkillInstall
+			m.nextSkillsRequest()
 			m.skillsScanResults = nil
 			m.skillsSelectedMap = nil
 			m.formError = ""
@@ -1144,15 +1146,6 @@ func (m *Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "r":
-		if m.modalMode == ModalCron && m.cronService != nil {
-			jobID := m.selectedCronJobID()
-			if jobID != "" {
-				_ = m.cronService.RunJobNow(jobID)
-				m.loadCronJobs()
-				m.reselectCronJob(jobID)
-				return m, m.tickCmd()
-			}
-		}
 		if m.modalMode == ModalSecrets && m.secretsDetailMode {
 			m.secretsReveal = !m.secretsReveal
 			return m, m.tickCmd()

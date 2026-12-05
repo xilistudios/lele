@@ -76,6 +76,7 @@ func NewModel(cfg *config.Config, agentLoop *agent.AgentLoop, sessionMgr *sessio
 		agentLoop:              agentLoop,
 		sessionMgr:             sessionMgr,
 		cfg:                    cfg,
+		configBaseline:         cfg.Snapshot(),
 		ctx:                    ctx,
 		cancel:                 cancel,
 		viewport:               vp,
@@ -125,6 +126,11 @@ func NewModel(cfg *config.Config, agentLoop *agent.AgentLoop, sessionMgr *sessio
 
 	cronStorePath := filepath.Join(cfg.WorkspacePath(), "cron", "jobs.json")
 	m.cronService = cron.NewCronService(cronStorePath, nil)
+	if agentLoop != nil && agentLoop.Store() != nil {
+		if err := m.cronService.SetStore(agentLoop.Store().Cron()); err != nil {
+			log.Printf("warning: cron store unavailable, keeping the legacy jobs file: %v", err)
+		}
+	}
 
 	if len(initialSessionID) > 0 && initialSessionID[0] != "" {
 		sid := initialSessionID[0]

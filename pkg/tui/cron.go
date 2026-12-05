@@ -170,6 +170,7 @@ func (m *Model) renderCronDetail() string {
 	}
 
 	sb.WriteString("\n")
+	sb.WriteString(CommentColorStyle.Render(i18n.T("tui.cronRunNotAvailable")) + "\n")
 	sb.WriteString(CommentColorStyle.Render(i18n.T("tui.cronDetailHints")))
 
 	box := ModalContainer.Width(m.width - 10).Render(sb.String())

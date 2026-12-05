@@ -181,7 +181,9 @@ func (m *Model) handleNormalKey(msg tea.KeyMsg, cmds []tea.Cmd) (*Model, tea.Cmd
 			if cmd != nil {
 				cmds = append(cmds, cmd)
 			}
-			m.chatInput.SetValue("")
+			if !m.keepCommandInput {
+				m.chatInput.SetValue("")
+			}
 		} else if !busy {
 			cmd := m.submitMessage()
 			if cmd != nil {

@@ -114,6 +114,8 @@ func (m *Model) renderActiveModal() string {
 		return m.renderFormModal(title, []string{i18n.T("tui.skillRepoPlaceholder")})
 	case ModalSkillPicker:
 		return m.renderSkillPicker(title)
+	case ModalLangRemote:
+		return m.renderLangRemote(title)
 	case ModalCommandDetail:
 		return m.renderCommandDetail()
 	case ModalMCPDetail:
@@ -265,6 +267,10 @@ func (m *Model) renderModal(modalTitle string) string {
 			hint := truncateRightCells(sanitizeDisplayText(i18n.T("tui.settings.keepAwakeCancelHint")), m.modalTextBudget(2))
 			modalSb.WriteString(HelpStyle.Render("  "+hint) + "\n")
 		}
+	}
+
+	if isSettingsModal(m.modalMode) && !m.themePickerActive {
+		modalSb.WriteString(m.renderSettingsError())
 	}
 
 	modalView := ModalContainer.Render(modalSb.String())

@@ -27,6 +27,31 @@ func newCommandHandler(al *AgentLoop) *commandHandlerImpl {
 	return &commandHandlerImpl{al: al}
 }
 
+var handledCommands = []string{
+	"/agent",
+	"/clear",
+	"/compact",
+	"/goal",
+	"/group",
+	"/list",
+	"/model",
+	"/new",
+	"/show",
+	"/status",
+	"/stop",
+	"/subagents",
+	"/switch",
+	"/think",
+	"/toggle",
+	"/verbose",
+}
+
+func HandledCommands() []string {
+	out := make([]string, len(handledCommands))
+	copy(out, handledCommands)
+	return out
+}
+
 func (ch *commandHandlerImpl) handleCommand(ctx context.Context, msg bus.InboundMessage) (string, bool) {
 	content := strings.TrimSpace(msg.Content)
 	if !strings.HasPrefix(content, "/") {

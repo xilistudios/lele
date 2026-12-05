@@ -9,6 +9,23 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+func isSettingsModal(mode modalType) bool {
+	switch mode {
+	case ModalSettings, ModalSettingsAgents, ModalSettingsAgentEdit,
+		ModalSettingsSystem, ModalSettingsSystemEdit, ModalSettingsTUI:
+		return true
+	}
+	return false
+}
+
+func (m *Model) renderSettingsError() string {
+	if m.formError == "" {
+		return ""
+	}
+	line := "  ✗ " + truncateRightCells(sanitizeDisplayText(m.formError), m.modalTextBudget(4))
+	return "\n" + lipgloss.NewStyle().Foreground(PrimaryColor).Render(line) + "\n"
+}
+
 func (m *Model) renderTUISettings(modalTitle string) string {
 	if m.themePickerActive {
 		return m.renderModal(i18n.T("tui.settings.themePickerTitle"))

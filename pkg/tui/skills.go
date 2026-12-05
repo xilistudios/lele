@@ -18,9 +18,10 @@ type skillsScanMsg struct {
 }
 
 type skillsScanResultMsg struct {
-	skills []channels.ScannedSkill
-	repo   string
-	err    error
+	skills    []channels.ScannedSkill
+	repo      string
+	requestID int
+	err       error
 }
 
 type skillsInstallMsg struct {
@@ -30,6 +31,7 @@ type skillsInstallMsg struct {
 
 type skillsInstallResultMsg struct {
 	installed []string
+	requestID int
 	err       error
 }
 
@@ -41,6 +43,7 @@ type skillToggleMsg struct {
 type skillToggleResultMsg struct {
 	skillName string
 	enabled   bool
+	requestID int
 	err       error
 }
 
@@ -50,6 +53,7 @@ type skillDeleteMsg struct {
 
 type skillDeleteResultMsg struct {
 	skillName string
+	requestID int
 	err       error
 }
 
@@ -65,6 +69,19 @@ func (m *Model) skillInstaller() *skills.SkillInstaller {
 		return nil
 	}
 	return m.agentLoop.SkillInstaller()
+}
+
+func (m *Model) inSkillsFlow() bool {
+	switch m.modalMode {
+	case ModalSkills, ModalSkillInstall, ModalSkillPicker:
+		return true
+	}
+	return false
+}
+
+func (m *Model) nextSkillsRequest() int {
+	m.skillsRequestID++
+	return m.skillsRequestID
 }
 
 func (m *Model) loadSkillsList() {
@@ -120,19 +137,20 @@ func (m *Model) handleSkillsEnter() tea.Cmd {
 }
 
 func (m *Model) toggleSkillCmd(skillName string) tea.Cmd {
+	requestID := m.nextSkillsRequest()
 	return func() tea.Msg {
 		loader := m.skillsLoader()
 		if loader == nil {
-			return skillToggleResultMsg{skillName: skillName, err: fmt.Errorf("skills loader not available")}
+			return skillToggleResultMsg{skillName: skillName, requestID: requestID, err: fmt.Errorf("skills loader not available")}
 		}
 
 		configMgr := loader.GetConfigManager()
 		if configMgr == nil {
-			return skillToggleResultMsg{skillName: skillName, err: fmt.Errorf("workspace config not available")}
+			return skillToggleResultMsg{skillName: skillName, requestID: requestID, err: fmt.Errorf("workspace config not available")}
 		}
 
 		enabled, err := configMgr.Toggle(skillName)
-		return skillToggleResultMsg{skillName: skillName, enabled: enabled, err: err}
+		return skillToggleResultMsg{skillName: skillName, enabled: enabled, requestID: requestID, err: err}
 	}
 }
 
@@ -153,10 +171,11 @@ func (m *Model) handleSkillInstallSubmit() tea.Cmd {
 	m.formError = ""
 	m.skillsFeedback = ""
 
+	requestID := m.nextSkillsRequest()
 	return func() tea.Msg {
 		installer := m.skillInstaller()
 		if installer == nil {
-			return skillsScanResultMsg{repo: repo, err: fmt.Errorf("skill installer not available")}
+			return skillsScanResultMsg{repo: repo, requestID: requestID, err: fmt.Errorf("skill installer not available")}
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -164,7 +183,7 @@ func (m *Model) handleSkillInstallSubmit() tea.Cmd {
 
 		scanned, err := installer.ScanGitHubRepo(ctx, repo)
 		if err != nil {
-			return skillsScanResultMsg{repo: repo, err: err}
+			return skillsScanResultMsg{repo: repo, requestID: requestID, err: err}
 		}
 
 		result := make([]channels.ScannedSkill, 0, len(scanned))
@@ -176,7 +195,7 @@ func (m *Model) handleSkillInstallSubmit() tea.Cmd {
 				HasSKILL:    s.HasSKILL,
 			})
 		}
-		return skillsScanResultMsg{skills: result, repo: repo}
+		return skillsScanResultMsg{skills: result, repo: repo, requestID: requestID}
 	}
 }
 
@@ -198,17 +217,18 @@ func (m *Model) handleSkillPickerEnter() tea.Cmd {
 	}
 
 	repo := m.skillsScanRepo
+	requestID := m.skillsRequestID
 	return func() tea.Msg {
 		installer := m.skillInstaller()
 		if installer == nil {
-			return skillsInstallResultMsg{err: fmt.Errorf("skill installer not available")}
+			return skillsInstallResultMsg{requestID: requestID, err: fmt.Errorf("skill installer not available")}
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
 		installed, err := installer.InstallMultiple(ctx, repo, selected)
-		return skillsInstallResultMsg{installed: installed, err: err}
+		return skillsInstallResultMsg{installed: installed, requestID: requestID, err: err}
 	}
 }
 
@@ -220,44 +240,63 @@ func (m *Model) handleSkillPickerToggle() {
 }
 
 func (m *Model) deleteSkillCmd(skillName string) tea.Cmd {
+	requestID := m.nextSkillsRequest()
 	return func() tea.Msg {
 		installer := m.skillInstaller()
 		if installer == nil {
-			return skillDeleteResultMsg{skillName: skillName, err: fmt.Errorf("skill installer not available")}
+			return skillDeleteResultMsg{skillName: skillName, requestID: requestID, err: fmt.Errorf("skill installer not available")}
 		}
 
 		err := installer.Uninstall(skillName)
-		return skillDeleteResultMsg{skillName: skillName, err: err}
+		return skillDeleteResultMsg{skillName: skillName, requestID: requestID, err: err}
 	}
 }
 
 func (m *Model) handleSkillScanResult(msg skillsScanResultMsg) tea.Cmd {
+	if msg.requestID != m.skillsRequestID {
+		return nil
+	}
+
+	if m.modalMode == ModalSkillInstall {
+		m.formError = ""
+	}
+
 	if msg.err != nil {
-		m.formError = fmt.Sprintf("Scan failed: %v", msg.err)
+		m.skillsFeedback = fmt.Sprintf("Scan failed: %v", msg.err)
+		if m.modalMode == ModalSkillInstall {
+			m.formError = m.skillsFeedback
+		}
 		return m.tickCmd()
 	}
 
 	if len(msg.skills) == 0 {
-		m.formError = "No skills found in this repository"
+		m.skillsFeedback = "No skills found in this repository"
+		if m.modalMode == ModalSkillInstall {
+			m.formError = m.skillsFeedback
+		}
 		return m.tickCmd()
+	}
+
+	if m.modalMode != ModalSkillInstall {
+		return nil
 	}
 
 	m.skillsScanResults = msg.skills
 	m.skillsScanRepo = msg.repo
-	m.formError = ""
 
 	if len(msg.skills) == 1 {
+		requestID := msg.requestID
 		return func() tea.Msg {
 			installer := m.skillInstaller()
 			if installer == nil {
-				return skillsInstallResultMsg{err: fmt.Errorf("skill installer not available")}
+				return skillsInstallResultMsg{requestID: requestID, err: fmt.Errorf("skill installer not available")}
 			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
 			installed, err := installer.InstallMultiple(ctx, msg.repo, []string{msg.skills[0].Path})
-			return skillsInstallResultMsg{installed: installed, err: err}
+			return skillsInstallResultMsg{installed: installed, requestID: requestID, err: err}
 		}
 	}
 
@@ -272,8 +311,15 @@ func (m *Model) handleSkillScanResult(msg skillsScanResultMsg) tea.Cmd {
 }
 
 func (m *Model) handleSkillInstallResult(msg skillsInstallResultMsg) tea.Cmd {
+	if msg.requestID != m.skillsRequestID {
+		return nil
+	}
+
 	if msg.err != nil {
-		m.formError = fmt.Sprintf("Install failed: %v", msg.err)
+		m.skillsFeedback = fmt.Sprintf("Install failed: %v", msg.err)
+		if m.modalMode == ModalSkillInstall {
+			m.formError = m.skillsFeedback
+		}
 		return m.tickCmd()
 	}
 
@@ -287,12 +333,18 @@ func (m *Model) handleSkillInstallResult(msg skillsInstallResultMsg) tea.Cmd {
 
 	m.skillsScanResults = nil
 	m.skillsSelectedMap = nil
-	m.modalMode = ModalSkills
-	m.loadSkillsList()
+	if m.inSkillsFlow() {
+		m.modalMode = ModalSkills
+		m.loadSkillsList()
+	}
 	return m.tickCmd()
 }
 
 func (m *Model) handleSkillToggleResult(msg skillToggleResultMsg) tea.Cmd {
+	if msg.requestID != m.skillsRequestID {
+		return nil
+	}
+
 	if msg.err != nil {
 		m.skillsFeedback = fmt.Sprintf("Toggle failed: %v", msg.err)
 	} else {
@@ -302,18 +354,25 @@ func (m *Model) handleSkillToggleResult(msg skillToggleResultMsg) tea.Cmd {
 		}
 		m.skillsFeedback = fmt.Sprintf(i18n.T("tui.skillToggleSuccess"), msg.skillName, state)
 	}
-	m.loadSkillsList()
+	if m.inSkillsFlow() {
+		m.loadSkillsList()
+	}
 	return m.tickCmd()
 }
 
 func (m *Model) handleSkillDeleteResult(msg skillDeleteResultMsg) tea.Cmd {
+	if msg.requestID != m.skillsRequestID {
+		return nil
+	}
+
 	if msg.err != nil {
 		m.skillsFeedback = fmt.Sprintf("Delete failed: %v", msg.err)
 	} else {
 		m.skillsFeedback = fmt.Sprintf("Removed: %s", msg.skillName)
 	}
-	m.loadSkillsList()
-	m.clampModalCursor()
+	if m.inSkillsFlow() {
+		m.loadSkillsList()
+	}
 	return m.tickCmd()
 }
 

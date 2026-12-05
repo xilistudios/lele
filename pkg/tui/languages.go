@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -77,6 +78,9 @@ func (m *Model) handleLangCatalogMsg(msg langCatalogMsg) tea.Cmd {
 }
 
 func (m *Model) handleLangInstallSelect() tea.Cmd {
+	if m.langInstallBusy {
+		return nil
+	}
 	if m.modalSelectedIdx >= len(m.modalLangCodes) {
 		return nil
 	}
@@ -104,7 +108,10 @@ func (m *Model) handleLangInstallResult(msg langInstallResultMsg) tea.Cmd {
 	i18n.LoadExternalPacks()
 	i18n.RegisterExternal(msg.code, loadPackMap(m.getLocalesMgr(), msg.code))
 	m.cfg.Language = msg.code
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.langInstallMsg = sanitizeDisplayText(formatLangFeedback(msg.code, err))
+		return nil
+	}
 	i18n.SetLanguage(msg.code)
 	m.langInstallMsg = i18n.T("tui.languages.downloadOK")
 	m.chatInput.Placeholder = i18n.T("tui.placeholder")
@@ -151,7 +158,9 @@ func (m *Model) applyLanguage(code string) error {
 		return err
 	}
 	m.cfg.Language = code
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		return err
+	}
 	i18n.SetLanguage(code)
 	m.chatInput.Placeholder = i18n.T("tui.placeholder")
 	return nil
@@ -165,6 +174,40 @@ func (m *Model) renderLangRemoteHint() string {
 		return m.langInstallMsg
 	}
 	return i18n.T("tui.languages.remoteHint")
+}
+
+func (m *Model) renderLangRemote(modalTitle string) string {
+	maxVisible := m.maxModalVisible()
+	if m.modalSelectedIdx < m.modalScrollOffset {
+		m.modalScrollOffset = m.modalSelectedIdx
+	}
+	if m.modalSelectedIdx >= m.modalScrollOffset+maxVisible {
+		m.modalScrollOffset = m.modalSelectedIdx - maxVisible + 1
+	}
+	if m.modalScrollOffset < 0 {
+		m.modalScrollOffset = 0
+	}
+
+	var sb strings.Builder
+	sb.WriteString(TitleStyle.Render(modalTitle) + "\n\n")
+
+	endIdx := m.modalScrollOffset + maxVisible
+	if endIdx > len(m.modalItems) {
+		endIdx = len(m.modalItems)
+	}
+	for i := m.modalScrollOffset; i < endIdx; i++ {
+		item := truncateRightCells(sanitizeDisplayText(m.modalItems[i]), m.modalTextBudget(2))
+		if i == m.modalSelectedIdx {
+			sb.WriteString(ModalItemActive.Render("> "+item) + "\n")
+		} else {
+			sb.WriteString(ModalItemInactive.Render("  "+item) + "\n")
+		}
+	}
+
+	sb.WriteString("\n" + CommentColorStyle.Render("  "+m.renderLangRemoteHint()) + "\n")
+	sb.WriteString("\n" + HelpStyle.Render("  "+i18n.T("tui.languages.remoteKeys")) + "\n")
+
+	return m.paintFrame(ModalContainer.Render(sb.String()))
 }
 
 func formatLangFeedback(code string, err error) string {

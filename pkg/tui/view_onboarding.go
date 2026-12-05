@@ -36,6 +36,10 @@ func (m *Model) renderOnboarding() string {
 		b.WriteString("Coming soon...")
 	}
 
+	if m.formError != "" && m.onboardingStep != obConnect {
+		b.WriteString("\n" + lipgloss.NewStyle().Foreground(PrimaryColor).Render("  ✗ "+sanitizeDisplayText(m.formError)) + "\n")
+	}
+
 	return b.String()
 }
 

@@ -2,16 +2,24 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/xilistudios/lele/pkg/agent"
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/tui/i18n"
 )
 
+func isBackendCommand(name string) bool {
+	return slices.Contains(agent.HandledCommands(), name)
+}
+
 func (m *Model) executeCommand(cmd string) tea.Cmd {
+	m.keepCommandInput = false
+
 	parts := strings.Fields(cmd)
 	if len(parts) == 0 {
 		return nil
@@ -321,6 +329,14 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 		}
 		return m.publishUserMessage(content)
 	}
+
+	if isBackendCommand(parts[0]) && m.agentLoop != nil {
+		return m.publishUserMessage(strings.TrimSpace(cmd))
+	}
+
+	m.keepCommandInput = true
+	m.compactFeedback = fmt.Sprintf(i18n.T("tui.unknownCommand"), parts[0])
+	m.updateViewport()
 	return nil
 }
 

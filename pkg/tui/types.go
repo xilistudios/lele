@@ -172,6 +172,15 @@ var allCommands = []commandInfo{
 	{name: "/compact", description: "Compact conversation history"},
 	{name: "/status", description: "Show context usage and compactions"},
 	{name: "/goal", description: "Set a persistent goal (status/pause/resume/clear)"},
+	{name: "/agent", description: "List or switch the agent for this session"},
+	{name: "/group", description: "Manage groups (list/status/start/stop)"},
+	{name: "/list", description: "List models, channels or agents"},
+	{name: "/model", description: "Show or change the model of this session"},
+	{name: "/show", description: "Show the current model, channel or agents"},
+	{name: "/stop", description: "Stop the running turn and its subagents"},
+	{name: "/switch", description: "Switch model or channel to a name"},
+	{name: "/toggle", description: "Toggle a runtime flag (ephemeral)"},
+	{name: "/verbose", description: "Cycle tool-notification verbosity (off/basic/full)"},
 	{name: "/quit", description: "Exit TUI"},
 }
 
@@ -212,11 +221,12 @@ const (
 )
 
 type Model struct {
-	agentLoop  *agent.AgentLoop
-	sessionMgr *session.SessionManager
-	cfg        *config.Config
-	ctx        context.Context
-	cancel     context.CancelFunc
+	agentLoop      *agent.AgentLoop
+	sessionMgr     *session.SessionManager
+	cfg            *config.Config
+	configBaseline *config.Config
+	ctx            context.Context
+	cancel         context.CancelFunc
 
 	activePane         paneType
 	selectedSessionIdx int
@@ -246,6 +256,7 @@ type Model struct {
 	communityErr       string
 	themePickerItems   []themePickerItem
 
+	keepCommandInput  bool
 	showAutocomplete  bool
 	autocompleteItems []commandInfo
 	autocompleteIdx   int
@@ -284,6 +295,7 @@ type Model struct {
 	secretsReveal     bool
 
 	skillsModalKeys   []string
+	skillsRequestID   int
 	skillsScanResults []channels.ScannedSkill
 	skillsScanRepo    string
 	skillsSelectedMap map[int]bool

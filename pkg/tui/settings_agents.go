@@ -345,9 +345,9 @@ func (m *Model) startModelFieldSelector(field, current string) {
 }
 
 func (m *Model) persistDefaultsEdit() {
-	m.formError = ""
-	m.saveConfigToDisk()
-	m.applyAgentReload()
+	if err := m.persistConfig(); err == nil {
+		m.applyAgentReload()
+	}
 	m.loadAgentDetail("")
 }
 
@@ -371,19 +371,23 @@ func (m *Model) handleAgentSettingsInput(value string) {
 			Default: len(m.cfg.Agents.List) == 0,
 		}
 		m.cfg.Agents.List = append(m.cfg.Agents.List, newAgent)
-		m.saveConfigToDisk()
+		if err := m.persistConfig(); err != nil {
+			m.loadAgentsSettings()
+			return
+		}
 		m.applyAgentReload()
 		m.settingsEditField = ""
-		m.formError = ""
 		m.loadAgentsSettings()
 		return
 	}
 
 	if m.settingsEditField == "confirmDelete" {
-		if value == "y" || value == "yes" {
-			m.deleteAgent(m.settingsAgentID)
-		}
 		m.settingsEditField = ""
+		if value == "y" || value == "yes" {
+			if err := m.deleteAgent(m.settingsAgentID); err != nil {
+				return
+			}
+		}
 		m.formError = ""
 		return
 	}
@@ -450,8 +454,10 @@ func (m *Model) handleAgentFieldEdit(agent *config.AgentConfig, value string) {
 		agent.Subagents.MaxConcurrent = v
 	}
 
-	m.formError = ""
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.loadAgentDetail(m.settingsAgentID)
+		return
+	}
 	m.applyAgentReload()
 	m.settingsEditField = ""
 	m.loadAgentDetail(m.settingsAgentID)
@@ -560,8 +566,10 @@ func (m *Model) handleDefaultsFieldEdit(value string) {
 		return
 	}
 
-	m.formError = ""
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.loadAgentDetail(m.settingsAgentID)
+		return
+	}
 	m.applyAgentReload()
 	m.settingsEditField = ""
 	m.loadAgentDetail(m.settingsAgentID)
@@ -571,12 +579,13 @@ func (m *Model) setAgentDefault(agentID string) {
 	for i := range m.cfg.Agents.List {
 		m.cfg.Agents.List[i].Default = (m.cfg.Agents.List[i].ID == agentID)
 	}
-	m.saveConfigToDisk()
-	m.applyAgentReload()
+	if err := m.persistConfig(); err == nil {
+		m.applyAgentReload()
+	}
 	m.loadAgentDetail(agentID)
 }
 
-func (m *Model) deleteAgent(agentID string) {
+func (m *Model) deleteAgent(agentID string) error {
 	isDefault := false
 	for _, a := range m.cfg.Agents.List {
 		if a.ID == agentID && a.Default {
@@ -597,11 +606,16 @@ func (m *Model) deleteAgent(agentID string) {
 		m.cfg.Agents.List[0].Default = true
 	}
 
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.settingsAgentID = ""
+		m.loadAgentsSettings()
+		return err
+	}
 	m.applyAgentReload()
 
 	m.settingsAgentID = ""
 	m.loadAgentsSettings()
+	return nil
 }
 
 func (m *Model) findAgent(agentID string) *config.AgentConfig {
@@ -677,8 +691,9 @@ func (m *Model) saveSubagentPicker() {
 			}
 			agent.Subagents.AllowAgents = selected
 		}
-		m.saveConfigToDisk()
-		m.applyAgentReload()
+		if err := m.persistConfig(); err == nil {
+			m.applyAgentReload()
+		}
 	}
 
 	m.cancelSubagentPicker()

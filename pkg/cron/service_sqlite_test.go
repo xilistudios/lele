@@ -598,6 +598,8 @@ func TestCronRunJobNowDoesNotResurrectRemovedJob(t *testing.T) {
 		t.Fatalf("AddJob: %v", err)
 	}
 
+	cs.SetOnJob(func(job *CronJob) (string, error) { return "", nil })
+
 	cli := repoService(t, s, "cli.json")
 	if !cli.RemoveJob(job.ID) {
 		t.Fatalf("cli.RemoveJob(%s) = false, want the job removed", job.ID)
