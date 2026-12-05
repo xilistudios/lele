@@ -286,6 +286,7 @@ type Model struct {
 	secretsReveal     bool
 
 	skillsModalKeys   []string
+	skillsRequestID   int
 	skillsScanResults []channels.ScannedSkill
 	skillsScanRepo    string
 	skillsSelectedMap map[int]bool
