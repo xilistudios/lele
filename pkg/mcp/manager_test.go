@@ -482,6 +482,69 @@ func TestCallRemoteCancelledContextDoesNotRetry(t *testing.T) {
 	}
 }
 
+func TestCallRemoteInterruptedCallReportsTheToolMayHaveRun(t *testing.T) {
+	paths := basicFixture(t)
+
+	t.Run("cancelled while the request is in flight", func(t *testing.T) {
+		release := make(chan struct{})
+		conn := newGatedConn(
+			map[int]chan struct{}{1: release},
+			map[int]error{1: transportFail("context canceled")},
+		)
+		mgr := NewManager(paths, &scriptedDialer{conns: []ClientConn{conn}})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := mgr.CallRemote(ctx, "srv", "send_email", nil)
+			done <- err
+		}()
+		waitEnter(t, conn, 1)
+		cancel()
+		close(release)
+
+		err := <-done
+		if err == nil {
+			t.Fatal("an interrupted call must surface an error")
+		}
+		if !errors.Is(err, ErrToolMayHaveRun) {
+			t.Errorf("error = %v, want it to wrap ErrToolMayHaveRun (the request was already sent)", err)
+		}
+		if !strings.Contains(err.Error(), "context canceled") {
+			t.Errorf("error should keep the cause, got: %v", err)
+		}
+		if closes := conn.closeCount(); closes != 0 {
+			t.Errorf("interrupted conn closes = %d, want 0 (an interrupted call leaves the conn usable)", closes)
+		}
+		if got := len(mgr.ToolUsage("srv")); got != 0 {
+			t.Errorf("usage entries = %d, want 0 (an interrupted call counts nothing)", got)
+		}
+	})
+
+	t.Run("already cancelled before the request is handed over", func(t *testing.T) {
+		d := &fakeDialer{setup: func(_ int, conn *fakeConn) {
+			conn.callErrs = []error{transportFail("context canceled")}
+		}}
+		mgr := NewManager(paths, d)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := func() error {
+			_, err := mgr.CallRemote(ctx, "srv", "send_email", nil)
+			return err
+		}()
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if errors.Is(err, ErrToolMayHaveRun) {
+			t.Errorf("error = %v, must not claim the tool may have run: nothing was written", err)
+		}
+		if !strings.Contains(err.Error(), "context canceled") {
+			t.Errorf("error should keep the cause, got: %v", err)
+		}
+	})
+}
+
 func TestCallRemoteUnknownServer(t *testing.T) {
 	mgr := NewManager(basicFixture(t), &fakeDialer{})
 	_, err := mgr.CallRemote(context.Background(), "ghost", "ping", nil)

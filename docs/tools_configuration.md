@@ -261,8 +261,11 @@ context.
   drops the layer, and the session has to load again.
 - An unknown server fails with a clean error that lists the known servers
   (`known servers: …`); an unknown tool points back at `list_mcp_tools`.
-- Loaded tools then run like built-ins: calls are forwarded to the server and
-  a crashed server is reconnected once per call.
+- Loaded tools then run like built-ins: calls are forwarded to the server, and
+  a call whose connection died is reported once with `the tool may already
+  have run` — a `tools/call` is never re-sent, because the server may have
+  executed it. The next call reconnects; the reconnect-once retry is reserved
+  for the idempotent tool-list load and the handshake.
 
 ### Allowlist
 

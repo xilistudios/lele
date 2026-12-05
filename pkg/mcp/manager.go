@@ -248,13 +248,18 @@ func (m *Manager) CallRemote(ctx context.Context, server, remoteTool string, arg
 	if err != nil {
 		return nil, err
 	}
+	requestHandedOver := ctx.Err() == nil
 	res, err := conn.CallTool(ctx, remoteTool, args)
 	if err == nil {
 		m.usage.inc(server, remoteTool)
 		return res, nil
 	}
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, err)
+		if !requestHandedOver {
+			return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, err)
+		}
+		return nil, fmt.Errorf("mcp call %s.%s: interrupted while the request was in flight (%v); %w — check its effect before retrying",
+			server, remoteTool, err, ErrToolMayHaveRun)
 	}
 	if authRequiredError(err) {
 		return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, ErrAuthRequired)
