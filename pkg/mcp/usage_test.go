@@ -426,24 +426,12 @@ func TestToolUsageCallOutcomes(t *testing.T) {
 			wantDials: 1,
 		},
 		{
-			name: "reconnect once then success counts exactly once",
-			setup: func(n int, conn *fakeConn) {
-				if n == 1 {
-					conn.callErrs = []error{transportFail("connection lost")}
-					return
-				}
-				conn.callResult = okResult("pong")
-			},
-			want:      1,
-			wantDials: 2,
-		},
-		{
-			name: "transport failure after retry is not counted",
+			name: "transport failure is not counted",
 			setup: func(n int, conn *fakeConn) {
 				conn.callErrs = []error{transportFail("still dead")}
 			},
 			want:      0,
-			wantDials: 2,
+			wantDials: 1,
 		},
 		{
 			name: "MCP error response is not counted",

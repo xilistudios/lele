@@ -200,6 +200,8 @@ func transportKind(srv ServerConfig) string {
 
 var ErrAuthRequired = errors.New("authentication required")
 
+var ErrToolMayHaveRun = errors.New("the tool may already have run")
+
 func authRequiredError(err error) bool {
 	if err == nil {
 		return false

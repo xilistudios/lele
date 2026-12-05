@@ -365,10 +365,10 @@ func TestLoadServerTransportFailureStopsAfterRetry(t *testing.T) {
 	}
 }
 
-func TestCallRemoteReconnectsOnce(t *testing.T) {
+func TestCallRemoteToolInvokedOnceWhenConnectionDropsAfterRequest(t *testing.T) {
 	d := &fakeDialer{setup: func(n int, conn *fakeConn) {
 		if n == 1 {
-			conn.callErrs = []error{transportFail("connection lost")}
+			conn.callErrs = []error{transportFail("connection reset by peer")}
 		} else {
 			conn.callResult = &mcp.CallToolResult{
 				Content: []mcp.Content{mcp.TextContent{Type: "text", Text: "pong"}},
@@ -377,39 +377,73 @@ func TestCallRemoteReconnectsOnce(t *testing.T) {
 	}}
 	mgr := NewManager(basicFixture(t), d)
 
-	res, err := mgr.CallRemote(context.Background(), "srv", "ping", nil)
-	if err != nil {
-		t.Fatalf("CallRemote should reconnect once and succeed: %v", err)
+	_, err := mgr.CallRemote(context.Background(), "srv", "send_email", nil)
+	if err == nil {
+		t.Fatal("a transport failure must surface: the tool may have run")
 	}
-	if res == nil || len(res.Content) != 1 {
-		t.Fatalf("result = %+v, want one content part", res)
+	if !errors.Is(err, ErrToolMayHaveRun) {
+		t.Errorf("error = %v, want it to wrap ErrToolMayHaveRun", err)
 	}
-	if tc, ok := res.Content[0].(mcp.TextContent); !ok || tc.Text != "pong" {
-		t.Errorf("content = %+v, want text pong", res.Content[0])
+	if !strings.Contains(err.Error(), "connection reset by peer") {
+		t.Errorf("error should keep the cause, got: %v", err)
 	}
-	if d.dialCount() != 2 {
-		t.Errorf("dials = %d, want 2", d.dialCount())
+	if d.dialCount() != 1 {
+		t.Errorf("dials = %d, want 1 (tools/call must never be re-issued)", d.dialCount())
+	}
+	if _, calls, _ := d.connAt(0).stats(); calls != 1 {
+		t.Errorf("tools/call invocations = %d, want exactly 1", calls)
 	}
 	if _, _, closes := d.connAt(0).stats(); closes != 1 {
 		t.Errorf("dead conn closes = %d, want 1", closes)
 	}
 }
 
-func TestCallRemoteTransportFailureAfterRetryFails(t *testing.T) {
-	d := &fakeDialer{setup: func(_ int, conn *fakeConn) {
-		conn.callErrs = []error{transportFail("still dead")}
+func TestCallRemoteAfterTransportFailureRedialsOnNextCall(t *testing.T) {
+	d := &fakeDialer{setup: func(n int, conn *fakeConn) {
+		if n == 1 {
+			conn.callErrs = []error{transportFail("still dead")}
+			return
+		}
+		conn.callResult = &mcp.CallToolResult{
+			Content: []mcp.Content{mcp.TextContent{Type: "text", Text: "pong"}},
+		}
 	}}
+	mgr := NewManager(basicFixture(t), d)
+
+	if _, err := mgr.CallRemote(context.Background(), "srv", "ping", nil); err == nil {
+		t.Fatal("the first call should fail on the transport error")
+	}
+	res, err := mgr.CallRemote(context.Background(), "srv", "ping", nil)
+	if err != nil {
+		t.Fatalf("the next call should reconnect and succeed: %v", err)
+	}
+	if tc, ok := res.Content[0].(mcp.TextContent); !ok || tc.Text != "pong" {
+		t.Errorf("content = %+v, want text pong", res.Content[0])
+	}
+	if d.dialCount() != 2 {
+		t.Errorf("dials = %d, want 2 (one per call, no hidden retry)", d.dialCount())
+	}
+	if _, calls, _ := d.connAt(0).stats(); calls != 1 {
+		t.Errorf("invocations on the dropped conn = %d, want 1", calls)
+	}
+}
+
+func TestCallRemoteDialFailureHappensBeforeTheRequestIsSent(t *testing.T) {
+	d := &fakeDialer{errs: []error{transportFail("dial refused")}}
 	mgr := NewManager(basicFixture(t), d)
 
 	_, err := mgr.CallRemote(context.Background(), "srv", "ping", nil)
 	if err == nil {
-		t.Fatal("expected an error")
+		t.Fatal("expected the dial failure to surface")
 	}
-	if !strings.Contains(err.Error(), "still dead") {
-		t.Errorf("error should keep the cause, got: %v", err)
+	if errors.Is(err, ErrToolMayHaveRun) {
+		t.Errorf("a dial failure cannot have reached the server, got: %v", err)
 	}
-	if d.dialCount() != 2 {
-		t.Errorf("dials = %d, want 2", d.dialCount())
+	if !strings.Contains(err.Error(), "dial refused") {
+		t.Errorf("error = %v, want the dial cause", err)
+	}
+	if d.dialCount() != 1 {
+		t.Errorf("dials = %d, want 1", d.dialCount())
 	}
 }
 
@@ -616,14 +650,14 @@ func waitEnter(t *testing.T, conn *gatedConn, n int) {
 
 func TestCallRemoteStaleDropLeavesNewerConnAlive(t *testing.T) {
 	releaseA := make(chan struct{})
-	releaseB := make(chan struct{})
 	conn1 := newGatedConn(
-		map[int]chan struct{}{1: releaseA, 2: releaseB},
-		map[int]error{1: transportFail("stdio child died"), 2: transportFail("stdio child died")},
+		map[int]chan struct{}{1: releaseA},
+		map[int]error{1: transportFail("stdio child died")},
 	)
 	conn2 := newGatedConn(nil, nil)
+	paths := mcpFixture(t, `{"mcpServers": {"srv": {"command": "v1", "description": "one"}}}`)
 	d := &scriptedDialer{conns: []ClientConn{conn1, conn2}}
-	mgr := NewManager(basicFixture(t), d)
+	mgr := NewManager(paths, d)
 
 	ctx := context.Background()
 	doneA := make(chan error, 1)
@@ -631,33 +665,30 @@ func TestCallRemoteStaleDropLeavesNewerConnAlive(t *testing.T) {
 		_, err := mgr.CallRemote(ctx, "srv", "ping", nil)
 		doneA <- err
 	}()
-
 	waitEnter(t, conn1, 1)
-	doneB := make(chan error, 1)
-	go func() {
-		_, err := mgr.CallRemote(ctx, "srv", "ping", nil)
-		doneB <- err
-	}()
-	waitEnter(t, conn1, 2)
 
-	close(releaseA)
-	if err := <-doneA; err != nil {
-		t.Fatalf("call A (fresh redial) = %v, want nil", err)
+	writeFileAt(t, paths.LeleDir+"/mcp.json",
+		`{"mcpServers": {"srv": {"command": "v2", "description": "two"}}}`)
+	if _, err := mgr.LoadServer(ctx, "srv"); err != nil {
+		t.Fatalf("LoadServer on the new config: %v", err)
+	}
+	if conn1.closeCount() == 0 {
+		t.Error("the retired conn must be closed when the config changes")
 	}
 
-	close(releaseB)
-	if err := <-doneB; err != nil {
-		t.Fatalf("call B (stale drop) = %v, want nil — it must reuse the newer conn", err)
+	close(releaseA)
+	if err := <-doneA; err == nil {
+		t.Fatal("call A should fail on the transport error")
 	}
 
 	if closes := conn2.closeCount(); closes != 0 {
 		t.Errorf("newer conn closed %d time(s) by a stale drop, want 0", closes)
 	}
-	if got := d.dialCount(); got != 2 {
-		t.Errorf("dials = %d, want 2 (B must reuse the newer conn, not redial)", got)
+	if _, err := mgr.CallRemote(ctx, "srv", "ping", nil); err != nil {
+		t.Fatalf("call after the stale drop: %v", err)
 	}
-	if closes := conn1.closeCount(); closes == 0 {
-		t.Error("the conn that failed must still be closed by its retiree")
+	if got := d.dialCount(); got != 2 {
+		t.Errorf("dials = %d, want 2 (the newer conn must stay cached)", got)
 	}
 }
 
@@ -857,7 +888,7 @@ func TestLoadServerMidFlightConfigChangeDoesNotRePoisonCache(t *testing.T) {
 	}
 }
 
-func TestCallRemoteRedialReResolvesConfig(t *testing.T) {
+func TestCallRemoteAfterTransportFailureReResolvesConfig(t *testing.T) {
 	paths := mcpFixture(t, `{"mcpServers": {"srv": {"command": "v1", "description": "one"}}}`)
 	release := make(chan struct{})
 	conn1 := newGatedConn(
@@ -889,18 +920,25 @@ func TestCallRemoteRedialReResolvesConfig(t *testing.T) {
 	}
 
 	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("CallRemote must recover via the reconnect-once retry: %v", err)
+	if err := <-done; err == nil {
+		t.Fatal("the call on the dead conn must report the transport failure")
 	}
 
-	if got := d.dialCount(); got != 2 {
-		t.Fatalf("dials = %d, want 2 (initial + exactly one redial)", got)
-	}
-	if got := d.cfgAt(1).Command; got != "v2" {
-		t.Errorf("redial dialed command %q, want v2 — the retry must re-resolve the config before dialing (pre-fix it re-dialed the retired v1 entry)", got)
+	if got := d.dialCount(); got != 1 {
+		t.Fatalf("dials = %d, want 1 (tools/call is not re-issued)", got)
 	}
 	if conn1.closeCount() == 0 {
 		t.Error("the retired conn must be closed")
+	}
+
+	if _, err := mgr.CallRemote(ctx, "srv", "ping", nil); err != nil {
+		t.Fatalf("CallRemote after the dropped conn: %v", err)
+	}
+	if got := d.dialCount(); got != 2 {
+		t.Fatalf("dials = %d, want 2 (initial + the next call)", got)
+	}
+	if got := d.cfgAt(1).Command; got != "v2" {
+		t.Errorf("next dial used command %q, want v2 — it must re-resolve the config before dialing", got)
 	}
 
 	specs, err := mgr.LoadServer(ctx, "srv")

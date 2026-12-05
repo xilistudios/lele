@@ -263,20 +263,8 @@ func (m *Manager) CallRemote(ctx context.Context, server, remoteTool string, arg
 		return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, err)
 	}
 	m.dropConn(server, conn)
-	cfg2, err2 := m.resolve(server)
-	if err2 != nil {
-		cfg2 = cfg
-	}
-	conn, err = m.conn(ctx, server, cfg2)
-	if err != nil {
-		return nil, fmt.Errorf("mcp call %s.%s: reconnect: %w", server, remoteTool, err)
-	}
-	res, err = conn.CallTool(ctx, remoteTool, args)
-	if err != nil {
-		return nil, fmt.Errorf("mcp call %s.%s: %w", server, remoteTool, err)
-	}
-	m.usage.inc(server, remoteTool)
-	return res, nil
+	return nil, fmt.Errorf("mcp call %s.%s: connection lost after the request was sent (%v); %w — check its effect before retrying",
+		server, remoteTool, err, ErrToolMayHaveRun)
 }
 
 func (m *Manager) ToolUsage(server string) map[string]uint64 {
