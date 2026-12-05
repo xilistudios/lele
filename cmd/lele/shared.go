@@ -198,6 +198,10 @@ func copyEmbeddedToTarget(targetDir string) error {
 
 		targetPath := filepath.Join(targetDir, new_path)
 
+		if _, statErr := os.Stat(targetPath); statErr == nil {
+			return nil
+		}
+
 		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 			return fmt.Errorf("Failed to create directory %s: %w", filepath.Dir(targetPath), err)
 		}
