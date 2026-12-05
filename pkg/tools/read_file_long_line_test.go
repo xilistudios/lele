@@ -86,3 +86,51 @@ func TestReadFileRangedReadCountsLinesAfterLongLine(t *testing.T) {
 		t.Errorf("line numbering is wrong after a long line: %q", result.ForLLM)
 	}
 }
+func writeRawFixture(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	return path
+}
+
+func TestReadFileRangedReadHandlesCRLFWithoutTrailingNewline(t *testing.T) {
+	path := writeRawFixture(t, "crlf-no-eol.txt", "first\r\nsecond\r\nthird")
+
+	tool := NewReadFileTool(filepath.Dir(path), false, 500)
+	result := tool.Execute(context.Background(), map[string]interface{}{
+		"path": path,
+		"from": float64(1),
+		"to":   float64(3),
+	})
+
+	if result.IsError {
+		t.Fatalf("ranged read of a CRLF file without a trailing newline failed: %s", result.ForLLM)
+	}
+
+	want := "(showing lines 1-3)\n\nfirst\nsecond\nthird\n"
+	if result.ForLLM != want {
+		t.Errorf("payload = %q, want %q", result.ForLLM, want)
+	}
+}
+
+func TestReadFileRangedReadKeepsLastLineWithoutTrailingNewline(t *testing.T) {
+	path := writeRawFixture(t, "no-eol.txt", "alpha\nbeta\ngamma")
+
+	tool := NewReadFileTool(filepath.Dir(path), false, 500)
+	result := tool.Execute(context.Background(), map[string]interface{}{
+		"path": path,
+		"from": float64(3),
+		"to":   float64(3),
+	})
+
+	if result.IsError {
+		t.Fatalf("ranged read of a file without a trailing newline failed: %s", result.ForLLM)
+	}
+
+	want := "(showing lines 3-3)\n\ngamma\n"
+	if result.ForLLM != want {
+		t.Errorf("payload = %q, want %q (the last line has no trailing newline and must still be returned)", result.ForLLM, want)
+	}
+}
