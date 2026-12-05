@@ -169,6 +169,26 @@ func (t *CronTool) designatedSessionKey(channel, to string) string {
 	return ""
 }
 
+func (t *CronTool) turnContext(ctx context.Context) (channel, chatID, sessionKey string) {
+	ctxChannel, ctxChatID := ToolContextFromCtx(ctx)
+	_, ctxSessionKey := AgentToolContextFromCtx(ctx)
+
+	t.mu.RLock()
+	channel, chatID, sessionKey = t.channel, t.chatID, t.sessionKey
+	t.mu.RUnlock()
+
+	if ctxChannel != "" {
+		channel = ctxChannel
+	}
+	if ctxChatID != "" {
+		chatID = ctxChatID
+	}
+	if ctxSessionKey != "" {
+		sessionKey = ctxSessionKey
+	}
+	return channel, chatID, sessionKey
+}
+
 func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) *ToolResult {
 	action, ok := args["action"].(string)
 	if !ok {
@@ -194,11 +214,7 @@ func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) *To
 func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *ToolResult {
 	creatorAgentID, _ := AgentToolContextFromCtx(ctx)
 
-	t.mu.RLock()
-	channel := t.channel
-	chatID := t.chatID
-	currentSessionKey := t.sessionKey
-	t.mu.RUnlock()
+	channel, chatID, currentSessionKey := t.turnContext(ctx)
 
 	if channel == "" || chatID == "" {
 		return ErrorResult("no session context (channel/chat_id not set). Use this tool in an active conversation.")
