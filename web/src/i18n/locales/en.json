@@ -827,6 +827,8 @@
     "copyJson": "Copy",
     "jsonValidationError": "Invalid JSON",
     "jsonErrorHint": "Fix the JSON syntax above. The config will not be saved while errors exist. Check for missing commas, unmatched brackets, or trailing commas.",
+    "jsonShapeError": "Invalid config structure",
+    "jsonShapeErrorHint": "The JSON parses but a section has the wrong type. Fix the value named above; the config will not be saved while errors exist.",
     "shapeError": {
       "root": "The config must be a JSON object",
       "object": "{{path}} must be an object",

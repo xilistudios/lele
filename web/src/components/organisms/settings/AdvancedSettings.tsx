@@ -360,12 +360,22 @@ export function AdvancedSettings() {
                   <span className="mt-0.5 shrink-0 text-sm">⚠️</span>
                   <div>
                     <p className="text-xs font-medium text-state-error">
-                      {t('settings.jsonValidationError')}
+                      {t(
+                        jsonError.kind === 'shape'
+                          ? 'settings.jsonShapeError'
+                          : 'settings.jsonValidationError',
+                      )}
                     </p>
                     <p className="mt-1 text-xs text-text-secondary font-mono whitespace-pre-wrap">
                       {jsonError.message}
                     </p>
-                    <p className="mt-2 text-xs text-text-tertiary">{t('settings.jsonErrorHint')}</p>
+                    <p className="mt-2 text-xs text-text-tertiary">
+                      {t(
+                        jsonError.kind === 'shape'
+                          ? 'settings.jsonShapeErrorHint'
+                          : 'settings.jsonErrorHint',
+                      )}
+                    </p>
                   </div>
                 </div>
               </div>

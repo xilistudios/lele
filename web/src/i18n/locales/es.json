@@ -827,6 +827,8 @@
     "copyJson": "Copiar",
     "jsonValidationError": "JSON inválido",
     "jsonErrorHint": "Corrige la sintaxis JSON de arriba. La configuración no se guardará mientras haya errores. Revisa comas faltantes, llaves no cerradas o comas sobrantes.",
+    "jsonShapeError": "Estructura de configuración no válida",
+    "jsonShapeErrorHint": "El JSON es válido, pero una sección tiene el tipo incorrecto. Corrige el valor indicado arriba; la configuración no se guardará mientras haya errores.",
     "shapeError": {
       "root": "La configuración debe ser un objeto JSON",
       "object": "{{path}} debe ser un objeto",

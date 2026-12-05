@@ -101,8 +101,14 @@ async function openRawJsonEditor(container: HTMLElement) {
   return textarea
 }
 
+const errorLabelShown = (container: HTMLElement, key: string) =>
+  (container.textContent ?? '').includes(tr(key))
+
 const shapeErrorShown = (container: HTMLElement) =>
-  (container.textContent ?? '').includes(tr('settings.jsonValidationError'))
+  errorLabelShown(container, 'settings.jsonShapeError')
+
+const syntaxErrorShown = (container: HTMLElement) =>
+  errorLabelShown(container, 'settings.jsonValidationError')
 
 const draftAgents = (container: HTMLElement) =>
   JSON.parse(container.querySelector('[data-testid="draft-agents"]')?.textContent ?? 'null')
@@ -159,7 +165,8 @@ describe('AdvancedSettings — the raw JSON editor rejects configs the UI cannot
 
     fireEvent.change(textarea, { target: { value: '{"agents":' } })
 
-    await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+    await waitFor(() => expect(syntaxErrorShown(container)).toBe(true))
+    expect(shapeErrorShown(container)).toBe(false)
     expect(draftAgents(container)).toEqual(CONFIG.agents)
   })
 
