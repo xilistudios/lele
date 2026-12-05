@@ -1494,10 +1494,10 @@ func LoadConfig(path string) (*Config, error) {
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return cfg, nil
+		if !os.IsNotExist(err) {
+			return nil, err
 		}
-		return nil, err
+		return finishConfigLoad(cfg, map[string]json.RawMessage{})
 	}
 
 	var tree interface{}
@@ -1547,14 +1547,17 @@ func LoadConfig(path string) (*Config, error) {
 		cfg.Providers = &ProvidersConfig{}
 	}
 
+	cfg.gatewayHostExplicit = gatewayHostExplicitlyConfigured(rawDoc)
+	return finishConfigLoad(cfg, rawDoc)
+}
+
+func finishConfigLoad(cfg *Config, rawDoc map[string]json.RawMessage) (*Config, error) {
 	if err := env.Parse(cfg); err != nil {
 		return nil, err
 	}
 	cfg.applyProviderEnvOverrides()
-
-	cfg.gatewayHostExplicit = gatewayHostExplicitlyConfigured(rawDoc)
-	cfg.base = cfg.clone()
 	cfg.rawDoc = rawDoc
+	cfg.base = cfg.clone()
 	return cfg, nil
 }
 

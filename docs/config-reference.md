@@ -448,10 +448,12 @@ load → modify → save diffs the runtime object against the file, so an untouc
 `{{ENV_…}}` / `{{SECRET:…}}` stays a placeholder on disk, and the Web UI settings
 document round-trips the reference (see `docs/client-api.md`, **Config**), never
 the resolved value. That holds for every save, including the first one over an
-empty `{}` file: a runtime persist (a `/verbose` toggle, the TUI provider editor,
-`lele auth`) writes only what changed, so a credential supplied through the
-environment or the keyring never lands in a file that did not carry it. Only a
-save that creates a missing `config.json` writes the whole runtime document.
+empty `{}` file and the save that creates a missing `config.json`: a runtime
+persist (a `/verbose` toggle, the TUI provider editor, `lele auth`) writes only
+what changed, so a credential supplied through the environment or the keyring
+never lands in a file that did not carry it. Only a config object that never
+loaded a document at all — built in memory, as `lele setup` does — writes the
+whole runtime tree, because there is nothing to diff against.
 
 ## Environment Variables
 
@@ -493,6 +495,11 @@ works whether or not `config.json` carries that provider. A variable that is set
 wins over the value in the file; like every other `LELE_*` override it is never
 written back on save.
 `LELE_PROVIDERS_OPENAI_WEB_SEARCH` (`true`/`false`) toggles OpenAI web search.
+
+Environment overrides are applied whether or not `config.json` exists: a
+deployment that configures lele entirely through the environment (no mounted
+config file) starts with those values, exactly as it would with an empty `{}`
+file.
 
 ## Related Docs
 
