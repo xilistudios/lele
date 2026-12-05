@@ -159,6 +159,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case obDone:
 		if msg.String() == "enter" {
+			if err := m.persistOnboardingCompletion(); err != nil {
+				return m, nil
+			}
 			m.onboardingActive = false
 			m.showWelcome = true
 			m.obVerifying = false

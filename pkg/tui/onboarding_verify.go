@@ -169,30 +169,43 @@ func (m *Model) obFinalizeSetup() {
 
 	syncProviderToTypedField(m.cfg.Providers, chosenName, chosen)
 
-	pickable := m.cfg.Agents.Defaults.Provider == "" ||
-		!providerIsUsable(m.cfg, m.cfg.Agents.Defaults.Provider)
-	if pickable {
-		m.cfg.Agents.Defaults.Provider = chosenName
+	m.obProviderName = chosenName
+	m.obModelName = ""
+	if m.cfg.Agents.Defaults.Provider == "" ||
+		!providerIsUsable(m.cfg, m.cfg.Agents.Defaults.Provider) {
 		for alias := range chosen.Models {
-			m.cfg.Agents.Defaults.Model = alias
 			m.obModelName = alias
 			break
 		}
 	}
-	m.obProviderName = chosenName
 	if chosen.APIKey != "" {
 		m.obMaskedKey = maskAPIKey(chosen.APIKey)
 	} else {
 		m.obMaskedKey = "(none)"
 	}
 
+	_ = m.persistOnboardingCompletion()
+}
+
+func (m *Model) persistOnboardingCompletion() error {
+	m.applyPickedOnboardingDefaults()
 	m.cfg.TUI.OnboardingCompleted = true
-
-	_ = m.persistConfig()
-
+	err := m.persistConfig()
 	if ws := m.cfg.WorkspacePath(); ws != "" {
 		_ = os.MkdirAll(ws, 0o755)
 	}
+	return err
+}
+
+func (m *Model) applyPickedOnboardingDefaults() {
+	if m.cfg == nil || m.obProviderName == "" || m.obModelName == "" {
+		return
+	}
+	if m.cfg.Agents.Defaults.Provider != "" && providerIsUsable(m.cfg, m.cfg.Agents.Defaults.Provider) {
+		return
+	}
+	m.cfg.Agents.Defaults.Provider = m.obProviderName
+	m.cfg.Agents.Defaults.Model = m.obModelName
 }
 
 func syncProviderToTypedField(p *config.ProvidersConfig, name string, np config.NamedProviderConfig) {
