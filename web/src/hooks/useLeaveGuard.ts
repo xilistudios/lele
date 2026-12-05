@@ -1,16 +1,20 @@
 import { useEffect } from 'react'
 import { useBlocker } from 'react-router-dom'
 
-export function keepsSettingsDraft(pathname: string): boolean {
-  if (pathname === '/settings') return true
-  if (!pathname.startsWith('/settings/')) return false
-  return !pathname.startsWith('/settings/agent/')
+type LeaveGuardOptions = {
+  isDirty: boolean
+  keepsDraft: (nextPathname: string) => boolean
+  onLeave?: () => void
 }
 
-export function useSettingsLeaveGuard(isDirty: boolean) {
-  const blocker = useBlocker(
-    ({ nextLocation }) => isDirty && !keepsSettingsDraft(nextLocation.pathname),
-  )
+export type LeaveGuard = {
+  isBlocked: boolean
+  stay: () => void
+  discard: () => void
+}
+
+export function useLeaveGuard({ isDirty, keepsDraft, onLeave }: LeaveGuardOptions): LeaveGuard {
+  const blocker = useBlocker(({ nextLocation }) => isDirty && !keepsDraft(nextLocation.pathname))
 
   useEffect(() => {
     if (!isDirty) return
@@ -28,7 +32,9 @@ export function useSettingsLeaveGuard(isDirty: boolean) {
       if (blocker.state === 'blocked') blocker.reset()
     },
     discard: () => {
-      if (blocker.state === 'blocked') blocker.proceed()
+      if (blocker.state !== 'blocked') return
+      onLeave?.()
+      blocker.proceed()
     },
   }
 }

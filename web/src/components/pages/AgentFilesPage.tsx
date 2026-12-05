@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useBlocker, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useAppLogicContext } from '../../contexts/AppLogicContext'
 import { useAuthContext } from '../../contexts/AuthContext'
+import { useLeaveGuard } from '../../hooks/useLeaveGuard'
 import { isAgentFilesRoute } from '../../lib/agentFilesRoute'
 import type { AgentFileInfo } from '../../lib/types'
-import { Modal } from '../atoms'
-import { SettingsHeader } from '../molecules'
+import { ConfirmLeaveModal, SettingsHeader } from '../molecules'
 import { Sidebar } from '../organisms/Sidebar'
 
 type DirtyMap = Record<string, string | null>
@@ -141,27 +141,10 @@ export function AgentFilesPage() {
   const hasAnyDirty =
     isDirty || Object.values(dirtyFilesRef.current).some((v) => v !== null && v !== undefined)
 
-  const blocker = useBlocker(
-    ({ nextLocation }) => hasAnyDirty && !isAgentFilesRoute(nextLocation.pathname, agentId),
-  )
-
-  const stayOnPage = () => {
-    if (blocker.state === 'blocked') blocker.reset()
-  }
-
-  const leavePage = () => {
-    if (blocker.state === 'blocked') blocker.proceed()
-  }
-
-  useEffect(() => {
-    if (!hasAnyDirty) return
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [hasAnyDirty])
+  const leaveGuard = useLeaveGuard({
+    isDirty: hasAnyDirty,
+    keepsDraft: (pathname) => isAgentFilesRoute(pathname, agentId),
+  })
 
   const btnCls = 'rounded px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40'
   const btnPrimary = `${btnCls} bg-accent-primary text-text-on-accent hover:bg-accent-hover`
@@ -329,24 +312,12 @@ export function AgentFilesPage() {
           </div>
         )}
 
-        <Modal
-          isOpen={blocker.state === 'blocked'}
-          onClose={stayOnPage}
-          title={t('agentFiles.discardChangesTitle')}
-          size="sm"
-        >
-          <div className="space-y-4 p-6">
-            <p className="text-sm text-text-secondary">{t('agentFiles.discardChangesMessage')}</p>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={stayOnPage} className={btnSecondary}>
-                {t('agentFiles.stay')}
-              </button>
-              <button type="button" onClick={leavePage} className={btnDanger}>
-                {t('agentFiles.discardAndLeave')}
-              </button>
-            </div>
-          </div>
-        </Modal>
+        <ConfirmLeaveModal
+          scope="agentFiles"
+          isOpen={leaveGuard.isBlocked}
+          onStay={leaveGuard.stay}
+          onDiscard={leaveGuard.discard}
+        />
 
         {hasAnyDirty && !loading && (
           <div className="flex items-center justify-between px-4 py-2 border-t border-state-warning/30 bg-state-warning/10">

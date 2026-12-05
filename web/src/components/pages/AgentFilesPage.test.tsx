@@ -175,6 +175,25 @@ describe('AgentFilesPage — unsaved file drafts survive navigation or are confi
     await waitFor(() => expect(utils.editor()?.value).toBe('soul instructions'))
   })
 
+  test('a dirty file blocks the browser from closing the tab, until it is discarded', async () => {
+    const utils = renderPage()
+    const editor = await waitForEditor(utils, 'agents instructions')
+
+    fireEvent.change(editor, { target: { value: 'edited' } })
+    await waitFor(() => expect(utils.buttonByText(tr('agentFiles.discard'))).toBeDefined())
+
+    const dirtyUnload = new window.Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyUnload)
+    expect(dirtyUnload.defaultPrevented).toBe(true)
+
+    fireEvent.click(utils.buttonByText(tr('agentFiles.discard')) as HTMLButtonElement)
+    await waitForEditor(utils, 'agents instructions')
+
+    const cleanUnload = new window.Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanUnload)
+    expect(cleanUnload.defaultPrevented).toBe(false)
+  })
+
   test('a save that lands after a file switch does not mark the new file modified', async () => {
     let resolveSave: (() => void) | null = null
     const pendingSave = new Promise<void>((resolve) => {
