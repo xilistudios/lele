@@ -257,7 +257,7 @@ The runtime also supports additional named provider entries beyond the built-ins
 Two families do not speak HTTP to a model endpoint at all: the local **CLI
 transports** `claude-code` (Claude Code, via the Claude Agent SDK) and
 `codex-cli` (Codex CLI). They have no `api_key` and no `api_base`, which is why
-the catalog marks them `base_less`; see **Claude Code** below.
+the catalog marks them `base_less`; see **Claude Code** and **Codex CLI** below.
 
 ### Model catalog and prefetch
 
@@ -654,6 +654,68 @@ and a subscription is logged in:
 ```bash
 go test -tags=integration ./pkg/providers/ -run ClaudeCode -v
 ```
+
+### Codex CLI
+
+`codex-cli` is the second local **CLI transport**: lele runs the user's own
+[Codex CLI](https://github.com/openai/codex) and consumes its JSONL events. Like
+`claude-code` it has no `api_key` and no `api_base` (the catalog marks it
+`base_less`) and is billed to whatever the CLI is logged in with.
+
+```
+codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --color never [-m model] [-C workspace] -
+```
+
+The prompt (conversation + tool descriptions) is written to the child's stdin,
+the CLI's `--json` events are parsed back, and a `{"tool_calls": …}` answer is
+translated into lele tool calls — lele executes them itself, under its own
+sandbox, approvals and workspace rules (`pkg/providers/codex_cli_provider.go`).
+The transport is stateless: one process per request, no session reuse, and
+`headers`, `proxy`, `api_key` and `api_base` are meaningless for it.
+
+> **Security:** `--dangerously-bypass-approvals-and-sandbox` is passed
+> unconditionally, so the child CLI runs with neither approvals nor a sandbox
+> and is **outside** lele's `exec` guard, deny patterns, approval flow and
+> workspace restriction. Prefer an API-key provider, the Codex OAuth transport
+> (`auth_method: oauth`/`token`) or `claude-code` if that is not acceptable —
+> see `docs/security-and-sandbox.md`, *CLI provider transports*.
+
+### GitHub Copilot
+
+`github_copilot` talks to the Copilot CLI through the official
+[`copilot-sdk`](https://github.com/github/copilot-sdk/blob/main/docs/getting-started.md),
+and `connect_mode` decides **who runs that CLI process**:
+
+| `connect_mode` | Meaning | Needs |
+| -------------- | ------- | ----- |
+| `grpc` (default) | Attach to a CLI server the user already started. `api_base` is its `host:port`. | A running `copilot` server; `api_base` is required. |
+| `stdio` | lele spawns the CLI itself over stdio and owns the child process. | The `copilot` CLI on `PATH`, or `COPILOT_CLI_PATH` pointing at the binary. |
+
+```json
+{
+  "providers": {
+    "github_copilot": {
+      "type": "github_copilot",
+      "connect_mode": "stdio",
+      "model": "gpt-4.1"
+    }
+  },
+  "agents": { "defaults": { "provider": "github_copilot", "model": "gpt-4.1" } }
+}
+```
+
+`api_base` is ignored by `stdio` (nothing to connect to), and any other
+`connect_mode` value is rejected when the provider is created instead of being
+silently treated as `grpc`. `stdio` starts the CLI lazily on the first request;
+if the binary is missing the error names the mode and the path it tried, and
+the agent keeps running with the other providers instead of crashing.
+
+Every request waits for the assistant reply (`session.idle`) before the turn
+continues, so the agent receives the CLI's answer rather than the id of the
+message it sent. The wait is bounded by the request context (and by the
+provider request lifetime when the caller sets no deadline); a session that goes
+idle without an assistant message is reported as an error instead of an empty
+reply.
 
 ### OpenCode Go
 

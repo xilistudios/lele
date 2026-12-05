@@ -967,10 +967,9 @@ func TestParseAnthropicSSEStream(t *testing.T) {
 			wantReason:  "tool_calls",
 		},
 		{
-			name:        "empty body",
-			sseData:     "",
-			wantContent: "",
-			wantReason:  "",
+			name:    "empty body",
+			sseData: "",
+			wantErr: true,
 		},
 		{
 			name: "only pings and unknown events",

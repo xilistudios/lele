@@ -584,14 +584,43 @@ func parseAnthropicSSEStream(ctx context.Context, body io.Reader, onChunk func(c
 	var toolCalls []ToolCall
 	var finishReason string
 	var usage *UsageInfo
+	var sawTerminalEvent bool
 
 	type blockState struct {
 		blockType string
 		id        string
 		name      string
 		inputJSON strings.Builder
+		flushed   bool
 	}
 	blocks := make(map[int]*blockState)
+	var blockOrder []int
+
+	appendToolCall := func(bs *blockState, truncated bool) {
+		argsJSON := bs.inputJSON.String()
+		arguments, argsTruncated := common.DecodeToolCallArgumentsTruncated(json.RawMessage(argsJSON), bs.name)
+		toolCalls = append(toolCalls, ToolCall{
+			ID:                 bs.id,
+			Name:               bs.name,
+			Arguments:          arguments,
+			ArgumentsTruncated: truncated || argsTruncated,
+			Function: &FunctionCall{
+				Name:      bs.name,
+				Arguments: argsJSON,
+			},
+		})
+		bs.flushed = true
+	}
+
+	flushUnfinishedToolCalls := func() {
+		for _, idx := range blockOrder {
+			bs := blocks[idx]
+			if bs == nil || bs.flushed || bs.blockType != "tool_use" || bs.inputJSON.Len() == 0 {
+				continue
+			}
+			appendToolCall(bs, true)
+		}
+	}
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -665,6 +694,7 @@ func parseAnthropicSSEStream(ctx context.Context, body io.Reader, onChunk func(c
 				bs.name = event.ContentBlock.Name
 			}
 			blocks[event.Index] = bs
+			blockOrder = append(blockOrder, event.Index)
 
 		case "content_block_delta":
 			bs := blocks[event.Index]
@@ -690,23 +720,13 @@ func parseAnthropicSSEStream(ctx context.Context, body io.Reader, onChunk func(c
 				continue
 			}
 			if bs.blockType == "tool_use" {
-				argsJSON := bs.inputJSON.String()
-				arguments, truncated := common.DecodeToolCallArgumentsTruncated(json.RawMessage(argsJSON), bs.name)
-				toolCalls = append(toolCalls, ToolCall{
-					ID:                 bs.id,
-					Name:               bs.name,
-					Arguments:          arguments,
-					ArgumentsTruncated: truncated,
-					Function: &FunctionCall{
-						Name:      bs.name,
-						Arguments: argsJSON,
-					},
-				})
+				appendToolCall(bs, false)
 			}
 
 		case "message_delta":
 			if event.Delta.StopReason != "" {
 				finishReason = mapStopReason(event.Delta.StopReason)
+				sawTerminalEvent = true
 			}
 			if event.Usage != nil {
 				if usage == nil {
@@ -717,17 +737,28 @@ func parseAnthropicSSEStream(ctx context.Context, body io.Reader, onChunk func(c
 			}
 
 		case "message_stop":
+			sawTerminalEvent = true
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	partial := func() *LLMResponse {
 		return &LLMResponse{
 			Content:      contentBuf.String(),
 			Reasoning:    reasoningBuf.String(),
 			ToolCalls:    toolCalls,
 			FinishReason: finishReason,
 			Usage:        usage,
-		}, common.StreamScanError(err)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		flushUnfinishedToolCalls()
+		return partial(), common.StreamScanError(err)
+	}
+
+	if !sawTerminalEvent {
+		flushUnfinishedToolCalls()
+		return partial(), fmt.Errorf("%w: stream ended before the terminal event (message_stop)", common.ErrStreamTruncated)
 	}
 
 	onChunk("", true)

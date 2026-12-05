@@ -24,6 +24,8 @@ const (
 var (
 	warnThinkingClamp = logger.WarnCF
 
+	createProviderForCandidate = providers.CreateProviderForCandidate
+
 	thinkingClampWarnMu    sync.Mutex
 	thinkingClampWarnedFor = map[thinkingClampKey]struct{}{}
 )
@@ -347,8 +349,9 @@ func (lc *llmCaller) call(opts llmCallOptions) (*providers.LLMResponse, error) {
 	if ref := providers.ParseModelRef(opts.model, ""); ref != nil && ref.Provider != "" {
 		agentRef := providers.ParseModelRef(opts.agent.Model, "")
 		if agentRef == nil || agentRef.Provider != ref.Provider {
-			if newProv, err := providers.CreateProviderForCandidate(lc.al.cfg(), ref.Provider); err == nil {
+			if newProv, err := createProviderForCandidate(lc.al.cfg(), ref.Provider); err == nil {
 				callProvider = newProv
+				defer providers.CloseProvider(newProv)
 			}
 		}
 	}
@@ -397,13 +400,14 @@ func (lc *llmCaller) callWithFallback(opts llmCallOptions, llmOptions map[string
 
 			candidateOptions := lc.clampOptionsToModel(llmOptions, provider, model, opts.sessionKey)
 
-			providerInst, err := providers.CreateProviderForCandidate(lc.al.cfg(), provider)
+			providerInst, err := createProviderForCandidate(lc.al.cfg(), provider)
 			if err != nil {
 				if opts.agent.Provider != nil {
 					return providers.ChatIdle(ctx, opts.agent.Provider, messages, opts.toolDefs, model, candidateOptions)
 				}
 				return nil, fmt.Errorf("no provider available for model %s", model)
 			}
+			defer providers.CloseProvider(providerInst)
 			return providers.ChatIdle(ctx, providerInst, messages, opts.toolDefs, model, candidateOptions)
 		},
 	)

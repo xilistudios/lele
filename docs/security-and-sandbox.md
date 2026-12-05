@@ -87,6 +87,7 @@ non-empty workspace configured; the deny-pattern row is the one entry that is in
 | approval flow | deny-pattern hits become an `ApprovalRequired` result when the agent is wired to an approval manager; the lexical path checks block outright | `pkg/tools/shell.go:635-658`, `pkg/agent/tool_coordinator.go:575-576` | enforced |
 | file tools (`read_file`, `write_file`, `edit_file`, …) | workspace containment **with** `EvalSymlinks` on the target and on the nearest existing ancestor | `pkg/tools/filesystem.go:12-60` | enforced |
 | harness `!shell` and `@path` | their own gates only; the `exec` tool, its deny patterns, its approvals and its working-directory check are all bypassed — see [Harness command surfaces](#harness-command-surfaces-shell-path) | `pkg/harness/expand.go:113-118`, `pkg/harness/expand.go:169-193` | trusted-user surface, reachable by the agent itself |
+| the `codex-cli` provider | nothing: the child `codex` process runs with `--dangerously-bypass-approvals-and-sandbox`, so its own command execution has neither approvals nor a sandbox — see [CLI provider transports](#cli-provider-transports-codex-cli) | `pkg/providers/codex_cli_provider.go:34-41` | **outside lele's sandbox and approvals** |
 | the workspace boundary as a whole | nothing stops a command from leaving the workspace: `cd / && ls etc` lists `/etc`, `cd $HOME && echo hi > probe` writes in the home directory — a `cd` plus a slash-free path is all it takes | `pkg/tools/shell.go:690-692` | **not a sandbox** |
 
 ### Harness command surfaces (`!shell`, `@path`)
@@ -141,6 +142,35 @@ command, or read out of a pasted `@path`, reaches the model and the session in t
 output as a paste, not as a tool result. Only the tool-result paths are redacted
 (`pkg/tools/toolloop.go:554`, `pkg/agent/llm_runner.go:794`, `pkg/agent/group_turn.go:212`,
 `pkg/agent/group_turn.go:221`).
+
+## CLI provider transports (`codex-cli`)
+
+Two provider families do not speak HTTP to a model endpoint: they drive a locally installed CLI instead
+(`claude-code` through the Claude Agent SDK, `codex-cli` through `codex exec`). The `claude-code` bridge
+disables every built-in tool of the SDK and denies permissions (`docs/agents-models-providers.md`, *Tools run
+in lele, not in Claude Code*), so it stays inside lele's tool path. The `codex-cli` transport does **not**:
+
+`pkg/providers/codex_cli_provider.go:34-41` always passes `--dangerously-bypass-approvals-and-sandbox` to
+`codex exec`. That flag is what makes the child CLI an **approval-free, unsandboxed command surface**: any
+command the CLI decides to run — its own internal tool loop, a shell alias in the prompt, a `codex` hook —
+runs on the host as the lele user, with no approval card, no deny pattern, no `restrict_to_workspace`
+working-directory check and no OS containment. None of the mechanisms on this page reach it: the CLI is a
+separate process spawned by the provider, not by the `exec` tool.
+
+lele only needs the CLI as a **text backend**: the prompt describes lele's tools, and the model is asked to
+answer with `{"tool_calls": …}` JSON which **lele** parses out of the JSONL stream and executes under its own
+sandbox, approvals and workspace rules (`pkg/providers/codex_cli_provider.go:124-135`, parsed at `pkg/providers/codex_cli_provider.go:179-240`). The bypass flag is
+therefore not required by that contract; it is there so the CLI never stops on an approval prompt, at the cost
+of letting it act on the host. Two consequences to plan for:
+
+- selecting `codex-cli` (by provider name or `type`) grants the model an execution surface outside this
+  document's controls — the same trust you would place in running `codex` yourself, in that workspace;
+- a task can also be executed **twice**: once by the CLI's own tool loop and once by lele after it parses the
+  emitted tool calls.
+
+If that surface is not acceptable, do not configure `codex-cli`: an API-key provider, the Codex OAuth
+transport (`auth_method: oauth`/`token`, which is plain HTTP to the Codex backend) or `claude-code` all keep
+command execution inside lele.
 
 ## Exec Tool Protection
 
@@ -426,6 +456,9 @@ Limits worth knowing:
 - prefer explicit provider env vars or secret management over hardcoding tokens
 - keep `cors_origins` minimal for native/web setups
 - review custom deny patterns before disabling built-in ones — they are a name-based filter, not a sandbox
+- treat `codex-cli` as an escape hatch from every control on this page: the CLI runs with
+  `--dangerously-bypass-approvals-and-sandbox`, so only select it where you accept unapproved command
+  execution by the model
 
 ## Related Docs
 

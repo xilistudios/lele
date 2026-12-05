@@ -538,6 +538,7 @@ func (sm *sessionManagerImpl) summarizeSessionCore(agent *AgentInstance, session
 		if agentRef == nil || agentRef.Provider != ref.Provider {
 			if newProv, err := providers.CreateProviderForCandidate(sm.al.cfg(), ref.Provider); err == nil {
 				summarizeProvider = newProv
+				defer providers.CloseProvider(newProv)
 			}
 		}
 	}
