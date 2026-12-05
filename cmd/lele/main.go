@@ -152,33 +152,34 @@ func parseSessionFlag(args []string) (sessionID string, remaining []string) {
 }
 
 func parseConfigDirFlag(args []string) (configDir string, remaining []string) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if strings.HasPrefix(arg, "--config-dir=") {
-			configDir = strings.TrimPrefix(arg, "--config-dir=")
-			validateConfigDir(configDir)
+	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
+		value, width, ok := configDirFlagAt(args, i)
+		if ok {
+			validateConfigDir(value)
+			remaining = make([]string, 0, len(args)-width)
 			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return configDir, remaining
+			remaining = append(remaining, args[i+width:]...)
+			return value, remaining
 		}
-		if strings.HasPrefix(arg, "-c=") {
-			configDir = strings.TrimPrefix(arg, "-c=")
-			validateConfigDir(configDir)
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return configDir, remaining
-		}
-		if arg == "--config-dir" || arg == "-c" {
-			if i+1 < len(args) {
-				configDir = args[i+1]
-				validateConfigDir(configDir)
-				remaining = append(remaining, args[:i]...)
-				remaining = append(remaining, args[i+2:]...)
-				return configDir, remaining
-			}
+		if args[i] == "-s" || args[i] == "--session" {
+			i++
 		}
 	}
 	return "", args
+}
+
+func configDirFlagAt(args []string, i int) (value string, width int, ok bool) {
+	switch arg := args[i]; {
+	case arg == "-c" || arg == "--config-dir":
+		if i+1 < len(args) {
+			return args[i+1], 2, true
+		}
+	case strings.HasPrefix(arg, "-c="):
+		return strings.TrimPrefix(arg, "-c="), 1, true
+	case strings.HasPrefix(arg, "--config-dir="):
+		return strings.TrimPrefix(arg, "--config-dir="), 1, true
+	}
+	return "", 0, false
 }
 
 func validateConfigDir(configDir string) {

@@ -83,3 +83,87 @@ func TestParseSessionFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestParseConfigDirFlag(t *testing.T) {
+	dir := t.TempDir()
+
+	tests := []struct {
+		name          string
+		args          []string
+		wantConfigDir string
+		wantRemaining []string
+	}{
+		{
+			name:          "short flag before the subcommand",
+			args:          []string{"-c", dir, "agent", "-m", "hi"},
+			wantConfigDir: dir,
+			wantRemaining: []string{"agent", "-m", "hi"},
+		},
+		{
+			name:          "short flag with equals before the subcommand",
+			args:          []string{"-c=" + dir, "tui"},
+			wantConfigDir: dir,
+			wantRemaining: []string{"tui"},
+		},
+		{
+			name:          "long flag before the subcommand",
+			args:          []string{"--config-dir", dir, "status"},
+			wantConfigDir: dir,
+			wantRemaining: []string{"status"},
+		},
+		{
+			name:          "long flag with equals before the subcommand",
+			args:          []string{"--config-dir=" + dir, "status"},
+			wantConfigDir: dir,
+			wantRemaining: []string{"status"},
+		},
+		{
+			name:          "session flag before the config flag",
+			args:          []string{"-s", "sess", "-c", dir, "tui"},
+			wantConfigDir: dir,
+			wantRemaining: []string{"-s", "sess", "tui"},
+		},
+		{
+			name:          "global flag before a subcommand that has its own -c",
+			args:          []string{"-c", dir, "cron", "add", "-c", "0 9 * * *"},
+			wantConfigDir: dir,
+			wantRemaining: []string{"cron", "add", "-c", "0 9 * * *"},
+		},
+		{
+			name:          "cron expression after the subcommand stays a cron expression",
+			args:          []string{"cron", "add", "-n", "r", "-m", "x", "-c", dir},
+			wantConfigDir: "",
+			wantRemaining: []string{"cron", "add", "-n", "r", "-m", "x", "-c", dir},
+		},
+		{
+			name:          "update --check is not a config directory",
+			args:          []string{"update", "-c", "-y"},
+			wantConfigDir: "",
+			wantRemaining: []string{"update", "-c", "-y"},
+		},
+		{
+			name:          "flag without a value",
+			args:          []string{"-c"},
+			wantConfigDir: "",
+			wantRemaining: []string{"-c"},
+		},
+		{
+			name:          "no flag",
+			args:          []string{"agent", "-m", "hi"},
+			wantConfigDir: "",
+			wantRemaining: []string{"agent", "-m", "hi"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotConfigDir, gotRemaining := parseConfigDirFlag(tt.args)
+			if gotConfigDir != tt.wantConfigDir {
+				t.Errorf("configDir = %q, want %q", gotConfigDir, tt.wantConfigDir)
+			}
+			if !reflect.DeepEqual(gotRemaining, tt.wantRemaining) {
+				t.Errorf("remaining = %v, want %v", gotRemaining, tt.wantRemaining)
+			}
+		})
+	}
+}
