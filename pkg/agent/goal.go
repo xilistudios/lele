@@ -575,9 +575,21 @@ func (j *SummaryGoalJudge) JudgeGoal(ctx context.Context, sessionKey, goalText s
 	return isDone, answer, nil
 }
 
+var (
+	doneVerdictRe     = regexp.MustCompile(`\bDONE\b`)
+	notDoneVerdictRe  = regexp.MustCompile(`\bNOT\s+(?:YET\s+)?DONE\b`)
+	continueVerdictRe = regexp.MustCompile(`\bCONTINUE\b`)
+)
+
 func containsDone(s string) bool {
 	upper := strings.ToUpper(s)
-	return strings.Contains(upper, "DONE") && !strings.Contains(upper, "NOT DONE")
+	if continueVerdictRe.MatchString(upper) {
+		return false
+	}
+	if notDoneVerdictRe.MatchString(upper) {
+		return false
+	}
+	return doneVerdictRe.MatchString(upper)
 }
 
 type SubagentRunner interface {
