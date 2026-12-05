@@ -88,7 +88,7 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"scope": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"global", "session"},
-				"description": "Optional: Job scope. 'global' (default) jobs are visible to all sessions. 'session' jobs are tied to the current session and will notify the session when completed.",
+				"description": "Optional: Job scope. 'global' (default) jobs deliver to this chat and are listed and changed here only from this chat; they remain visible on the WebUI cron page and in 'lele cron list'. 'session' jobs are tied to a session (this one, or the subagent session named by session_key) and notify it when completed.",
 			},
 			"session_key": map[string]interface{}{
 				"type":        "string",
