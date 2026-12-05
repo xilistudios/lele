@@ -12,6 +12,8 @@ import (
 
 const (
 	maxBackups = 3
+
+	rollbackBackupMarker = "-rollback-"
 )
 
 type Installer struct {
@@ -99,6 +101,11 @@ func (in *Installer) backup(targetPath, currentVersion string) (string, error) {
 	return dst, nil
 }
 
+type backupFile struct {
+	path    string
+	modTime time.Time
+}
+
 func (in *Installer) ListBackups() ([]string, error) {
 	entries, err := os.ReadDir(in.BackupDir)
 	if err != nil {
@@ -107,23 +114,46 @@ func (in *Installer) ListBackups() ([]string, error) {
 		}
 		return nil, err
 	}
-	var paths []string
+	found := make([]backupFile, 0, len(entries))
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), "lele-") {
 			continue
 		}
-		paths = append(paths, filepath.Join(in.BackupDir, e.Name()))
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		found = append(found, backupFile{path: filepath.Join(in.BackupDir, e.Name()), modTime: info.ModTime()})
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(paths)))
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].modTime.Equal(found[j].modTime) {
+			return found[i].modTime.After(found[j].modTime)
+		}
+		return found[i].path > found[j].path
+	})
+	paths := make([]string, len(found))
+	for i, b := range found {
+		paths[i] = b.path
+	}
 	return paths, nil
 }
 
 func (in *Installer) LatestBackup() (string, error) {
 	backups, err := in.ListBackups()
-	if err != nil || len(backups) == 0 {
+	if err != nil {
 		return "", err
 	}
-	return backups[0], nil
+	for _, backup := range backups {
+		if isRollbackBackup(backup) {
+			continue
+		}
+		return backup, nil
+	}
+	return "", nil
+}
+
+func isRollbackBackup(path string) bool {
+	return strings.Contains(filepath.Base(path), rollbackBackupMarker)
 }
 
 func (in *Installer) pruneBackups() {
