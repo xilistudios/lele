@@ -835,16 +835,17 @@ func (cs *CronService) RunJobNow(jobID string) error {
 			break
 		}
 	}
+	onJob := cs.onJob
 	cs.mu.RUnlock()
 
 	if callbackJob == nil {
 		return fmt.Errorf("job not found")
 	}
-
-	var err error
-	if cs.onJob != nil {
-		_, err = cs.onJob(callbackJob)
+	if onJob == nil {
+		return fmt.Errorf("job %s cannot run: no job handler configured", jobID)
 	}
+
+	_, err := onJob(callbackJob)
 
 	cs.mu.Lock()
 	defer cs.mu.Unlock()

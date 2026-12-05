@@ -223,6 +223,8 @@ func TestAllKeysExist(t *testing.T) {
 		"tui.modelDeleteNoRow",
 		"tui.subagentsRunning",
 		"tui.settings.keepAwake",
+		"tui.cronDetailHints",
+		"tui.cronRunNotAvailable",
 	}
 
 	Init()
