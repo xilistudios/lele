@@ -1641,7 +1641,12 @@ func saveConfig(path string, cfg *Config, beforeWrite func()) error {
 		}
 	}
 
-	merged, err := mergeConfigDocument(raw, base, next)
+	var merged map[string]json.RawMessage
+	if state == documentMissing && len(raw) == 0 {
+		merged, err = rawDocumentFromTree(next)
+	} else {
+		merged, err = mergeConfigDocument(raw, base, next)
+	}
 	if err != nil {
 		return err
 	}
