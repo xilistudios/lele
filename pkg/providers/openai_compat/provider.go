@@ -369,6 +369,7 @@ func parseSSEStream(ctx context.Context, body io.Reader, onChunk func(chunk stri
 	var toolCalls []protocoltypes.ToolCall
 	var finishReason string
 	var usage *protocoltypes.UsageInfo
+	var sawTerminalEvent bool
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -386,6 +387,7 @@ func parseSSEStream(ctx context.Context, body io.Reader, onChunk func(chunk stri
 
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
+			sawTerminalEvent = true
 			break
 		}
 
@@ -470,6 +472,7 @@ func parseSSEStream(ctx context.Context, body io.Reader, onChunk func(chunk stri
 
 		if choice.FinishReason != "" {
 			finishReason = choice.FinishReason
+			sawTerminalEvent = true
 		}
 
 		if chunk.Usage != nil {
@@ -478,14 +481,22 @@ func parseSSEStream(ctx context.Context, body io.Reader, onChunk func(chunk stri
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	partial := func() *LLMResponse {
 		return &LLMResponse{
 			Content:          contentBuf.String(),
 			ReasoningContent: reasoningBuf.String(),
 			ToolCalls:        toolCalls,
 			FinishReason:     finishReason,
 			Usage:            usage,
-		}, common.StreamScanError(err)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return partial(), common.StreamScanError(err)
+	}
+
+	if !sawTerminalEvent {
+		return partial(), fmt.Errorf("%w: stream ended before the terminal event (finish_reason or [DONE])", common.ErrStreamTruncated)
 	}
 
 	onChunk("", true)
