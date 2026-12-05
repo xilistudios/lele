@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render } from '@testing-library/react'
 import { type ReactElement, StrictMode, useEffect } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 import '../test/i18n'
 import App from '../App'
 import { saveSession } from '../lib/storage'
@@ -301,14 +301,17 @@ class MockWebSocket {
 
 let testClient: QueryClient
 
-const renderApp = (ui: ReactElement) =>
-  render(
+const renderApp = (ui: ReactElement) => {
+  const router = createMemoryRouter([{ path: '*', element: ui }], { initialEntries: ['/'] })
+  const view = render(
     <ThemeProvider>
       <QueryClientProvider client={testClient}>
-        <MemoryRouter initialEntries={['/']}>{ui}</MemoryRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </ThemeProvider>,
   )
+  return { ...view, router }
+}
 
 beforeEach(() => {
   localStorage.clear()
@@ -489,5 +492,18 @@ describe('app-level boot: the real <App/>', () => {
     expect(calls.length).toBeGreaterThan(0)
     expectNoHeaderlessRequests(calls)
     expectNoBootRotation(calls)
+  })
+
+  test('the harness mounts the production shell: a settings route renders, not a useBlocker error', async () => {
+    installGateway({ validTokens: ['access-1'] })
+    saveSession(farSession())
+    localStorage.setItem('lele.currentSessionKey', 'native:client-1:1')
+
+    const view = renderApp(<App />)
+    await act(async () => {
+      await view.router.navigate('/settings/general')
+    })
+
+    expect(view.container.querySelector('[data-testid="settings-tabs"]')).not.toBeNull()
   })
 })

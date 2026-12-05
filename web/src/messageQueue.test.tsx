@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 import App from './App'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { QUEUE_CAP, useMessageQueue } from './hooks/useMessageQueue'
@@ -188,14 +188,17 @@ const authSession = {
   device_name: 'Desktop',
 }
 
-const renderWithProviders = (ui: ReactElement, initialEntries = [`/chat/${SESSION}`]) =>
-  render(
+const renderWithProviders = (ui: ReactElement, initialEntries = [`/chat/${SESSION}`]) => {
+  const router = createMemoryRouter([{ path: '*', element: ui }], { initialEntries })
+  const view = render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </ThemeProvider>,
   )
+  return { ...view, router }
+}
 
 function sentUserMessages(ws: MockWebSocket): string[] {
   return ws.sent
@@ -375,6 +378,19 @@ describe('cola de mensajes del composer', () => {
     queryClient.clear()
     globalThis.fetch = originalFetch
     globalThis.WebSocket = originalWebSocket
+  })
+
+  test('the harness mounts the production shell: a settings route renders, not a useBlocker error', async () => {
+    const view = renderWithProviders(<App />)
+    await waitFor(() => expect(getComposer(view)).toBeTruthy())
+
+    await act(async () => {
+      await view.router.navigate('/settings/general')
+    })
+
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="settings-tabs"]')).not.toBeNull(),
+    )
   })
 
   async function openChat() {
