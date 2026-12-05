@@ -226,3 +226,35 @@ func TestPruneBackupsKeepsTheNewestByTheTimestampInTheirName(t *testing.T) {
 		}
 	}
 }
+func TestTheBackupTakenByARollbackUsesTheProductionName(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "lele")
+	if err := os.WriteFile(target, []byte("0.12.8"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	in := NewInstaller(filepath.Join(dir, "backups"))
+	path, err := in.backup(target, "0.12.8-rollback")
+	if err != nil {
+		t.Fatalf("backup taken by a rollback: %v", err)
+	}
+
+	base := filepath.Base(path)
+	if !strings.HasPrefix(base, "lele-0.12.8-rollback-") {
+		t.Fatalf("rollback backup named %q, want lele-<version>-rollback-<timestamp> (the shape updater.go asks for)", base)
+	}
+	if _, ok := backupStamp(path); !ok {
+		t.Errorf("rollback backup %q carries no parseable timestamp, so it would be ordered by mtime alone", base)
+	}
+	if !isRollbackBackup(path) {
+		t.Errorf("rollback backup %q is not recognised as one, so a rollback could select it", base)
+	}
+
+	latest, err := in.LatestBackup()
+	if err != nil {
+		t.Fatalf("LatestBackup: %v", err)
+	}
+	if latest != "" {
+		t.Errorf("LatestBackup() = %s, want no candidate: the backup of a rollback holds the version that was just rolled back from", filepath.Base(latest))
+	}
+}
