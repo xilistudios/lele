@@ -378,3 +378,71 @@ func TestHandleListAndRemoveClients(t *testing.T) {
 		t.Fatalf("list 3 status = %d, want %d", listResp3.StatusCode, http.StatusUnauthorized)
 	}
 }
+func TestHandleListClients_MarksOnlyTheCallingClientAsCurrent(t *testing.T) {
+	ts := newNativeTestServer(t)
+
+	pending, err := ts.channel.auth.GeneratePIN("second-device")
+	if err != nil {
+		t.Fatalf("GeneratePIN() error = %v", err)
+	}
+	second, secondToken, _, err := ts.channel.auth.PairWithPIN(pending.PIN, "second-device")
+	if err != nil {
+		t.Fatalf("PairWithPIN() error = %v", err)
+	}
+
+	listAs := func(token string) []SafeClientInfo {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, ts.server.URL+"/api/v1/auth/clients", nil)
+		if err != nil {
+			t.Fatalf("NewRequest() error = %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Do() error = %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+		}
+		var clients []SafeClientInfo
+		if err := json.NewDecoder(resp.Body).Decode(&clients); err != nil {
+			t.Fatalf("Decode() error = %v", err)
+		}
+		return clients
+	}
+
+	currentOf := func(clients []SafeClientInfo) []string {
+		t.Helper()
+		var current []string
+		for _, c := range clients {
+			if c.IsCurrent {
+				current = append(current, c.ClientID)
+			}
+		}
+		return current
+	}
+
+	for _, tc := range []struct {
+		name     string
+		token    string
+		clientID string
+	}{
+		{name: "first client", token: ts.token, clientID: ts.clientID},
+		{name: "second client", token: secondToken, clientID: second.ClientID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clients := listAs(tc.token)
+			if len(clients) != 2 {
+				t.Fatalf("len(clients) = %d, want 2", len(clients))
+			}
+			current := currentOf(clients)
+			if len(current) != 1 {
+				t.Fatalf("current clients = %v, want exactly one", current)
+			}
+			if current[0] != tc.clientID {
+				t.Fatalf("current client = %s, want %s", current[0], tc.clientID)
+			}
+		})
+	}
+}

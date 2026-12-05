@@ -952,6 +952,7 @@ export type SafeClientInfo = {
   expires: string
   last_seen: string
   session_keys?: string[]
+  is_current?: boolean
 }
 
 export type AuthPINResponse = {

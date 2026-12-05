@@ -140,13 +140,22 @@ export function NativeClientsSettings() {
                       {client.created ? new Date(client.created).toLocaleString() : '-'}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRevokeId(client.client_id)}
-                        className="rounded bg-state-error/10 hover:bg-state-error/20 px-2 py-1 text-xs font-medium text-state-error transition-colors"
-                      >
-                        {t('settings.native.revoke')}
-                      </button>
+                      {client.is_current ? (
+                        <span
+                          className="rounded bg-background-tertiary px-2 py-1 text-xs font-medium text-text-secondary"
+                          title={t('settings.native.currentDeviceNotice')}
+                        >
+                          {t('settings.native.thisDevice')}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRevokeId(client.client_id)}
+                          className="rounded bg-state-error/10 hover:bg-state-error/20 px-2 py-1 text-xs font-medium text-state-error transition-colors"
+                        >
+                          {t('settings.native.revoke')}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -12,7 +12,7 @@ import {
 } from 'react-router-dom'
 import { DesktopDisconnectOverlay } from './components/organisms/DesktopDisconnectOverlay'
 import { AgentConfigPage } from './components/pages/AgentConfigPage'
-import { AgentFilesPage } from './components/pages/AgentFilesPage'
+import { AgentFilesRoute } from './components/pages/AgentFilesPage'
 import { AuthPage } from './components/pages/AuthPage'
 import { BackgroundExecsPage } from './components/pages/BackgroundExecsPage'
 import { ChatHistoryPage } from './components/pages/ChatHistoryPage'
@@ -304,7 +304,7 @@ function AppContent() {
           <Route path=":tab" element={<SettingsTabContent />} />
           <Route path="agents/:agentId/:tab?" element={<AgentConfigPage />} />
         </Route>
-        <Route path="settings/agent/:agentId/:fileName?" element={<AgentFilesPage />} />
+        <Route path="settings/agent/:agentId/:fileName?" element={<AgentFilesRoute />} />
         <Route path="agents/*" element={<LegacySectionRedirect base="/agents" />} />
         <Route path="providers/*" element={<LegacySectionRedirect base="/providers" />} />
       </Route>

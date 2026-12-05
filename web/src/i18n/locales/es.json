@@ -827,6 +827,14 @@
     "copyJson": "Copiar",
     "jsonValidationError": "JSON inválido",
     "jsonErrorHint": "Corrige la sintaxis JSON de arriba. La configuración no se guardará mientras haya errores. Revisa comas faltantes, llaves no cerradas o comas sobrantes.",
+    "jsonShapeError": "Estructura de configuración no válida",
+    "jsonShapeErrorHint": "El JSON es válido, pero una sección tiene el tipo incorrecto. Corrige el valor indicado arriba; la configuración no se guardará mientras haya errores.",
+    "shapeError": {
+      "root": "La configuración debe ser un objeto JSON",
+      "object": "{{path}} debe ser un objeto",
+      "array": "{{path}} debe ser una lista",
+      "string": "{{path}} debe ser un texto"
+    },
     "jsonEditorPlaceholder": "Pega o edita la configuración JSON aquí...",
     "jsonLinesCount": "{{count}} líneas",
     "rawJsonDescription": "Edita la configuración completa directamente como JSON. Los cambios se validan en tiempo real y se aplican a todos los campos de configuración.",
@@ -951,7 +959,9 @@
       "deviceNamePlaceholder": "ej. Mi Teléfono, Mi Laptop",
       "generatePin": "Generar PIN",
       "pinGeneratedInstruction": "Ingresa este PIN en tu nuevo dispositivo cliente \"{{device}}\" para vincularlo:",
-      "expiresAt": "Expira a las {{time}}"
+      "expiresAt": "Expira a las {{time}}",
+      "thisDevice": "Este dispositivo",
+      "currentDeviceNotice": "No puedes revocar el dispositivo que estás usando. Cierra la sesión para desconectarlo."
     },
     "updates": {
       "title": "Actualizaciones",
@@ -1154,7 +1164,11 @@
     "lines": "{{count}} líneas",
     "loadFilesError": "No se pudieron cargar los archivos",
     "loadFileError": "No se pudo cargar el archivo",
-    "saveError": "No se pudo guardar"
+    "saveError": "No se pudo guardar",
+    "discardChangesTitle": "¿Descartar los cambios sin guardar?",
+    "discardChangesMessage": "Este archivo tiene cambios sin guardar. Si sales de la página se pierden.",
+    "stay": "Quedarme",
+    "discardAndLeave": "Descartar y salir"
   },
   "skills": {
     "title": "Habilidades",

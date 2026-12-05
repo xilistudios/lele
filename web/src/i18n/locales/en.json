@@ -827,6 +827,14 @@
     "copyJson": "Copy",
     "jsonValidationError": "Invalid JSON",
     "jsonErrorHint": "Fix the JSON syntax above. The config will not be saved while errors exist. Check for missing commas, unmatched brackets, or trailing commas.",
+    "jsonShapeError": "Invalid config structure",
+    "jsonShapeErrorHint": "The JSON parses but a section has the wrong type. Fix the value named above; the config will not be saved while errors exist.",
+    "shapeError": {
+      "root": "The config must be a JSON object",
+      "object": "{{path}} must be an object",
+      "array": "{{path}} must be an array",
+      "string": "{{path}} must be a string"
+    },
     "jsonEditorPlaceholder": "Paste or edit JSON config here...",
     "jsonLinesCount": "{{count}} lines",
     "rawJsonDescription": "Edit the full configuration directly as JSON. Changes are validated in real time and applied to all settings fields.",
@@ -951,7 +959,9 @@
       "deviceNamePlaceholder": "e.g. My Phone, My Laptop",
       "generatePin": "Generate PIN",
       "pinGeneratedInstruction": "Enter this PIN on your new client device \"{{device}}\" to pair it:",
-      "expiresAt": "Expires at {{time}}"
+      "expiresAt": "Expires at {{time}}",
+      "thisDevice": "This device",
+      "currentDeviceNotice": "You cannot revoke the device you are using. Log out to disconnect it."
     },
     "updates": {
       "title": "Updates",
@@ -1154,7 +1164,11 @@
     "lines": "{{count}} lines",
     "loadFilesError": "Failed to load files",
     "loadFileError": "Failed to load file",
-    "saveError": "Failed to save"
+    "saveError": "Failed to save",
+    "discardChangesTitle": "Discard unsaved changes?",
+    "discardChangesMessage": "This file has edits that were not saved. Leaving the page drops them.",
+    "stay": "Stay here",
+    "discardAndLeave": "Discard and leave"
   },
   "skills": {
     "title": "Skills",

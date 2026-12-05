@@ -3,11 +3,22 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAppLogicContext } from '../../contexts/AppLogicContext'
 import { useAuthContext } from '../../contexts/AuthContext'
+import { useLeaveGuard } from '../../hooks/useLeaveGuard'
+import { isAgentFilesRoute } from '../../lib/agentFilesRoute'
 import type { AgentFileInfo } from '../../lib/types'
-import { SettingsHeader } from '../molecules'
+import { ConfirmLeaveModal, SettingsHeader } from '../molecules'
 import { Sidebar } from '../organisms/Sidebar'
 
 type DirtyMap = Record<string, string | null>
+
+function isSavedDraft(draft: string | null | undefined, savedContent: string): boolean {
+  return draft === undefined || draft === null || draft === savedContent
+}
+
+export function AgentFilesRoute() {
+  const { agentId } = useParams<{ agentId: string }>()
+  return <AgentFilesPage key={agentId ?? ''} />
+}
 
 export function AgentFilesPage() {
   const { agentId, fileName } = useParams<{ agentId: string; fileName?: string }>()
@@ -27,6 +38,12 @@ export function AgentFilesPage() {
   const [showMobileFileList, setShowMobileFileList] = useState(true)
   const dirtyFilesRef = useRef<DirtyMap>({})
   const contentRequestRef = useRef(0)
+  const activeFileRef = useRef<string | null>(null)
+
+  const selectFile = useCallback((name: string) => {
+    activeFileRef.current = name
+    setActiveFile(name)
+  }, [])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: activeFile is intentionally excluded to avoid re-triggering on mount
   useEffect(() => {
@@ -39,7 +56,7 @@ export function AgentFilesPage() {
         setFiles(res.files)
         if (!activeFile && res.files.length > 0) {
           const requested = fileName ? res.files.find((f) => f.name === fileName)?.name : undefined
-          setActiveFile(requested ?? res.files[0].name)
+          selectFile(requested ?? res.files[0].name)
         }
       } catch (e) {
         setError((e as Error).message || t('agentFiles.loadFilesError'))
@@ -95,7 +112,7 @@ export function AgentFilesPage() {
           ...(activeFile && { [activeFile]: content !== originalContent ? content : null }),
         }
       }
-      setActiveFile(name)
+      selectFile(name)
       setShowMobileFileList(false)
       if (agentId) {
         navigate(`/settings/agent/${encodeURIComponent(agentId)}/${encodeURIComponent(name)}`, {
@@ -103,17 +120,22 @@ export function AgentFilesPage() {
         })
       }
     },
-    [activeFile, isDirty, content, originalContent, agentId, navigate],
+    [activeFile, isDirty, content, originalContent, agentId, navigate, selectFile],
   )
 
   const handleSave = async () => {
-    if (!agentId || !activeFile || !isDirty) return
+    const savedFile = activeFile
+    if (!agentId || !savedFile || !isDirty) return
+    const savedContent = content
     try {
       setSaving(true)
       setError(null)
-      await api.agentFileSave(agentId, activeFile, content)
-      setOriginalContent(content)
-      dirtyFilesRef.current = { ...dirtyFilesRef.current, [activeFile]: null }
+      await api.agentFileSave(agentId, savedFile, savedContent)
+      if (activeFileRef.current === savedFile) {
+        setOriginalContent(savedContent)
+      } else if (isSavedDraft(dirtyFilesRef.current[savedFile], savedContent)) {
+        dirtyFilesRef.current = { ...dirtyFilesRef.current, [savedFile]: null }
+      }
     } catch (e) {
       setError((e as Error).message || t('agentFiles.saveError'))
     } finally {
@@ -129,15 +151,10 @@ export function AgentFilesPage() {
   const hasAnyDirty =
     isDirty || Object.values(dirtyFilesRef.current).some((v) => v !== null && v !== undefined)
 
-  useEffect(() => {
-    if (!hasAnyDirty) return
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [hasAnyDirty])
+  const leaveGuard = useLeaveGuard({
+    isDirty: hasAnyDirty,
+    keepsDraft: (pathname) => isAgentFilesRoute(pathname, agentId),
+  })
 
   const btnCls = 'rounded px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40'
   const btnPrimary = `${btnCls} bg-accent-primary text-text-on-accent hover:bg-accent-hover`
@@ -304,6 +321,13 @@ export function AgentFilesPage() {
             </div>
           </div>
         )}
+
+        <ConfirmLeaveModal
+          scope="agentFiles"
+          isOpen={leaveGuard.isBlocked}
+          onStay={leaveGuard.stay}
+          onDiscard={leaveGuard.discard}
+        />
 
         {hasAnyDirty && !loading && (
           <div className="flex items-center justify-between px-4 py-2 border-t border-state-warning/30 bg-state-warning/10">

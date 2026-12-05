@@ -2,6 +2,7 @@ import '../test/setup'
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { getDesktopToken } from '../lib/api'
 import { loadSession, saveSession } from '../lib/storage'
 import type { AuthSession } from '../lib/types'
 import { type AuthContextValue, AuthProvider, useAuthContext } from './AuthContext'
@@ -102,6 +103,61 @@ describe('auth failure and the shared session slot', () => {
 
     expect(auth().session).toBeNull()
     expect(loadSession()).toBeNull()
+  })
+})
+
+describe('desktop auto-auth', () => {
+  const DESKTOP_TOKEN = 'desktop-token-1'
+
+  const installDesktopSession = () => {
+    window.__LELE_DESKTOP__ = {
+      mode: 'local',
+      apiUrl: API_URL,
+      session: {
+        token: DESKTOP_TOKEN,
+        refresh_token: '',
+        expires: '',
+        client_id: 'desktop-local',
+        device_name: 'Lele Desktop',
+      },
+    }
+  }
+
+  afterEach(() => {
+    window.__LELE_DESKTOP__ = undefined
+  })
+
+  test('drops the injected token when the gateway rejects it so pairing can start', async () => {
+    installDesktopSession()
+    mockExpiredCredential()
+    mountProvider()
+
+    expect(auth().session?.token).toBe(DESKTOP_TOKEN)
+
+    await expireSession()
+
+    expect(auth().session).toBeNull()
+    expect(getDesktopToken()).toBeNull()
+    expect(loadSession()).toBeNull()
+  })
+
+  test('keeps the injected token while the gateway still accepts it', async () => {
+    installDesktopSession()
+    globalThis.fetch = mock(
+      async () =>
+        new Response(JSON.stringify({ agent_id: 'coder', tools: [], skills: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    ) as unknown as typeof fetch
+    mountProvider()
+
+    await act(async () => {
+      await auth().api.getAgentCatalog('coder')
+    })
+
+    expect(auth().session?.token).toBe(DESKTOP_TOKEN)
+    expect(getDesktopToken()).toBe(DESKTOP_TOKEN)
   })
 })
 
