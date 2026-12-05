@@ -21,6 +21,7 @@ export function migrateRestoreId(
   const snapshot = current[restoreIdx]
   if (snapshot.restoreTargetId && snapshot.restoreTargetId !== msgId) return current
 
+  // message ids never repeat across sessions: uuids for live streams, `<sessionKey>:<hash>` for history
   const targetIdx = current.findIndex((m) => m.id === msgId)
   if (targetIdx < 0) {
     return current.map((m, i) => (i === restoreIdx ? { ...m, id: msgId } : m))
