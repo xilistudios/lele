@@ -726,6 +726,7 @@ func parseAnthropicSSEStream(ctx context.Context, body io.Reader, onChunk func(c
 		case "message_delta":
 			if event.Delta.StopReason != "" {
 				finishReason = mapStopReason(event.Delta.StopReason)
+				sawTerminalEvent = true
 			}
 			if event.Usage != nil {
 				if usage == nil {

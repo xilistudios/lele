@@ -86,6 +86,65 @@ func TestParseAnthropicSSEStreamDropsUnsentToolCallOnCleanEOF(t *testing.T) {
 	}
 }
 
+func TestParseAnthropicSSEStreamAcceptsStopReasonWithoutMessageStop(t *testing.T) {
+	body := joinSSEEvents(
+		sseEvent("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}`),
+		sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`),
+		sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`),
+		sseEvent("content_block_stop", `{"type":"content_block_stop","index":0}`),
+		sseEvent("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`),
+	)
+
+	doneCalled := false
+	resp, err := parseAnthropicSSEStream(context.Background(), strings.NewReader(body), func(chunk string, done bool) {
+		if done {
+			doneCalled = true
+		}
+	}, nil)
+
+	if err != nil {
+		t.Fatalf("parseAnthropicSSEStream() error = %v, want nil for a stream that ends on message_delta with a stop_reason", err)
+	}
+	if resp.Content != "hi" {
+		t.Errorf("Content = %q, want the received delta text", resp.Content)
+	}
+	if resp.FinishReason != "stop" {
+		t.Errorf("FinishReason = %q, want %q", resp.FinishReason, "stop")
+	}
+	if !doneCalled {
+		t.Fatal("onChunk(\"\", true) must be called for a complete stream")
+	}
+}
+
+func TestParseAnthropicSSEStreamRejectsMessageDeltaWithoutStopReason(t *testing.T) {
+	body := joinSSEEvents(
+		sseEvent("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}`),
+		sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`),
+		sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The answer is 42"}}`),
+		sseEvent("message_delta", `{"type":"message_delta","delta":{},"usage":{"output_tokens":2}}`),
+	)
+
+	doneCalled := false
+	resp, err := parseAnthropicSSEStream(context.Background(), strings.NewReader(body), func(chunk string, done bool) {
+		if done {
+			doneCalled = true
+		}
+	}, nil)
+
+	if !errors.Is(err, common.ErrStreamTruncated) {
+		t.Fatalf("error = %v, want it to wrap common.ErrStreamTruncated", err)
+	}
+	if resp == nil {
+		t.Fatal("expected the partial response alongside the error")
+	}
+	if resp.Content != "The answer is 42" {
+		t.Errorf("partial content = %q, want the received delta text", resp.Content)
+	}
+	if doneCalled {
+		t.Fatal("onChunk(\"\", true) must not be called for a truncated stream")
+	}
+}
+
 func TestParseAnthropicSSEStreamAcceptsMessageStop(t *testing.T) {
 	body := joinSSEEvents(
 		sseEvent("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}`),
