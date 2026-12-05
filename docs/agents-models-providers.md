@@ -257,7 +257,7 @@ The runtime also supports additional named provider entries beyond the built-ins
 Two families do not speak HTTP to a model endpoint at all: the local **CLI
 transports** `claude-code` (Claude Code, via the Claude Agent SDK) and
 `codex-cli` (Codex CLI). They have no `api_key` and no `api_base`, which is why
-the catalog marks them `base_less`; see **Claude Code** below.
+the catalog marks them `base_less`; see **Claude Code** and **Codex CLI** below.
 
 ### Model catalog and prefetch
 
@@ -654,6 +654,31 @@ and a subscription is logged in:
 ```bash
 go test -tags=integration ./pkg/providers/ -run ClaudeCode -v
 ```
+
+### Codex CLI
+
+`codex-cli` is the second local **CLI transport**: lele runs the user's own
+[Codex CLI](https://github.com/openai/codex) and consumes its JSONL events. Like
+`claude-code` it has no `api_key` and no `api_base` (the catalog marks it
+`base_less`) and is billed to whatever the CLI is logged in with.
+
+```
+codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --color never [-m model] [-C workspace] -
+```
+
+The prompt (conversation + tool descriptions) is written to the child's stdin,
+the CLI's `--json` events are parsed back, and a `{"tool_calls": …}` answer is
+translated into lele tool calls — lele executes them itself, under its own
+sandbox, approvals and workspace rules (`pkg/providers/codex_cli_provider.go`).
+The transport is stateless: one process per request, no session reuse, and
+`headers`, `proxy`, `api_key` and `api_base` are meaningless for it.
+
+> **Security:** `--dangerously-bypass-approvals-and-sandbox` is passed
+> unconditionally, so the child CLI runs with neither approvals nor a sandbox
+> and is **outside** lele's `exec` guard, deny patterns, approval flow and
+> workspace restriction. Prefer an API-key provider, the Codex OAuth transport
+> (`auth_method: oauth`/`token`) or `claude-code` if that is not acceptable —
+> see `docs/security-and-sandbox.md`, *CLI provider transports*.
 
 ### OpenCode Go
 
