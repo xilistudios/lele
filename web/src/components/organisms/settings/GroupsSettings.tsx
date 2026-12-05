@@ -1,5 +1,6 @@
 import { useSettings } from '../../../contexts/SettingsContext'
 import { isDirtyPath } from '../../../hooks/useSettingsHelpers'
+import { useStableListKeys } from '../../../hooks/useStableListKeys'
 import {
   BooleanInput,
   NamedItemCard,
@@ -13,6 +14,8 @@ import {
 
 export function GroupsSettings() {
   const { draftConfig, dirtyPaths, updateField, t } = useSettings()
+
+  const keys = useStableListKeys(draftConfig?.groups?.list?.length ?? 0, 'group')
 
   if (!draftConfig) return null
   const list = draftConfig.groups?.list || []
@@ -130,7 +133,7 @@ export function GroupsSettings() {
 
             return (
               <NamedItemCard
-                key={group.id || `new-${index}`}
+                key={keys[index]}
                 title={
                   <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                     <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-focus to-brand-morado flex items-center justify-center text-xs text-text-on-accent font-medium flex-shrink-0">
