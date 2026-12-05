@@ -159,3 +159,28 @@ func TestDocsMCPStateNoAutomaticRetryOfToolCalls(t *testing.T) {
 		t.Error("docs/tools_configuration.md still promises a reconnect per call")
 	}
 }
+
+func TestChangelogStatesTheNoRetryContract(t *testing.T) {
+	data, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatalf("read CHANGELOG.md: %v", err)
+	}
+	changelog := flattenDoc(string(data))
+	unreleased := changelog[:strings.Index(changelog, "## [0.7.")]
+	if unreleased == "" {
+		t.Fatal("CHANGELOG.md has no [Unreleased] section before the first release")
+	}
+
+	for _, want := range []string{
+		"a `tools/call` is never re-sent",
+		"authorization state mismatch",
+		"full input schema",
+	} {
+		if !strings.Contains(unreleased, want) {
+			t.Errorf("CHANGELOG.md [Unreleased] no longer records %q", want)
+		}
+	}
+	if strings.Contains(changelog, "reconnect-once on transport failure (the config is re-resolved") {
+		t.Error("CHANGELOG.md still claims reconnect-once applies to every transport failure, calls included")
+	}
+}
