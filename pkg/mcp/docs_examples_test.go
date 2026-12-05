@@ -114,3 +114,48 @@ func TestDocsMCPExamplesAreValidMCPConfigs(t *testing.T) {
 		t.Error("docs/mcp.md lacks a disabled example (disabled: true)")
 	}
 }
+
+func flattenDoc(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func TestDocsMCPStateNoAutomaticRetryOfToolCalls(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		return flattenDoc(string(data))
+	}
+
+	mcpDoc := read("../../docs/mcp.md")
+	for _, want := range []string{
+		"never retried automatically",
+		"the tool may already have run — check its effect before retrying",
+		"reconnect once, for idempotent requests only",
+	} {
+		if !strings.Contains(strings.ToLower(mcpDoc), strings.ToLower(want)) {
+			t.Errorf("docs/mcp.md no longer states %q", want)
+		}
+	}
+	stale := []string{
+		"recovered by the reconnect-once retry",
+		"retries the call once",
+		"reconnect-once path",
+		"reconnected once per call",
+	}
+	for _, bad := range stale {
+		if strings.Contains(strings.ToLower(mcpDoc), strings.ToLower(bad)) {
+			t.Errorf("docs/mcp.md still promises %q, which the client no longer does", bad)
+		}
+	}
+
+	configDoc := read("../../docs/tools_configuration.md")
+	if !strings.Contains(strings.ToLower(configDoc), "never re-sent") {
+		t.Error("docs/tools_configuration.md no longer states that a tools/call is never re-sent")
+	}
+	if strings.Contains(strings.ToLower(configDoc), "reconnected once per call") {
+		t.Error("docs/tools_configuration.md still promises a reconnect per call")
+	}
+}

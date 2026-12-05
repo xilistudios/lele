@@ -1085,24 +1085,34 @@ neither tool** (v1).
   the server (FNV-1a over its normalized JSON): when the fingerprint changed
   since the last use, the live connection is closed, the cached specs are
   dropped and the next use dials lazily with the **new** config. The stale
-  connection is closed **immediately**: a call already in flight on it fails
-  at the transport level and is recovered by the reconnect-once retry (drop,
-  re-resolve, one redial with the **new** config, one retry) — the retry
-  re-reads the winning entry right before dialing, so it always dials the
-  config that is current at that moment, never the retired one it entered
-  with.
+  connection is closed **immediately**: a `tools/call` already in flight on it
+  fails at the transport level and is **reported, never re-sent** (see
+  *Reconnect once* below); the dead connection is dropped, and the **next**
+  call redials — it re-reads the winning entry right before dialing, so it
+  always dials the config that is current at that moment, never the retired
+  one it entered with.
 - **Lazy connect:** no connection is opened until a server's tools are first
   loaded — configuring a server costs nothing at startup.
 - **Idempotent loads:** after the first successful load, specs are cached;
   further `list_mcp_tools`/`get_mcp_tool` calls for the same server return them
   without dialing (a dead context gets its context error back instead).
-- **Reconnect once:** a transport-level failure (crashed stdio child, dropped
-  socket) drops **that connection** — never a newer one installed by a
-  concurrent redial — re-resolves the server's config, redials once with it
-  and retries the call once. If the server was removed or disabled between
-  the failure and the retry, the original config is kept for the redial
-  (which then fails or succeeds with the old config). A second failure surfaces as a clean, wrapped error
+- **Reconnect once, for idempotent requests only:** a transport-level failure
+  (crashed stdio child, dropped socket) on an idempotent request — the
+  `tools/list` load and the handshake — drops **that connection** — never a
+  newer one installed by a concurrent redial — re-resolves the server's
+  config, redials once with it and retries the request once. If the server
+  was removed or disabled between the failure and the retry, the original
+  config is kept for the redial (which then fails or succeeds with the old
+  config). A second failure surfaces as a clean, wrapped error
   (`… reconnect: …`) — never a hang or a panic.
+- **A `tools/call` is never retried automatically:** it is not idempotent and
+  the failure says nothing about what the server did with it — the request may
+  have been written and executed before the connection died (a stdio child
+  that exits after reading it, a `POST` that timed out waiting for the
+  response). Such a call is reported **once** instead, wrapping
+  `ErrToolMayHaveRun`: `… the tool may already have run — check its effect
+  before retrying`. The dead connection is dropped and only the **next** call
+  redials (with the re-resolved config above).
 - **Shutdown:** `CloseMCPManagers` (agent-loop shutdown and the gateway's
   `mcp-stop` hook) closes every connection, terminating stdio children. It is
   idempotent and safe when nothing was ever dialed. The gateway registers
@@ -1196,8 +1206,9 @@ suite. The repo ships a ready-made harness under `pkg/mcp/testdata/`:
 4. Ask the agent to `list_mcp_tools` `smoke`, then `get_mcp_tool` one of the
    listed names and call it as `mcp_smoke_<tool>` — the round trip proves
    discovery → manager → wrapper → registry → live stdio child.
-5. Kill the child mid-session and repeat the call: the first attempt fails
-  (or recovers) through the reconnect-once path with a clean error.
+5. Kill the child mid-session and repeat the call: it fails **once** with
+  `… the tool may already have run — check its effect before retrying`
+  (nothing is re-sent); calling it again redials and reaches the new child.
 
 The automated equivalent — the same code path against in-process servers — is
 `pkg/mcp/e2e_test.go` (`go test -race -run TestE2E ./pkg/mcp/`).
