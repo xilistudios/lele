@@ -141,12 +141,7 @@ func ArchiveCandidates(p Platform) []string {
 }
 
 func isARM32(arch string) bool {
-	for _, known := range arm32ArchiveArches {
-		if arch == known {
-			return true
-		}
-	}
-	return false
+	return arch == "arm" || strings.HasPrefix(arch, "armv")
 }
 
 func findArchiveAsset(rel *Release, platform Platform) (string, *Asset) {

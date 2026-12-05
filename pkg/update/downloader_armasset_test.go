@@ -49,6 +49,7 @@ func TestPlatformForThirtyTwoBitARMUsesThePublishedAssetName(t *testing.T) {
 	}{
 		{name: "release build without GOARM", goos: "linux", goarm: "", want: "armv6"},
 		{name: "explicit GOARM", goos: "linux", goarm: "7", want: "armv7"},
+		{name: "exported GOARM 5", goos: "linux", goarm: "5", want: "armv5"},
 		{name: "freebsd without GOARM", goos: "freebsd", goarm: "", want: "armv6"},
 	}
 
@@ -111,6 +112,10 @@ func TestArchiveCandidatesCoverTheThirtyTwoBitARMfamily(t *testing.T) {
 			arch: "arm",
 			want: []string{"lele_Linux_arm.tar.gz", "lele_Linux_armv6.tar.gz", "lele_Linux_armv7.tar.gz"},
 		},
+		{
+			arch: "armv5",
+			want: []string{"lele_Linux_armv5.tar.gz", "lele_Linux_armv6.tar.gz", "lele_Linux_armv7.tar.gz", "lele_Linux_arm.tar.gz"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -142,6 +147,23 @@ func TestDownloadPicksArmv7AssetWhenThatIsWhatTheReleaseShips(t *testing.T) {
 
 	if _, err := downloadForPlatform(t, f, Platform{OS: "Linux", Arch: "armv6"}); err != nil {
 		t.Fatalf("Download with only an armv7 asset failed: %v", err)
+	}
+}
+
+func TestDownloadPicksTheArmv6AssetForAnExportedGOARM5(t *testing.T) {
+	platform, err := platformFor("linux", "arm", "5")
+	if err != nil {
+		t.Fatalf("platformFor(linux, arm, GOARM=5): %v", err)
+	}
+
+	f := newARMAssetFixture(t, Platform{OS: "Linux", Arch: "armv6"})
+
+	result, err := downloadForPlatform(t, f, platform)
+	if err != nil {
+		t.Fatalf("Download on linux/arm with GOARM=5 failed: %v; the only published 32-bit ARM asset is lele_Linux_armv6.tar.gz, so a GOARM the release does not ship must still fall back to the family", err)
+	}
+	if !strings.HasSuffix(strings.TrimSuffix(result.ArchivePath, ".tar.gz"), "lele_Linux_armv6") {
+		t.Errorf("downloaded archive %q, want the armv6 asset", result.ArchivePath)
 	}
 }
 
