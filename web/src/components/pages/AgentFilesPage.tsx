@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { useAppLogicContext } from '../../contexts/AppLogicContext'
 import { useAuthContext } from '../../contexts/AuthContext'
+import { isAgentFilesRoute } from '../../lib/agentFilesRoute'
 import type { AgentFileInfo } from '../../lib/types'
+import { Modal } from '../atoms'
 import { SettingsHeader } from '../molecules'
 import { Sidebar } from '../organisms/Sidebar'
 
@@ -27,6 +29,12 @@ export function AgentFilesPage() {
   const [showMobileFileList, setShowMobileFileList] = useState(true)
   const dirtyFilesRef = useRef<DirtyMap>({})
   const contentRequestRef = useRef(0)
+  const activeFileRef = useRef<string | null>(null)
+
+  const selectFile = useCallback((name: string) => {
+    activeFileRef.current = name
+    setActiveFile(name)
+  }, [])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: activeFile is intentionally excluded to avoid re-triggering on mount
   useEffect(() => {
@@ -39,7 +47,7 @@ export function AgentFilesPage() {
         setFiles(res.files)
         if (!activeFile && res.files.length > 0) {
           const requested = fileName ? res.files.find((f) => f.name === fileName)?.name : undefined
-          setActiveFile(requested ?? res.files[0].name)
+          selectFile(requested ?? res.files[0].name)
         }
       } catch (e) {
         setError((e as Error).message || t('agentFiles.loadFilesError'))
@@ -95,7 +103,7 @@ export function AgentFilesPage() {
           ...(activeFile && { [activeFile]: content !== originalContent ? content : null }),
         }
       }
-      setActiveFile(name)
+      selectFile(name)
       setShowMobileFileList(false)
       if (agentId) {
         navigate(`/settings/agent/${encodeURIComponent(agentId)}/${encodeURIComponent(name)}`, {
@@ -103,17 +111,21 @@ export function AgentFilesPage() {
         })
       }
     },
-    [activeFile, isDirty, content, originalContent, agentId, navigate],
+    [activeFile, isDirty, content, originalContent, agentId, navigate, selectFile],
   )
 
   const handleSave = async () => {
-    if (!agentId || !activeFile || !isDirty) return
+    const savedFile = activeFile
+    if (!agentId || !savedFile || !isDirty) return
+    const savedContent = content
     try {
       setSaving(true)
       setError(null)
-      await api.agentFileSave(agentId, activeFile, content)
-      setOriginalContent(content)
-      dirtyFilesRef.current = { ...dirtyFilesRef.current, [activeFile]: null }
+      await api.agentFileSave(agentId, savedFile, savedContent)
+      dirtyFilesRef.current = { ...dirtyFilesRef.current, [savedFile]: null }
+      if (activeFileRef.current === savedFile) {
+        setOriginalContent(savedContent)
+      }
     } catch (e) {
       setError((e as Error).message || t('agentFiles.saveError'))
     } finally {
@@ -128,6 +140,18 @@ export function AgentFilesPage() {
 
   const hasAnyDirty =
     isDirty || Object.values(dirtyFilesRef.current).some((v) => v !== null && v !== undefined)
+
+  const blocker = useBlocker(
+    ({ nextLocation }) => hasAnyDirty && !isAgentFilesRoute(nextLocation.pathname, agentId),
+  )
+
+  const stayOnPage = () => {
+    if (blocker.state === 'blocked') blocker.reset()
+  }
+
+  const leavePage = () => {
+    if (blocker.state === 'blocked') blocker.proceed()
+  }
 
   useEffect(() => {
     if (!hasAnyDirty) return
@@ -304,6 +328,25 @@ export function AgentFilesPage() {
             </div>
           </div>
         )}
+
+        <Modal
+          isOpen={blocker.state === 'blocked'}
+          onClose={stayOnPage}
+          title={t('agentFiles.discardChangesTitle')}
+          size="sm"
+        >
+          <div className="space-y-4 p-6">
+            <p className="text-sm text-text-secondary">{t('agentFiles.discardChangesMessage')}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={stayOnPage} className={btnSecondary}>
+                {t('agentFiles.stay')}
+              </button>
+              <button type="button" onClick={leavePage} className={btnDanger}>
+                {t('agentFiles.discardAndLeave')}
+              </button>
+            </div>
+          </div>
+        </Modal>
 
         {hasAnyDirty && !loading && (
           <div className="flex items-center justify-between px-4 py-2 border-t border-state-warning/30 bg-state-warning/10">

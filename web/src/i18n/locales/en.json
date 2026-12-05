@@ -1154,7 +1154,11 @@
     "lines": "{{count}} lines",
     "loadFilesError": "Failed to load files",
     "loadFileError": "Failed to load file",
-    "saveError": "Failed to save"
+    "saveError": "Failed to save",
+    "discardChangesTitle": "Discard unsaved changes?",
+    "discardChangesMessage": "This file has edits that were not saved. Leaving the page drops them.",
+    "stay": "Stay here",
+    "discardAndLeave": "Discard and leave"
   },
   "skills": {
     "title": "Skills",

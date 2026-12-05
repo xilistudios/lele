@@ -1154,7 +1154,11 @@
     "lines": "{{count}} linhas",
     "loadFilesError": "Não foi possível carregar os arquivos",
     "loadFileError": "Não foi possível carregar o arquivo",
-    "saveError": "Não foi possível salvar"
+    "saveError": "Não foi possível salvar",
+    "discardChangesTitle": "Descartar alterações não guardadas?",
+    "discardChangesMessage": "Este ficheiro tem alterações por guardar. Se sair da página, perde-as.",
+    "stay": "Ficar aqui",
+    "discardAndLeave": "Descartar e sair"
   },
   "skills": {
     "title": "Habilidades",
