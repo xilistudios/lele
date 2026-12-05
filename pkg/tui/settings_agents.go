@@ -345,9 +345,9 @@ func (m *Model) startModelFieldSelector(field, current string) {
 }
 
 func (m *Model) persistDefaultsEdit() {
-	m.formError = ""
-	m.saveConfigToDisk()
-	m.applyAgentReload()
+	if err := m.persistConfig(); err == nil {
+		m.applyAgentReload()
+	}
 	m.loadAgentDetail("")
 }
 
@@ -371,10 +371,12 @@ func (m *Model) handleAgentSettingsInput(value string) {
 			Default: len(m.cfg.Agents.List) == 0,
 		}
 		m.cfg.Agents.List = append(m.cfg.Agents.List, newAgent)
-		m.saveConfigToDisk()
+		if err := m.persistConfig(); err != nil {
+			m.loadAgentsSettings()
+			return
+		}
 		m.applyAgentReload()
 		m.settingsEditField = ""
-		m.formError = ""
 		m.loadAgentsSettings()
 		return
 	}
@@ -450,8 +452,10 @@ func (m *Model) handleAgentFieldEdit(agent *config.AgentConfig, value string) {
 		agent.Subagents.MaxConcurrent = v
 	}
 
-	m.formError = ""
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.loadAgentDetail(m.settingsAgentID)
+		return
+	}
 	m.applyAgentReload()
 	m.settingsEditField = ""
 	m.loadAgentDetail(m.settingsAgentID)
@@ -560,8 +564,10 @@ func (m *Model) handleDefaultsFieldEdit(value string) {
 		return
 	}
 
-	m.formError = ""
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.loadAgentDetail(m.settingsAgentID)
+		return
+	}
 	m.applyAgentReload()
 	m.settingsEditField = ""
 	m.loadAgentDetail(m.settingsAgentID)
@@ -571,8 +577,9 @@ func (m *Model) setAgentDefault(agentID string) {
 	for i := range m.cfg.Agents.List {
 		m.cfg.Agents.List[i].Default = (m.cfg.Agents.List[i].ID == agentID)
 	}
-	m.saveConfigToDisk()
-	m.applyAgentReload()
+	if err := m.persistConfig(); err == nil {
+		m.applyAgentReload()
+	}
 	m.loadAgentDetail(agentID)
 }
 
@@ -597,8 +604,9 @@ func (m *Model) deleteAgent(agentID string) {
 		m.cfg.Agents.List[0].Default = true
 	}
 
-	m.saveConfigToDisk()
-	m.applyAgentReload()
+	if err := m.persistConfig(); err == nil {
+		m.applyAgentReload()
+	}
 
 	m.settingsAgentID = ""
 	m.loadAgentsSettings()
@@ -677,8 +685,9 @@ func (m *Model) saveSubagentPicker() {
 			}
 			agent.Subagents.AllowAgents = selected
 		}
-		m.saveConfigToDisk()
-		m.applyAgentReload()
+		if err := m.persistConfig(); err == nil {
+			m.applyAgentReload()
+		}
 	}
 
 	m.cancelSubagentPicker()

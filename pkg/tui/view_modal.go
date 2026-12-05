@@ -267,6 +267,10 @@ func (m *Model) renderModal(modalTitle string) string {
 		}
 	}
 
+	if isSettingsModal(m.modalMode) && !m.themePickerActive {
+		modalSb.WriteString(m.renderSettingsError())
+	}
+
 	modalView := ModalContainer.Render(modalSb.String())
 	return m.paintFrame(modalView)
 }

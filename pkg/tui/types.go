@@ -212,11 +212,12 @@ const (
 )
 
 type Model struct {
-	agentLoop  *agent.AgentLoop
-	sessionMgr *session.SessionManager
-	cfg        *config.Config
-	ctx        context.Context
-	cancel     context.CancelFunc
+	agentLoop      *agent.AgentLoop
+	sessionMgr     *session.SessionManager
+	cfg            *config.Config
+	configBaseline *config.Config
+	ctx            context.Context
+	cancel         context.CancelFunc
 
 	activePane         paneType
 	selectedSessionIdx int

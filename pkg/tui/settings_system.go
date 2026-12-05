@@ -299,8 +299,7 @@ func (m *Model) startCompactionModelEdit() {
 }
 
 func (m *Model) persistSystemSettings() {
-	m.formError = ""
-	m.saveConfigToDisk()
+	_ = m.persistConfig()
 	m.reloadSystemSubView()
 }
 
@@ -354,7 +353,10 @@ func (m *Model) handleLanguageEnter() tea.Cmd {
 		return m.openRemoteLanguageBrowser()
 	}
 	m.cfg.Language = code
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.loadLanguageSettings()
+		return nil
+	}
 	i18n.SetLanguage(code)
 	m.loadLanguageSettings()
 	return nil
@@ -513,8 +515,10 @@ func (m *Model) handleSystemSettingsInput(value string) {
 		return
 	}
 
-	m.formError = ""
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.reloadSystemSubView()
+		return
+	}
 	m.settingsEditField = ""
 	m.reloadSystemSubView()
 }

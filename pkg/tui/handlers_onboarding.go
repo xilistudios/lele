@@ -20,7 +20,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.onboardingActive = false
 					m.obSkipConfirm = false
 					m.cfg.TUI.OnboardingCompleted = true
-					m.saveConfigToDisk()
+					if err := m.persistConfig(); err != nil {
+						m.onboardingActive = true
+					}
 				} else {
 					m.obSkipConfirm = false
 				}
@@ -131,7 +133,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.onboardingActive = false
 				m.cfg.TUI.OnboardingCompleted = true
-				m.saveConfigToDisk()
+				if err := m.persistConfig(); err != nil {
+					m.onboardingActive = true
+				}
 			}
 			m.modalSelectedIdx = 0
 		case "esc":

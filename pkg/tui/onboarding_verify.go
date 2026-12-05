@@ -188,7 +188,7 @@ func (m *Model) obFinalizeSetup() {
 
 	m.cfg.TUI.OnboardingCompleted = true
 
-	m.saveConfigToDisk()
+	_ = m.persistConfig()
 
 	if ws := m.cfg.WorkspacePath(); ws != "" {
 		_ = os.MkdirAll(ws, 0o755)

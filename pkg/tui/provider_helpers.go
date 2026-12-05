@@ -16,14 +16,37 @@ import (
 	"github.com/xilistudios/lele/pkg/tui/i18n"
 )
 
+var errConfigNotLoaded = fmt.Errorf("no configuration loaded")
+
 func (m *Model) saveConfigToDisk() error {
 	if err := config.SaveConfig(config.DefaultConfigPath(), m.cfg); err != nil {
 		return err
 	}
+	m.configBaseline = m.cfg.Snapshot()
 	if m.agentLoop != nil {
 		m.agentLoop.UpdateConfigSnapshot(m.cfg.Snapshot())
 	}
 	return nil
+}
+
+func (m *Model) persistConfig() error {
+	if m.cfg == nil {
+		return errConfigNotLoaded
+	}
+	if err := m.saveConfigToDisk(); err != nil {
+		m.formError = err.Error()
+		m.restoreConfigBaseline()
+		return err
+	}
+	m.formError = ""
+	return nil
+}
+
+func (m *Model) restoreConfigBaseline() {
+	if m.configBaseline == nil {
+		return
+	}
+	m.cfg = m.configBaseline.Snapshot()
 }
 
 func (m *Model) listProviders() []string {

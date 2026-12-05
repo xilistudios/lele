@@ -76,6 +76,7 @@ func NewModel(cfg *config.Config, agentLoop *agent.AgentLoop, sessionMgr *sessio
 		agentLoop:              agentLoop,
 		sessionMgr:             sessionMgr,
 		cfg:                    cfg,
+		configBaseline:         cfg.Snapshot(),
 		ctx:                    ctx,
 		cancel:                 cancel,
 		viewport:               vp,

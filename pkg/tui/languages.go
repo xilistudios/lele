@@ -104,7 +104,10 @@ func (m *Model) handleLangInstallResult(msg langInstallResultMsg) tea.Cmd {
 	i18n.LoadExternalPacks()
 	i18n.RegisterExternal(msg.code, loadPackMap(m.getLocalesMgr(), msg.code))
 	m.cfg.Language = msg.code
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		m.langInstallMsg = err.Error()
+		return nil
+	}
 	i18n.SetLanguage(msg.code)
 	m.langInstallMsg = i18n.T("tui.languages.downloadOK")
 	m.chatInput.Placeholder = i18n.T("tui.placeholder")
@@ -151,7 +154,9 @@ func (m *Model) applyLanguage(code string) error {
 		return err
 	}
 	m.cfg.Language = code
-	m.saveConfigToDisk()
+	if err := m.persistConfig(); err != nil {
+		return err
+	}
 	i18n.SetLanguage(code)
 	m.chatInput.Placeholder = i18n.T("tui.placeholder")
 	return nil
