@@ -419,6 +419,31 @@ func (t *WebSearchTool) Execute(ctx context.Context, args map[string]interface{}
 	}
 }
 
+const (
+	maxFetchTextChars = 1 << 20
+	maxFetchReadBytes = 8 << 20
+	minFetchReadBytes = 1 << 20
+)
+
+func resolveFetchLimits(configured, argument int, argumentPresent bool) (int, int64) {
+	maxChars := configured
+	if argumentPresent && argument > 100 {
+		maxChars = argument
+	}
+	if maxChars > maxFetchTextChars {
+		maxChars = maxFetchTextChars
+	}
+
+	readLimit := int64(maxChars) * 10
+	if readLimit < minFetchReadBytes {
+		readLimit = minFetchReadBytes
+	}
+	if readLimit > maxFetchReadBytes {
+		readLimit = maxFetchReadBytes
+	}
+	return maxChars, readLimit
+}
+
 type WebFetchTool struct {
 	maxChars int
 
@@ -456,7 +481,7 @@ func (t *WebFetchTool) Parameters() map[string]interface{} {
 			},
 			"maxChars": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum characters to extract",
+				"description": "Maximum characters to extract (max 1048576)",
 				"minimum":     100.0,
 			},
 		},
@@ -649,12 +674,11 @@ func (t *WebFetchTool) Execute(ctx context.Context, args map[string]interface{})
 		}
 	}
 
-	maxChars := t.maxChars
+	maxCharsArg, maxCharsArgPresent := 0, false
 	if mc, ok := args["maxChars"].(float64); ok {
-		if int(mc) > 100 {
-			maxChars = int(mc)
-		}
+		maxCharsArg, maxCharsArgPresent = int(mc), true
 	}
+	maxChars, readLimit := resolveFetchLimits(t.maxChars, maxCharsArg, maxCharsArgPresent)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", urlStr, nil)
 	if err != nil {
@@ -669,10 +693,6 @@ func (t *WebFetchTool) Execute(ctx context.Context, args map[string]interface{})
 	}
 	defer resp.Body.Close()
 
-	readLimit := int64(maxChars) * 10
-	if readLimit < 1024*1024 {
-		readLimit = 1024 * 1024
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("failed to read response: %v", err))

@@ -3,7 +3,9 @@ package tools
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +198,36 @@ func estimateLineCount(path string, fileSize int64) int {
 	return int(float64(fileSize) / avgLineLength)
 }
 
+const maxReadFileLineBytes = 1 << 20
+
+func readLineBounded(reader *bufio.Reader) (string, bool, error) {
+	var line strings.Builder
+	truncated := false
+
+	for {
+		chunk, readErr := reader.ReadSlice('\n')
+		content := chunk
+		if len(content) > 0 && content[len(content)-1] == '\n' {
+			content = content[:len(content)-1]
+		}
+		if remaining := maxReadFileLineBytes - line.Len(); len(content) > remaining {
+			content = content[:remaining]
+			truncated = true
+		}
+		line.Write(content)
+
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			continue
+		}
+
+		return trimLineTerminator(line.String()), truncated, readErr
+	}
+}
+
+func trimLineTerminator(line string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+}
+
 func readFileChunk(path string, fromLine, toLine int) (string, int, int, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -217,32 +249,41 @@ func readFileChunk(path string, fromLine, toLine int) (string, int, int, error) 
 	}
 
 	var result strings.Builder
-	scanner := bufio.NewScanner(file)
+	reader := bufio.NewReader(file)
 	lineNum := 0
 	actualFrom := fromLine
 	actualTo := fromLine - 1
 
-	for scanner.Scan() {
-		lineNum++
-
-		if lineNum < fromLine {
-			continue
+	for {
+		line, truncated, readErr := readLineBounded(reader)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return "", 0, 0, readErr
 		}
-
-		if toLine > 0 && lineNum > toLine {
+		if line == "" && !truncated && errors.Is(readErr, io.EOF) {
 			break
 		}
 
-		if actualTo < lineNum {
-			actualTo = lineNum
+		lineNum++
+
+		if lineNum >= fromLine {
+			if toLine > 0 && lineNum > toLine {
+				break
+			}
+
+			if actualTo < lineNum {
+				actualTo = lineNum
+			}
+
+			result.WriteString(line)
+			if truncated {
+				result.WriteString(fmt.Sprintf(" ... (line truncated at %d bytes)", maxReadFileLineBytes))
+			}
+			result.WriteString("\n")
 		}
 
-		result.WriteString(scanner.Text())
-		result.WriteString("\n")
-	}
-
-	if err := scanner.Err(); err != nil {
-		return "", 0, 0, err
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
 	}
 
 	if lineNum < fromLine {

@@ -270,7 +270,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### WebUI
 - Validation error extraction in settings (#215) — validation errors from 422 API responses are extracted and displayed; the `ApiError` class gained a `validationErrors` field, with tests for HTTP client parsing.
-- `max_tool_iterations=0` is now allowed (#215) — config validation accepts 0 to mean unlimited tool iterations instead of rejecting it.
+- `max_tool_iterations=0` is now allowed (#215) — config validation accepts 0 instead of rejecting it. `0` means unlimited tool iterations for the main agent loop; a subagent tool loop cannot run unbounded, so `0` there (no `agents.defaults.subagent_max_iterations` and no per-agent `subagents.max_iterations`) means the built-in default cap.
 
 ### Fixed
 
