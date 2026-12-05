@@ -88,11 +88,11 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"scope": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"global", "session"},
-				"description": "Optional: Job scope. 'global' (default) jobs are visible to all sessions. 'session' jobs are tied to the current session and will notify the session when completed.",
+				"description": "Optional: Job scope. 'global' (default) jobs deliver to this chat and are listed and changed here only from this chat; they remain visible on the WebUI cron page and in 'lele cron list'. 'session' jobs are tied to a session (this one, or the subagent session named by session_key) and notify it when completed.",
 			},
 			"session_key": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional: Explicit session key for session-scoped jobs. If not provided, uses the current session context.",
+				"description": "Optional: Session key to bind a session-scoped job to. It must be the current session or one of its subagent sessions; any other session key is rejected.",
 			},
 			"spawn": map[string]interface{}{
 				"type":        "object",
@@ -169,6 +169,26 @@ func (t *CronTool) designatedSessionKey(channel, to string) string {
 	return ""
 }
 
+func (t *CronTool) turnContext(ctx context.Context) (channel, chatID, sessionKey string) {
+	ctxChannel, ctxChatID := ToolContextFromCtx(ctx)
+	_, ctxSessionKey := AgentToolContextFromCtx(ctx)
+
+	t.mu.RLock()
+	channel, chatID, sessionKey = t.channel, t.chatID, t.sessionKey
+	t.mu.RUnlock()
+
+	if ctxChannel != "" {
+		channel = ctxChannel
+	}
+	if ctxChatID != "" {
+		chatID = ctxChatID
+	}
+	if ctxSessionKey != "" {
+		sessionKey = ctxSessionKey
+	}
+	return channel, chatID, sessionKey
+}
+
 func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) *ToolResult {
 	action, ok := args["action"].(string)
 	if !ok {
@@ -179,13 +199,13 @@ func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) *To
 	case "add":
 		return t.addJob(ctx, args)
 	case "list":
-		return t.listJobs()
+		return t.listJobs(ctx)
 	case "remove":
-		return t.removeJob(args)
+		return t.removeJob(ctx, args)
 	case "enable":
-		return t.enableJob(args, true)
+		return t.enableJob(ctx, args, true)
 	case "disable":
-		return t.enableJob(args, false)
+		return t.enableJob(ctx, args, false)
 	default:
 		return ErrorResult(fmt.Sprintf("unknown action: %s", action))
 	}
@@ -194,11 +214,7 @@ func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) *To
 func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *ToolResult {
 	creatorAgentID, _ := AgentToolContextFromCtx(ctx)
 
-	t.mu.RLock()
-	channel := t.channel
-	chatID := t.chatID
-	currentSessionKey := t.sessionKey
-	t.mu.RUnlock()
+	channel, chatID, currentSessionKey := t.turnContext(ctx)
 
 	if channel == "" || chatID == "" {
 		return ErrorResult("no session context (channel/chat_id not set). Use this tool in an active conversation.")
@@ -277,6 +293,9 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 
 	sessionKey := currentSessionKey
 	if sk, ok := args["session_key"].(string); ok && sk != "" {
+		if currentSessionKey == "" || !SessionKeysRelated(sk, currentSessionKey) {
+			return ErrorResult("session_key must be the current session or one of its subagent sessions")
+		}
 		sessionKey = sk
 	}
 
@@ -329,15 +348,22 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 	return SilentResult(fmt.Sprintf("Cron job added: %s (id: %s%s)", job.Name, job.ID, scopeInfo))
 }
 
-func (t *CronTool) listJobs() *ToolResult {
-	jobs := t.cronService.ListJobs(false)
+func (t *CronTool) listJobs(ctx context.Context) *ToolResult {
+	channel, chatID, sessionKey := t.turnContext(ctx)
 
-	if len(jobs) == 0 {
+	var visible []cron.CronJob
+	for _, j := range t.cronService.ListJobs(false) {
+		if jobBelongsToCaller(&j, channel, chatID, sessionKey) {
+			visible = append(visible, j)
+		}
+	}
+
+	if len(visible) == 0 {
 		return SilentResult("No scheduled jobs")
 	}
 
 	result := "Scheduled jobs:\n"
-	for _, j := range jobs {
+	for _, j := range visible {
 		var scheduleInfo string
 		if j.Schedule.Kind == "every" && j.Schedule.EveryMS != nil {
 			scheduleInfo = fmt.Sprintf("every %ds", *j.Schedule.EveryMS/1000)
@@ -360,10 +386,14 @@ func (t *CronTool) listJobs() *ToolResult {
 	return SilentResult(result)
 }
 
-func (t *CronTool) removeJob(args map[string]interface{}) *ToolResult {
+func (t *CronTool) removeJob(ctx context.Context, args map[string]interface{}) *ToolResult {
 	jobID, ok := args["job_id"].(string)
 	if !ok || jobID == "" {
 		return ErrorResult("job_id is required for remove")
+	}
+
+	if !t.callerOwnsJob(ctx, jobID) {
+		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
 	}
 
 	if t.cronService.RemoveJob(jobID) {
@@ -372,10 +402,14 @@ func (t *CronTool) removeJob(args map[string]interface{}) *ToolResult {
 	return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
 }
 
-func (t *CronTool) enableJob(args map[string]interface{}, enable bool) *ToolResult {
+func (t *CronTool) enableJob(ctx context.Context, args map[string]interface{}, enable bool) *ToolResult {
 	jobID, ok := args["job_id"].(string)
 	if !ok || jobID == "" {
 		return ErrorResult("job_id is required for enable/disable")
+	}
+
+	if !t.callerOwnsJob(ctx, jobID) {
+		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
 	}
 
 	job := t.cronService.EnableJob(jobID, enable)
@@ -388,6 +422,35 @@ func (t *CronTool) enableJob(args map[string]interface{}, enable bool) *ToolResu
 		status = "disabled"
 	}
 	return SilentResult(fmt.Sprintf("Cron job '%s' %s", job.Name, status))
+}
+
+func (t *CronTool) callerOwnsJob(ctx context.Context, jobID string) bool {
+	job := t.cronService.GetJob(jobID)
+	if job == nil {
+		return false
+	}
+	channel, chatID, sessionKey := t.turnContext(ctx)
+	return jobBelongsToCaller(job, channel, chatID, sessionKey)
+}
+
+func jobBelongsToCaller(job *cron.CronJob, callerChannel, callerChatID, callerSessionKey string) bool {
+	if callerSessionKey == "" {
+		return true
+	}
+	if owner := job.Payload.SessionKey; owner != "" {
+		return SessionKeysRelated(owner, callerSessionKey)
+	}
+	if job.Payload.To == "" {
+		return true
+	}
+	if callerChatID != "" && job.Payload.To == callerChatID && job.Payload.Channel == callerChannel {
+		return true
+	}
+	origin := job.Payload.To
+	if job.Payload.Channel != "" && !strings.Contains(origin, ":") {
+		origin = job.Payload.Channel + ":" + origin
+	}
+	return SessionKeysRelated(origin, callerSessionKey)
 }
 
 func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) string {
