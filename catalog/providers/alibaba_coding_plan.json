@@ -19,20 +19,6 @@
       "tool_call": true
     },
     {
-      "id": "qwen3.5-plus",
-      "name": "Qwen3.5 Plus",
-      "context_window": 1000000,
-      "max_output": 65536,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "qwen3.6-plus",
       "name": "Qwen3.6 Plus",
       "context_window": 1000000,
@@ -50,7 +36,7 @@
       "id": "qwen3.7-plus",
       "name": "Qwen3.7 Plus",
       "context_window": 1000000,
-      "max_output": 64000,
+      "max_output": 131072,
       "vision": true,
       "thinking_levels": [
         "low",
