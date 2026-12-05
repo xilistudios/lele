@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -361,6 +362,116 @@ func TestLoadConfigWiresMCPSecretVault(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(dir, "keyring.enc")); err == nil {
 			t.Error("a vault file was created with the keyring module disabled")
+		}
+	})
+}
+func embeddedWorkspaceFiles(t *testing.T) []string {
+	t.Helper()
+	var paths []string
+	err := fs.WalkDir(embeddedFiles, "workspace", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, relErr := filepath.Rel("workspace", path)
+		if relErr != nil {
+			return relErr
+		}
+		paths = append(paths, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk the embedded workspace: %v", err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("fixture premise broken: the embedded workspace holds no files")
+	}
+	return paths
+}
+
+func TestCopyEmbeddedToTarget_KeepsUserContent(t *testing.T) {
+	files := embeddedWorkspaceFiles(t)
+	target := t.TempDir()
+
+	want := make(map[string]string, len(files))
+	for _, rel := range files {
+		body := "user content for " + rel
+		targetPath := filepath.Join(target, rel)
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			t.Fatalf("MkdirAll(%s): %v", filepath.Dir(targetPath), err)
+		}
+		if err := os.WriteFile(targetPath, []byte(body), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", targetPath, err)
+		}
+		want[rel] = body
+	}
+
+	if err := copyEmbeddedToTarget(target); err != nil {
+		t.Fatalf("copyEmbeddedToTarget: %v", err)
+	}
+
+	for rel, body := range want {
+		got, err := os.ReadFile(filepath.Join(target, rel))
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", rel, err)
+		}
+		if string(got) != body {
+			t.Errorf("%s was replaced by the bundled template (%d bytes instead of the existing %d)", rel, len(got), len(body))
+		}
+	}
+}
+
+func TestCopyEmbeddedToTarget_InstallsOnlyMissingFiles(t *testing.T) {
+	files := embeddedWorkspaceFiles(t)
+
+	t.Run("empty target gets every embedded file", func(t *testing.T) {
+		target := t.TempDir()
+		if err := copyEmbeddedToTarget(target); err != nil {
+			t.Fatalf("copyEmbeddedToTarget: %v", err)
+		}
+		for _, rel := range files {
+			want, err := embeddedFiles.ReadFile(filepath.Join("workspace", rel))
+			if err != nil {
+				t.Fatalf("ReadFile(embedded %s): %v", rel, err)
+			}
+			got, err := os.ReadFile(filepath.Join(target, rel))
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", rel, err)
+			}
+			if string(got) != string(want) {
+				t.Errorf("%s = %q, want the embedded %q", rel, got, want)
+			}
+		}
+	})
+
+	t.Run("files added by an upgrade are installed next to the user's own", func(t *testing.T) {
+		if len(files) < 2 {
+			t.Skip("needs at least two embedded files to tell kept from installed")
+		}
+		kept := files[0]
+		added := files[len(files)-1]
+
+		target := t.TempDir()
+		keptPath := filepath.Join(target, kept)
+		if err := os.MkdirAll(filepath.Dir(keptPath), 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(keptPath, []byte("user content"), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+
+		if err := copyEmbeddedToTarget(target); err != nil {
+			t.Fatalf("copyEmbeddedToTarget: %v", err)
+		}
+
+		got, err := os.ReadFile(keptPath)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", kept, err)
+		}
+		if string(got) != "user content" {
+			t.Errorf("%s was replaced by the bundled template (%d bytes instead of the existing 12)", kept, len(got))
+		}
+		if _, err := os.Stat(filepath.Join(target, added)); err != nil {
+			t.Errorf("%s was not installed into an existing workspace: %v", added, err)
 		}
 	})
 }

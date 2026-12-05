@@ -16,8 +16,13 @@ import (
 	"github.com/xilistudios/lele/pkg/logger"
 )
 
-func parseCLIArgs(args []string) (message, sessionKey string, debug bool, verbose bool) {
-	sessionKey = "cli:default"
+const defaultCLISession = "cli:default"
+
+func parseCLIArgs(args []string, defaultSession string) (message, sessionKey string, debug bool, verbose bool) {
+	sessionKey = defaultSession
+	if sessionKey == "" {
+		sessionKey = defaultCLISession
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if strings.HasPrefix(arg, "--session=") {
@@ -56,8 +61,8 @@ func parseCLIArgs(args []string) (message, sessionKey string, debug bool, verbos
 	return message, sessionKey, debug, verbose
 }
 
-func agentCmd() {
-	message, sessionKey, debug, verbose := parseCLIArgs(os.Args[2:])
+var agentCmd = func(sessionID string) {
+	message, sessionKey, debug, verbose := parseCLIArgs(os.Args[2:], sessionID)
 
 	logger.SetQuiet(true)
 
