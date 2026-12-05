@@ -998,7 +998,7 @@
     "searchSkills": "스킬 검색...",
     "installFromUrl": "URL에서 설치",
     "githubRepo": "GitHub 저장소",
-    "githubRepoHint": "예: sipeed/lele-skills/weather",
+    "githubRepoHint": "예: xilistudios/awesome-lele/skills/memory",
     "install": "설치",
     "installing": "설치 중...",
     "source": {

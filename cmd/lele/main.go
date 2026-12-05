@@ -66,7 +66,7 @@ func main() {
 		}
 
 		workspace := cfg.WorkspacePath()
-		installer := skills.NewSkillInstaller(workspace)
+		installer := skills.NewSkillInstaller(workspace).WithCatalogURL(cfg.Skills.CatalogURL)
 		globalDir := filepath.Dir(getConfigPath())
 		globalSkillsDir := filepath.Join(globalDir, "skills")
 		builtinSkillsDir := filepath.Join(globalDir, "lele", "skills")
@@ -90,7 +90,9 @@ func main() {
 			}
 			skillsRemoveCmd(installer, os.Args[3])
 		case "install-builtin":
-			skillsInstallBuiltinCmd(workspace)
+			if code := skillsInstallBuiltinCmd(embeddedFiles, workspace); code != 0 {
+				os.Exit(code)
+			}
 		case "list-builtin":
 			skillsListBuiltinCmd()
 		case "search":

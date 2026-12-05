@@ -208,7 +208,7 @@ func TestHandleSkillRemove_NoName(t *testing.T) {
 	}
 }
 
-func TestHandleSkillsAvailable(t *testing.T) {
+func TestHandleSkillsAvailable_WithoutInstallerIs500(t *testing.T) {
 	ts := newNativeTestServer(t)
 
 	req, _ := http.NewRequest(http.MethodGet, ts.server.URL+"/api/v1/skills/available", nil)
@@ -220,8 +220,57 @@ func TestHandleSkillsAvailable(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 200 or 500", resp.StatusCode)
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusInternalServerError)
+	}
+
+	var payload skillsRoutePayload
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	if payload.Code != "skills_unavailable" {
+		t.Fatalf("code = %q, want skills_unavailable", payload.Code)
+	}
+}
+
+func TestHandleSkillsAvailable_ReturnsCatalogEntriesWithTagsArray(t *testing.T) {
+	ts := newNativeTestServer(t)
+	ts.channel.skillInstaller = skills.NewSkillInstaller(t.TempDir())
+
+	orig := http.DefaultTransport
+	stub := &githubStubTransport{
+		real:   orig,
+		status: http.StatusOK,
+		body: `[
+			{"name":"memory","repository":"xilistudios/awesome-lele/skills/memory","description":"memory","author":"xilistudios","tags":["memory"]},
+			{"name":"minimal","repository":"xilistudios/awesome-lele/tools/minimal","description":"no tags","author":"xilistudios"}
+		]`,
+	}
+	http.DefaultTransport = stub
+	t.Cleanup(func() { http.DefaultTransport = orig })
+
+	req, _ := http.NewRequest(http.MethodGet, ts.server.URL+"/api/v1/skills/available", nil)
+	req.Header.Set("Authorization", "Bearer "+ts.token)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("ReadAll() error = %v", err)
+	}
+	if !strings.Contains(string(body), `"tags":[]`) {
+		t.Fatalf("response = %s, want an empty tags array for the entry without tags", body)
+	}
+	if !strings.Contains(string(body), `"repository":"xilistudios/awesome-lele/tools/minimal"`) {
+		t.Fatalf("response = %s, want the catalog entries", body)
 	}
 }
 
@@ -806,5 +855,24 @@ func TestHandleSkillRemove_BySource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandleSkillInstall_AnswersTheParsedSkillName(t *testing.T) {
+	fx := newScopedSkillsFixture(t)
+	stubGitHubInstall(t)
+
+	status, payload := postSkillsPayload(t, fx.ts, "/api/v1/skills", `{"url":"owner/weather.git"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d (payload %+v)", status, http.StatusCreated, payload)
+	}
+	if payload.SkillID != "weather" {
+		t.Fatalf("skill_id = %q, want %q: it must match the directory the installer created", payload.SkillID, "weather")
+	}
+	if !strings.Contains(payload.Message, "'weather'") {
+		t.Fatalf("message = %q, want the parsed skill name", payload.Message)
+	}
+	if _, err := os.Stat(filepath.Join(fx.workspace, "skills", "weather", "SKILL.md")); err != nil {
+		t.Fatalf("stat installed skill: %v", err)
 	}
 }

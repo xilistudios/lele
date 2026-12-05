@@ -125,7 +125,7 @@ export function InstallSkillModal({
       skill.name.toLowerCase().includes(q) ||
       skill.description.toLowerCase().includes(q) ||
       skill.author.toLowerCase().includes(q) ||
-      skill.tags.some((tag) => tag.toLowerCase().includes(q))
+      (skill.tags ?? []).some((tag) => tag.toLowerCase().includes(q))
     )
   })
 
@@ -333,9 +333,9 @@ export function InstallSkillModal({
                         <p className="mt-1 text-xs text-text-secondary line-clamp-2">
                           {skill.description}
                         </p>
-                        {skill.tags.length > 0 && (
+                        {(skill.tags ?? []).length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1">
-                            {skill.tags.map((tag) => (
+                            {(skill.tags ?? []).map((tag) => (
                               <span
                                 key={tag}
                                 className="inline-block rounded-full bg-background-tertiary px-2 py-0.5 text-2xs text-text-tertiary"
@@ -378,17 +378,14 @@ export function InstallSkillModal({
                 type="text"
                 value={repoUrl}
                 onChange={(e) => setRepoUrl(e.target.value)}
-                placeholder="sipeed/lele-skills"
+                placeholder="xilistudios/awesome-lele/skills/memory"
                 className="w-full rounded-lg border border-border bg-background-secondary px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-focus/30 focus:border-brand-rosa/50"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleScan()
                 }}
               />
               <p className="mt-1.5 text-xs text-text-tertiary">
-                {t(
-                  'skills.githubRepoHint',
-                  'e.g. sipeed/lele-skills — scan for multiple skills or install a single skill',
-                )}
+                {t('skills.githubRepoHint', 'e.g. xilistudios/awesome-lele/skills/memory')}
               </p>
             </div>
 

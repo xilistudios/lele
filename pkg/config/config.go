@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -134,6 +135,7 @@ type Config struct {
 	Logs      LogsConfig       `json:"logs"`
 	Keyring   KeyringConfig    `json:"keyring"`
 	Updates   UpdatesConfig    `json:"updates"`
+	Skills    SkillsConfig     `json:"skills,omitempty"`
 	Goal      GoalConfig       `json:"goal"`
 	Language  string           `json:"language,omitempty" env:"LELE_LANG"`
 	TUI       TUIConfig        `json:"tui,omitempty"`
@@ -486,6 +488,32 @@ type UpdatesConfig struct {
 	Enabled bool   `json:"enabled" env:"LELE_UPDATES_ENABLED"`
 	Channel string `json:"channel,omitempty" env:"LELE_UPDATES_CHANNEL"`
 	Repo    string `json:"repo,omitempty" env:"LELE_UPDATES_REPO"`
+}
+
+// SkillsConfig configures the community skills catalog browsed by the WebUI
+// and by `lele skills search`. An empty CatalogURL keeps the catalog shipped
+// with lele (skills.DefaultCatalogURL).
+type SkillsConfig struct {
+	CatalogURL string `json:"catalog_url,omitempty" env:"LELE_SKILLS_CATALOG_URL"`
+}
+
+func (s SkillsConfig) Validate() error {
+	if s.CatalogURL == "" {
+		return nil
+	}
+
+	parsed, err := url.Parse(s.CatalogURL)
+	if err != nil {
+		return fmt.Errorf("skills.catalog_url: invalid URL %q: %w", s.CatalogURL, err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("skills.catalog_url: %q must use the http or https scheme", s.CatalogURL)
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("skills.catalog_url: %q is missing a host", s.CatalogURL)
+	}
+
+	return nil
 }
 
 type LogsConfig struct {
@@ -1544,6 +1572,10 @@ func finishConfigLoad(cfg *Config, rawDoc map[string]json.RawMessage) (*Config, 
 	if err := env.Parse(cfg); err != nil {
 		return nil, err
 	}
+	if err := cfg.Skills.Validate(); err != nil {
+		return nil, err
+	}
+
 	cfg.applyProviderEnvOverrides()
 	cfg.rawDoc = rawDoc
 	cfg.base = cfg.clone()
@@ -1577,6 +1609,7 @@ func (c *Config) Reload(path string) error {
 	c.Logs = loaded.Logs
 	c.Keyring = loaded.Keyring
 	c.Updates = loaded.Updates
+	c.Skills = loaded.Skills
 	c.Goal = loaded.Goal
 	c.Language = loaded.Language
 	c.TUI = loaded.TUI

@@ -175,6 +175,24 @@ func installTarget(loader *skills.SkillsLoader, scope string) (installer *skills
 	}
 }
 
+func installSkillRef(w http.ResponseWriter, r *http.Request, installer *skills.SkillInstaller, ref string) (string, bool) {
+	skillName, err := skills.SkillNameFor(ref)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to install skill: %v", err), "install_failed")
+		return "", false
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+
+	if err := installer.InstallFromGitHub(ctx, ref); err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to install skill: %v", err), "install_failed")
+		return "", false
+	}
+
+	return skillName, true
+}
+
 func (n *NativeChannel) handleAgentSkillInstall(w http.ResponseWriter, r *http.Request) {
 	agentID := r.PathValue("agentID")
 	if agentID == "" {
@@ -207,16 +225,12 @@ func (n *NativeChannel) handleAgentSkillInstall(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-
-	if err := installer.InstallFromGitHub(ctx, req.URL); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to install skill: %v", err), "install_failed")
+	skillName, installed := installSkillRef(w, r, installer, req.URL)
+	if !installed {
 		return
 	}
 	invalidate()
 
-	skillName := filepath.Base(req.URL)
 	writeJSON(w, http.StatusCreated, SkillInstallResponse{
 		SkillID: skillName,
 		Message: fmt.Sprintf("Skill '%s' installed (%s)", skillName, scope),

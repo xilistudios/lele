@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,18 +129,14 @@ func (n *NativeChannel) handleSkillInstall(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-
-	if err := installer.InstallFromGitHub(ctx, req.URL); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to install skill: %v", err), "install_failed")
+	skillName, installed := installSkillRef(w, r, installer, req.URL)
+	if !installed {
 		return
 	}
 	if scope == globalSkillScope {
 		n.invalidateAllAgentPrompts()
 	}
 
-	skillName := filepath.Base(req.URL)
 	writeJSON(w, http.StatusCreated, SkillInstallResponse{
 		SkillID: skillName,
 		Message: fmt.Sprintf("Skill '%s' installed (%s)", skillName, scope),
@@ -149,6 +144,11 @@ func (n *NativeChannel) handleSkillInstall(w http.ResponseWriter, r *http.Reques
 }
 
 func (n *NativeChannel) handleSkillsAvailable(w http.ResponseWriter, r *http.Request) {
+	if n.skillInstaller == nil {
+		writeError(w, http.StatusInternalServerError, "skills not available", "skills_unavailable")
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 

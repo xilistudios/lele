@@ -208,7 +208,7 @@ func NewNativeChannel(cfg *config.Config, messageBus *bus.MessageBus, agentLoop 
 	}
 
 	skillsLoader := skills.NewSkillsLoader(workspacePath, globalSkillsDir, builtinSkillsDir, directorySkillsDir, agentsSkillsDir)
-	skillInstaller := skills.NewSkillInstaller(workspacePath)
+	skillInstaller := skills.NewSkillInstaller(workspacePath).WithCatalogURL(cfg.Skills.CatalogURL)
 
 	return &NativeChannel{
 		base:             base,

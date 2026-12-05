@@ -30,6 +30,16 @@ lele skills install-builtin
 lele skills list-builtin
 ```
 
+`lele skills install` takes `owner/repo` (a skill at the repository root) or
+`owner/repo/<path>` (a skill inside the repository, the form the catalog uses,
+e.g. `xilistudios/awesome-lele/skills/memory`). It installs the skill's
+`SKILL.md`; other files in that directory (scripts, references) are not copied.
+
+`lele skills install-builtin` copies the builtin skills bundled in the binary
+into `<workspace>/skills`. Skills that already exist are left untouched; pass
+`--force` to overwrite them. It exits non-zero when a skill cannot be installed
+(or when the binary ships no builtin skills).
+
 ## How Skills Reach the Agent Context
 
 To keep the system prompt small, the agent only sees the **5 most used skills**
