@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/xilistudios/lele/pkg/store"
 )
 
 const validSessionJSON = `{"key":"s1","name":"one","messages":[{"role":"user","content":"hi"}]}`
@@ -66,6 +69,10 @@ func TestMigrateStorageFailsHonestlyAndKeepsTheUnmigratedSource(t *testing.T) {
 
 	mustNotExist(t, filepath.Join(leleDir, "goals"))
 
+	if _, ok := migrationMarker(t, leleDir); ok {
+		t.Error("migrated_from_json must not be recorded when the migration was incomplete: the next run would see a store that claims to hold data it does not hold")
+	}
+
 	backups, err := os.ReadDir(leleDir)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +112,30 @@ func TestMigrateStorageSucceedsWhenEverythingMigrates(t *testing.T) {
 	}
 	mustNotExist(t, filepath.Join(leleDir, "sessions"))
 	mustExist(t, filepath.Join(leleDir, "lele.db"))
+
+	marker, ok := migrationMarker(t, leleDir)
+	if !ok {
+		t.Fatal("a migration that moved every source must record migrated_from_json")
+	}
+	if _, err := time.Parse(time.RFC3339, marker); err != nil {
+		t.Errorf("migrated_from_json = %q, want an RFC3339 timestamp: %v", marker, err)
+	}
+}
+
+func migrationMarker(t *testing.T, leleDir string) (string, bool) {
+	t.Helper()
+
+	dbStore, err := store.Open(filepath.Join(leleDir, "lele.db"))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	defer dbStore.Close()
+
+	value, ok, err := dbStore.KV().Get("migrated_from_json")
+	if err != nil {
+		t.Fatalf("reading the migration marker: %v", err)
+	}
+	return value, ok
 }
 
 func TestMigrateStorageDryRunReportsNoFailure(t *testing.T) {

@@ -423,10 +423,6 @@ func migrateStorageForward(leleDir string, dryRun bool) error {
 		return nil
 	}
 
-	if err := dbStore.KV().Set("migrated_from_json", time.Now().Format(time.RFC3339)); err != nil {
-		return fmt.Errorf("recording the migration marker in %s: %w (no legacy file was moved)", dbPath, err)
-	}
-
 	backupDir, err := moveMigratedSources(leleDir, failures)
 	if err != nil {
 		return err
@@ -435,6 +431,10 @@ func migrateStorageForward(leleDir string, dryRun bool) error {
 	if failures.total() > 0 {
 		return fmt.Errorf("migration incomplete: %s could not be migrated and was left in place; re-run once the cause is fixed (nothing was deleted)",
 			failures.summary())
+	}
+
+	if err := dbStore.KV().Set("migrated_from_json", time.Now().Format(time.RFC3339)); err != nil {
+		return fmt.Errorf("recording the migration marker in %s: %w (the data is in the store and the legacy files are in %s)", dbPath, err, backupDir)
 	}
 
 	fmt.Printf("\n✅ Migration complete. Backup at: %s\n", backupDir)
