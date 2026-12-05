@@ -28,6 +28,7 @@ type Manager struct {
 
 	nativeClientRepo *store.NativeClientRepo
 	inboundSpooler   InboundSpooler
+	telegramKVRepo   *store.KVRepo
 
 	nativeStoreUnavailable error
 
@@ -272,6 +273,11 @@ func (m *Manager) ReloadConfig(cfg *config.Config) error {
 	if prevNative != nil {
 		if nc := m.nativeChannelLocked(); nc != nil {
 			nc.adoptRuntime(prevNative)
+		}
+	}
+	if m.telegramKVRepo != nil {
+		if tgc := m.telegramChannelLocked(); tgc != nil {
+			tgc.SetKVRepo(m.telegramKVRepo)
 		}
 	}
 	if m.nativeClientRepo != nil {
@@ -581,6 +587,33 @@ func (m *Manager) SetNativeClientStore(repo *store.NativeClientRepo) {
 			nc.auth.SetStore(repo)
 		}
 	}
+}
+
+// SetTelegramKVRepo stores the KV table used for the Telegram update offset and
+// wires it into the current channel. ReloadConfig re-applies it to the
+// replacement channel: with a KV repo the offset is persisted only there, so a
+// channel built without it starts long polling again at offset 1.
+func (m *Manager) SetTelegramKVRepo(repo *store.KVRepo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.telegramKVRepo = repo
+
+	if tgc := m.telegramChannelLocked(); tgc != nil {
+		tgc.SetKVRepo(repo)
+	}
+}
+
+func (m *Manager) telegramChannelLocked() *TelegramChannel {
+	ch, ok := m.channels["telegram"]
+	if !ok {
+		return nil
+	}
+	tgc, ok := ch.(*TelegramChannel)
+	if !ok {
+		return nil
+	}
+	return tgc
 }
 
 func (m *Manager) SetNativeStoreUnavailable(err error) {

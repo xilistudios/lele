@@ -242,11 +242,7 @@ func gatewayCmd() {
 	agentLoop.SetChannelManager(channelManager)
 
 	if s := agentLoop.Store(); s != nil {
-		if tc, ok := channelManager.GetChannel("telegram"); ok {
-			if tgc, ok := tc.(*channels.TelegramChannel); ok {
-				tgc.SetKVRepo(s.KV())
-			}
-		}
+		channelManager.SetTelegramKVRepo(s.KV())
 		channelManager.SetNativeClientStore(s.NativeClients())
 	} else if storeErr != nil && !errors.Is(storeErr, store.ErrUnsupportedPlatform) {
 		channelManager.SetNativeStoreUnavailable(storeErr)
