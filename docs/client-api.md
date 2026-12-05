@@ -483,6 +483,11 @@ object, never a plain string:
 masked copy of the document: a stored literal comes back as
 `{"mode": "literal", "value": "", "has_value": true}`, `env` and `keyring`
 fields stay reference-only (`env_name` / `secret_name`, no resolved value).
+Provider header values (`providers.<name>.headers`) are credentials too — the
+transport takes them verbatim, so `Authorization`, `X-Api-Key` or a gateway
+token can live there — so every header value is masked the same way: the read
+returns the header **names** with empty values, and an empty value on write
+means *keep the stored one*.
 `has_value` is what lets a client tell a saved secret (`has_value: true`, empty
 `value`) apart from a field with nothing configured (`mode: "empty"`).
 `meta.secrets_by_path` maps each secret path to the mode found on disk
@@ -523,6 +528,13 @@ document's value, and anything the document does not model (unknown keys,
 sections, `{{ENV_…}}` placeholders the client echoed back) is preserved. A field
 omitted from the body keeps its stored value.
 
+The three map sections — `providers`, `commands` and `session.identity_links` —
+are replaced by the map the body carries, so removing an entry from the map
+removes it from the file (that is how the Web UI deletes a provider, a command
+or an identity link); a section the body omits entirely is left untouched, so a
+partial document cannot wipe a map it does not mention. An empty map (`{}`)
+therefore clears the section.
+
 **Secret write semantics** — for each secret field above:
 
 | what the client sends | result |
@@ -534,6 +546,11 @@ omitted from the body keeps its stored value.
 | `{"mode": "env", "env_name": "NAME", "env_default": "d"}` | store `{{ENV_NAME:d}}` (replaces a stored fallback) |
 | `{"mode": "keyring", "secret_name": "name"}` | store `{{SECRET:name}}` |
 | `{"mode": "empty"}` | **clear** the value (the key is removed from the file) |
+
+`providers.<name>.headers` follows the same keep rule without the secret object:
+the value a client sends is stored as-is, an empty value restores the stored
+value of that header, a header the body omits from the map is deleted, and a
+new header name is added.
 
 The keep rule is deliberate: a masked read cannot hand the value back, so a
 client has no way to re-send it, and an empty literal is indistinguishable from
