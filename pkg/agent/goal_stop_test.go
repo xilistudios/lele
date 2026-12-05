@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -156,5 +157,82 @@ func TestStopGoalLoopPausesActiveGoalWithoutRunningLoop(t *testing.T) {
 	}
 	if al.stopGoalLoop(sessionKey) {
 		t.Fatal("stopGoalLoop reported a stop for an already paused goal with no running loop")
+	}
+}
+
+type gatedDoneGoalJudge struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (j *gatedDoneGoalJudge) JudgeGoal(context.Context, string, string, string) (bool, string, error) {
+	j.once.Do(func() { close(j.entered) })
+	<-j.release
+	return true, "DONE", nil
+}
+
+func TestStopDuringGoalJudgeDiscardsDoneVerdict(t *testing.T) {
+	al, runner, agent, gm := newGoalStopTestLoop(t)
+	const sessionKey = "test-session-late-done"
+
+	judge := &gatedDoneGoalJudge{entered: make(chan struct{}), release: make(chan struct{})}
+	gm.SetJudge(judge)
+	gm.Set(sessionKey, "Ship the fix", 10)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runner.maybeRunGoalContinuation(agent, processOptions{
+			SessionKey: sessionKey,
+			Channel:    "native",
+			ChatID:     "chat-1",
+		}, "working on it")
+	}()
+
+	select {
+	case <-judge.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("goal loop never reached the judge")
+	}
+	waitForGoalLoopActive(t, al, sessionKey)
+
+	if _, handled := al.commandHandler.handleCommand(context.Background(), bus.InboundMessage{
+		Channel:    "native",
+		SenderID:   "tui",
+		ChatID:     "chat-1",
+		Content:    "/stop",
+		SessionKey: sessionKey,
+	}); !handled {
+		t.Fatal("/stop was not handled")
+	}
+
+	close(judge.release)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("/stop did not stop the goal loop")
+	}
+
+	outbound := drainOutbound(al.bus)
+	if len(outbound) == 0 {
+		t.Fatal("no outbound messages captured, the assertions below would be vacuous")
+	}
+	for _, msg := range outbound {
+		if strings.Contains(msg.Content, "Goal achieved") {
+			t.Fatalf("a DONE verdict that arrived after /stop was reported to the chat: %q", msg.Content)
+		}
+	}
+
+	goal := gm.Get(sessionKey)
+	if goal == nil {
+		t.Fatal("goal disappeared after /stop")
+	}
+	if goal.Status != GoalPaused {
+		t.Fatalf("goal status after a late DONE verdict = %q, want %q", goal.Status, GoalPaused)
+	}
+	if al.isGoalLoopActive(sessionKey) {
+		t.Fatal("goal loop still marked active after /stop")
 	}
 }
