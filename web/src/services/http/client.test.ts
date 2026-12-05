@@ -553,6 +553,29 @@ describe('refresh failure and session survival', () => {
     expect(server.calls).toHaveLength(1)
   })
 
+  test('a non-401 failure with no refresh token keeps the session', async () => {
+    for (const status of [403, 404, 429]) {
+      const calls: string[] = []
+      globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+        calls.push(String(input))
+        return json({ error: 'denied', code: 'auth_error' }, status)
+      }) as unknown as typeof fetch
+
+      const api = createApiClient('http://127.0.0.1:18793')
+      const reports: boolean[] = []
+      api.setToken('access-1', '')
+      api.setAuthFailureHandler((mayClearStorage) => {
+        reports.push(mayClearStorage)
+      })
+
+      await expect(api.getAgentCatalog('coder')).rejects.toBeInstanceOf(ApiError)
+
+      expect(reports).toHaveLength(0)
+      expect(api.getToken()).toBe('access-1')
+      expect(calls).toHaveLength(1)
+    }
+  })
+
   test('a 401 that a refresh recovers never reports the credential dead', async () => {
     mockServer({
       refreshes: [() => json({ token: 'access-2', refresh_token: 'refresh-2' })],
