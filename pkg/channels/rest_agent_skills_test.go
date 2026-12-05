@@ -434,3 +434,30 @@ func TestAgentSkillInstallBatch_RejectsBeforeNetwork(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentSkillInstall_AnswersTheParsedSkillName(t *testing.T) {
+	ts, _, dirs := newSkillsTestServer(t)
+	stubGitHubInstall(t)
+
+	resp, err := http.DefaultClient.Do(authedBodyRequest(t, http.MethodPost,
+		ts.server.URL+"/api/v1/agents/alpha/skills/install", ts.token, `{"url":"owner/weather.git"}`))
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusCreated)
+	}
+
+	var payload skillsRoutePayload
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	if payload.SkillID != "weather" {
+		t.Fatalf("skill_id = %q, want %q: it must match the directory the installer created", payload.SkillID, "weather")
+	}
+	if _, err := os.Stat(filepath.Join(dirs["alpha"], "skills", "weather", "SKILL.md")); err != nil {
+		t.Fatalf("stat installed skill: %v", err)
+	}
+}

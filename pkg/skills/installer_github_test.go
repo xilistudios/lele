@@ -328,3 +328,43 @@ func TestParseSkillRef(t *testing.T) {
 		})
 	}
 }
+func TestSkillNameForMatchesTheInstalledDirectory(t *testing.T) {
+	cases := []struct {
+		ref  string
+		name string
+	}{
+		{"xilistudios/demo", "demo"},
+		{"xilistudios/demo.git", "demo"},
+		{"xilistudios/demo/skills/memory", "memory"},
+		{"xilistudios/demo/skills/memory.git", "memory"},
+		{"https://github.com/xilistudios/demo/skills/memory/", "memory"},
+		{"  xilistudios/demo.git  ", "demo"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.ref, func(t *testing.T) {
+			si := newTestInstaller(t, newSkillFetchServer(t))
+
+			name, err := SkillNameFor(tc.ref)
+			if err != nil {
+				t.Fatalf("SkillNameFor(%q) error = %v", tc.ref, err)
+			}
+			if name != tc.name {
+				t.Fatalf("SkillNameFor(%q) = %q, want %q", tc.ref, name, tc.name)
+			}
+
+			if err := si.InstallFromGitHub(context.Background(), tc.ref); err != nil {
+				t.Fatalf("InstallFromGitHub(%q) error = %v", tc.ref, err)
+			}
+			if _, err := os.Stat(filepath.Join(si.Workspace(), "skills", name, "SKILL.md")); err != nil {
+				t.Fatalf("SkillNameFor(%q) = %q but the installer wrote elsewhere: %v", tc.ref, name, err)
+			}
+		})
+	}
+}
+
+func TestSkillNameForRejectsInvalidRef(t *testing.T) {
+	if _, err := SkillNameFor("xilistudios/demo/../../etc"); err == nil {
+		t.Fatal("SkillNameFor() = nil error, want a rejection")
+	}
+}

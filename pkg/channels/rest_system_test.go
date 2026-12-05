@@ -857,3 +857,22 @@ func TestHandleSkillRemove_BySource(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleSkillInstall_AnswersTheParsedSkillName(t *testing.T) {
+	fx := newScopedSkillsFixture(t)
+	stubGitHubInstall(t)
+
+	status, payload := postSkillsPayload(t, fx.ts, "/api/v1/skills", `{"url":"owner/weather.git"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d (payload %+v)", status, http.StatusCreated, payload)
+	}
+	if payload.SkillID != "weather" {
+		t.Fatalf("skill_id = %q, want %q: it must match the directory the installer created", payload.SkillID, "weather")
+	}
+	if !strings.Contains(payload.Message, "'weather'") {
+		t.Fatalf("message = %q, want the parsed skill name", payload.Message)
+	}
+	if _, err := os.Stat(filepath.Join(fx.workspace, "skills", "weather", "SKILL.md")); err != nil {
+		t.Fatalf("stat installed skill: %v", err)
+	}
+}

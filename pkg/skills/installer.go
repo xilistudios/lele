@@ -80,6 +80,14 @@ func (si *SkillInstaller) CatalogURL() string {
 	return DefaultCatalogURL
 }
 
+func SkillNameFor(repo string) (string, error) {
+	ref, err := parseSkillRef(repo)
+	if err != nil {
+		return "", err
+	}
+	return ref.name, nil
+}
+
 func (si *SkillInstaller) InstallFromGitHub(ctx context.Context, repo string) error {
 	ref, err := parseSkillRef(repo)
 	if err != nil {
