@@ -304,3 +304,73 @@ func TestRunAgentLoop_TruncatedResponseOnASilentTurnSendsNothing(t *testing.T) {
 		t.Error("stored truncation notice is not excluded from context: the model would read it back next turn")
 	}
 }
+func TestRunAgentLoop_TruncationNoticeIsNeverFedBackToTheModel(t *testing.T) {
+	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	defer os.RemoveAll(tmpDir)
+
+	runner := newLLMRunner(al)
+	runner.retryWait = instantRetryWait
+	agent := createLLMRunnerTestAgentInstance(t, tmpDir)
+	agent.MaxIterations = 10
+
+	const sessionKey = "test-session"
+	const truncatedAnswer = "The answer is 42, and the explana"
+	const completeAnswer = "The answer is 42."
+	provider := &discardScriptedProvider{script: []*providers.LLMResponse{
+		{Content: truncatedAnswer, FinishReason: providers.FinishReasonLength, ToolCalls: []providers.ToolCall{}},
+		{Content: completeAnswer, FinishReason: "stop", ToolCalls: []providers.ToolCall{}},
+	}}
+	agent.Provider = provider
+
+	opts := processOptions{
+		SessionKey:      sessionKey,
+		Channel:         "telegram",
+		ChatID:          "test-chat-id",
+		UserMessage:     "First question",
+		DefaultResponse: "Default fallback",
+		SendResponse:    true,
+		MessageID:       "m1",
+	}
+	if _, err := runner.runAgentLoop(context.Background(), agent, opts); err != nil {
+		t.Fatalf("turn 1 returned an error: %v", err)
+	}
+
+	followUp := opts
+	followUp.UserMessage = "Follow-up question"
+	followUp.MessageID = "m2"
+	if _, err := runner.runAgentLoop(context.Background(), agent, followUp); err != nil {
+		t.Fatalf("turn 2 returned an error: %v", err)
+	}
+
+	if calls := provider.calls(); calls != 2 {
+		t.Fatalf("provider calls = %d, want 2 (one per turn)", calls)
+	}
+	turnTwo := provider.messagesAt(1)
+	if len(turnTwo) == 0 {
+		t.Fatal("the second turn never reached the provider")
+	}
+
+	var sawAnswer, sawFollowUp bool
+	for _, msg := range turnTwo {
+		if strings.Contains(msg.Content, truncatedResponseNotice) {
+			t.Fatalf("the truncation notice was fed back to the model on the next turn: %+v", msg)
+		}
+		if msg.Role == "assistant" && msg.Content == truncatedAnswer {
+			sawAnswer = true
+		}
+		if msg.Role == "user" && strings.Contains(msg.Content, "Follow-up question") {
+			sawFollowUp = true
+		}
+	}
+	if !sawAnswer {
+		t.Fatalf("the next turn lost the previous answer; messages: %+v", turnTwo)
+	}
+	if !sawFollowUp {
+		t.Fatalf("the next turn lost the follow-up message; messages: %+v", turnTwo)
+	}
+
+	history := agent.Sessions.GetHistory(sessionKey)
+	if stored := truncationNoticeMessages(history, truncatedAnswer); len(stored) != 1 {
+		t.Fatalf("stored truncation notices = %d, want 1 (the user still sees it); history: %+v", len(stored), history)
+	}
+}

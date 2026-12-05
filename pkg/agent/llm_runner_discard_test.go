@@ -18,6 +18,22 @@ type discardScriptedProvider struct {
 
 	mu        sync.Mutex
 	callCount int
+	sent      [][]providers.Message
+}
+
+func (p *discardScriptedProvider) record(messages []providers.Message) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = append(p.sent, append([]providers.Message(nil), messages...))
+}
+
+func (p *discardScriptedProvider) messagesAt(idx int) []providers.Message {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if idx < 0 || idx >= len(p.sent) {
+		return nil
+	}
+	return p.sent[idx]
 }
 
 func (p *discardScriptedProvider) nextCall() (*providers.LLMResponse, int) {
@@ -37,15 +53,17 @@ func (p *discardScriptedProvider) calls() int {
 	return p.callCount
 }
 
-func (p *discardScriptedProvider) Chat(_ context.Context, _ []providers.Message, _ []providers.ToolDefinition,
+func (p *discardScriptedProvider) Chat(_ context.Context, messages []providers.Message, _ []providers.ToolDefinition,
 	_ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
+	p.record(messages)
 	response, _ := p.nextCall()
 	return response, nil
 }
 
-func (p *discardScriptedProvider) ChatStream(_ context.Context, _ []providers.Message, _ []providers.ToolDefinition,
+func (p *discardScriptedProvider) ChatStream(_ context.Context, messages []providers.Message, _ []providers.ToolDefinition,
 	_ string, _ map[string]interface{}, onChunk func(chunk string, done bool),
 	onReasoning func(reasoningChunk string)) (*providers.LLMResponse, error) {
+	p.record(messages)
 	response, idx := p.nextCall()
 	label := idx + 1
 	if onReasoning != nil {
