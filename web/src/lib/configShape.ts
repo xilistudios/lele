@@ -11,6 +11,25 @@ const stringShape: Shape = { kind: 'string', required: true }
 const stringListShape: Shape = { kind: 'array', items: stringShape }
 const objectShape: Shape = { kind: 'object', required: true }
 
+const CHANNEL_NAMES = [
+  'whatsapp',
+  'telegram',
+  'feishu',
+  'discord',
+  'maixcam',
+  'qq',
+  'dingtalk',
+  'slack',
+  'line',
+  'onebot',
+  'native',
+]
+
+const WEB_TOOL_NAMES = ['brave', 'duckduckgo', 'perplexity', 'searxng']
+
+const requiredObjects = (names: string[]): Record<string, Shape> =>
+  Object.fromEntries(names.map((name) => [name, objectShape]))
+
 const CONFIG_SHAPE: Shape = {
   kind: 'object',
   required: true,
@@ -69,7 +88,12 @@ const CONFIG_SHAPE: Shape = {
         },
       },
     },
-    channels: { kind: 'object', required: true, values: objectShape },
+    channels: {
+      kind: 'object',
+      required: true,
+      fields: requiredObjects(CHANNEL_NAMES),
+      values: objectShape,
+    },
     providers: { kind: 'object', required: true, values: objectShape },
     gateway: objectShape,
     tools: {
@@ -79,12 +103,7 @@ const CONFIG_SHAPE: Shape = {
         web: {
           kind: 'object',
           required: true,
-          fields: {
-            brave: { kind: 'object' },
-            duckduckgo: { kind: 'object' },
-            perplexity: { kind: 'object' },
-            searxng: { kind: 'object' },
-          },
+          fields: requiredObjects(WEB_TOOL_NAMES),
         },
         exec: { kind: 'object', required: true },
         cron: { kind: 'object', required: true },
@@ -131,11 +150,13 @@ function collect(value: unknown, shape: Shape, path: string, errors: ConfigShape
   }
 
   const record = value as Record<string, unknown>
-  for (const [key, child] of Object.entries(shape.fields ?? {})) {
+  const fields = shape.fields ?? {}
+  for (const [key, child] of Object.entries(fields)) {
     collect(record[key], child, path ? `${path}.${key}` : key, errors)
   }
   if (shape.values) {
     for (const [key, child] of Object.entries(record)) {
+      if (key in fields) continue
       collect(child, shape.values, path ? `${path}.${key}` : key, errors)
     }
   }

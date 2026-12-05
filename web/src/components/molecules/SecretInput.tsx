@@ -4,7 +4,7 @@ import type { SecretMode, SecretValue } from '../../lib/types'
 
 type Props = {
   id: string
-  value: SecretValue
+  value?: SecretValue
   onChange: (value: SecretValue) => void
   placeholder?: string
   disabled?: boolean
@@ -26,19 +26,19 @@ export function SecretInput({
   const { t } = useTranslation()
   const [showValue, setShowValue] = useState(false)
   const [replacing, setReplacing] = useState(false)
-  const [mode, setMode] = useState<SecretMode>(value.mode || 'empty')
-  const [literalValue, setLiteralValue] = useState(value.value || '')
-  const [envName, setEnvName] = useState(value.env_name || '')
-  const [secretName, setSecretName] = useState(value.secret_name || '')
+  const [mode, setMode] = useState<SecretMode>(value?.mode || 'empty')
+  const [literalValue, setLiteralValue] = useState(value?.value || '')
+  const [envName, setEnvName] = useState(value?.env_name || '')
+  const [secretName, setSecretName] = useState(value?.secret_name || '')
 
   useEffect(() => {
-    setMode(value.mode || 'empty')
-    setLiteralValue(value.value || '')
-    setEnvName(value.env_name || '')
-    setSecretName(value.secret_name || '')
-  }, [value.mode, value.value, value.env_name, value.secret_name])
+    setMode(value?.mode || 'empty')
+    setLiteralValue(value?.value || '')
+    setEnvName(value?.env_name || '')
+    setSecretName(value?.secret_name || '')
+  }, [value?.mode, value?.value, value?.env_name, value?.secret_name])
 
-  const hasStoredLiteral = !!value.has_value && !value.value
+  const hasStoredLiteral = !!value?.has_value && !value?.value
   const showStoredLiteral = mode === 'literal' && hasStoredLiteral && !replacing
   const titleText = showValue ? t('settings.hideSecret') : t('settings.showSecret')
 

@@ -9,6 +9,7 @@ import { useSettingsConfig } from '../../../hooks/useSettingsConfig'
 import i18n from '../../../i18n'
 import type { EditableConfig } from '../../../lib/types'
 import type { ApiClient } from '../../../services/http/client'
+import { channelsBlock, webToolsBlock } from '../../../test/configDocument'
 import { typeInto } from '../../../test/typeInto'
 import { AdvancedSettings } from './AdvancedSettings'
 import { GeneralSettings } from './GeneralSettings'
@@ -38,10 +39,10 @@ const CONFIG = {
     list: [{ id: 'coder', workspace: '~/.lele/workspace-coder' }],
   },
   bindings: [{ agent_id: 'coder', match: { channel: 'telegram' } }],
-  channels: { telegram: { enabled: false } },
+  channels: channelsBlock(),
   providers: {},
   gateway: { host: '127.0.0.1', port: 18793 },
-  tools: { web: { brave: { enabled: false } }, exec: {}, cron: {} },
+  tools: { web: webToolsBlock(), exec: {}, cron: {} },
   heartbeat: { enabled: false, interval: 30 },
   devices: { enabled: false, monitor_usb: false },
   logs: { enabled: false, max_days: 7, path: '', rotation: 'daily' },
@@ -206,10 +207,10 @@ describe('AdvancedSettings — the raw JSON editor rejects configs the UI cannot
 
 const PLAIN_CONFIG = {
   agents: { defaults: { workspace: '~/.lele/workspace' }, list: [{ id: 'coder' }] },
-  channels: { telegram: { enabled: false } },
+  channels: channelsBlock(),
   providers: {},
   gateway: { host: '127.0.0.1', port: 18793 },
-  tools: { web: { brave: { enabled: false } }, exec: {}, cron: {} },
+  tools: { web: webToolsBlock(), exec: {}, cron: {} },
   heartbeat: { enabled: false, interval: 30 },
   devices: { enabled: false, monitor_usb: false },
   logs: { enabled: false, max_days: 7 },
@@ -354,5 +355,78 @@ describe('AdvancedSettings — every shape error is reported, not only the first
 
     await waitFor(() => expect(syntaxErrorShown(container)).toBe(true))
     expect(errorMessages(container)).toHaveLength(1)
+  })
+})
+describe('AdvancedSettings — partial sections the tabs index are rejected with their path', () => {
+  test('a channels section without any channel block', async () => {
+    await expectRejectedPaste({ ...CONFIG, channels: {} }, 'channels.whatsapp must be an object')
+  })
+
+  test('a channels section with only the blocks an older config had', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, channels: { telegram: { enabled: true } } },
+      'channels.whatsapp must be an object',
+    )
+  })
+
+  test('a tools.web section without any web tool', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, tools: { ...CONFIG.tools, web: {} } },
+      'tools.web.brave must be an object',
+    )
+  })
+
+  test('a tools.web section missing the later tools', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, tools: { ...CONFIG.tools, web: { brave: { enabled: false } } } },
+      'tools.web.duckduckgo must be an object',
+    )
+  })
+
+  test('a null web-tool block', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, tools: { ...CONFIG.tools, web: { ...webToolsBlock(), brave: null } } },
+      'tools.web.brave must be an object',
+    )
+  })
+
+  test('every required section present but empty', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, {
+      target: {
+        value: JSON.stringify({
+          ...CONFIG,
+          channels: {},
+          tools: { ...CONFIG.tools, web: {} },
+        }),
+      },
+    })
+
+    await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+    expect(errorMessages(container)).toEqual([
+      'channels.whatsapp must be an object',
+      'channels.telegram must be an object',
+      'channels.feishu must be an object',
+      'channels.discord must be an object',
+      'channels.maixcam must be an object',
+    ])
+    expect(draftAgents(container)).toEqual(CONFIG.agents)
+  })
+
+  test('a provider entry without api_key renders instead of being rejected', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, {
+      target: {
+        value: JSON.stringify({
+          ...CONFIG,
+          providers: { openai: { type: 'openai', api_base: 'https://api.openai.com/v1' } },
+        }),
+      },
+    })
+
+    await waitFor(() => expect(shapeErrorShown(container)).toBe(false))
+    expect(container.textContent).not.toContain(tr('settings.jsonShapeError'))
   })
 })

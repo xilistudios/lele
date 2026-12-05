@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { CHANNEL_NAMES, WEB_TOOL_NAMES, channelsBlock, webToolsBlock } from '../test/configDocument'
 import { findConfigShapeErrors } from './configShape'
 
 const VALID = {
@@ -17,12 +18,13 @@ const VALID = {
     list: [{ id: 'crew', participants: ['coder'], strategy: 'round_robin' }],
   },
   channels: {
+    ...channelsBlock(),
     telegram: { enabled: false, token: { mode: 'env', env_name: 'TELEGRAM_TOKEN' } },
     web: { enabled: true },
   },
   providers: { openai: { api_key: { mode: 'keyring', secret_name: 'openai' } } },
   gateway: { host: '127.0.0.1', port: 18793 },
-  tools: { web: { brave: { enabled: false } }, exec: {}, cron: {} },
+  tools: { web: webToolsBlock(), exec: {}, cron: {} },
   heartbeat: { enabled: false, interval: 30 },
   devices: { enabled: false, monitor_usb: false },
   logs: { enabled: false, max_days: 7, path: '', rotation: 'daily' },
@@ -48,6 +50,7 @@ describe('findConfigShapeError — documents the settings tabs can render', () =
       'env-only and keyring secrets',
       withSection({
         channels: {
+          ...channelsBlock(),
           telegram: { token: { mode: 'env', env_name: 'TG' } },
           discord: { token: { mode: 'keyring', secret_name: 'dc' } },
         },
@@ -224,7 +227,7 @@ describe('findConfigShapeError — sections the tabs dereference', () => {
       path: 'channels',
       kind: 'object',
     })
-    expect(firstError(withSection({ channels: { telegram: 'x' } }))).toEqual({
+    expect(firstError(withSection({ channels: { ...channelsBlock(), telegram: 'x' } }))).toEqual({
       path: 'channels.telegram',
       kind: 'object',
     })
@@ -232,10 +235,12 @@ describe('findConfigShapeError — sections the tabs dereference', () => {
       path: 'tools.web',
       kind: 'object',
     })
-    expect(firstError(withSection({ tools: { web: { brave: 'x' } } }))).toEqual({
-      path: 'tools.web.brave',
-      kind: 'object',
-    })
+    expect(firstError(withSection({ tools: { web: { ...webToolsBlock(), brave: 'x' } } }))).toEqual(
+      {
+        path: 'tools.web.brave',
+        kind: 'object',
+      },
+    )
     expect(firstError(withSection({ heartbeat: null }))).toEqual({
       path: 'heartbeat',
       kind: 'object',
@@ -256,4 +261,132 @@ describe('findConfigShapeError — sections the tabs dereference', () => {
       kind: 'object',
     })
   })
+})
+describe('findConfigShapeError — channel and web-tool blocks the tabs index', () => {
+  for (const name of CHANNEL_NAMES) {
+    test(`rejects a channels section without the ${name} block`, () => {
+      expect(findConfigShapeErrors(withSection({ channels: channelsBlock(name) }))).toEqual([
+        { path: `channels.${name}`, kind: 'object' },
+      ])
+    })
+  }
+
+  for (const name of WEB_TOOL_NAMES) {
+    test(`rejects tools.web without the ${name} block`, () => {
+      expect(
+        findConfigShapeErrors(withSection({ tools: { ...VALID.tools, web: webToolsBlock(name) } })),
+      ).toEqual([{ path: `tools.web.${name}`, kind: 'object' }])
+    })
+  }
+
+  test('rejects every channel block of an empty channels section', () => {
+    expect(findConfigShapeErrors(withSection({ channels: {} }))).toEqual(
+      CHANNEL_NAMES.map((name) => ({ path: `channels.${name}`, kind: 'object' })),
+    )
+  })
+
+  test('reports a known channel block that is not an object exactly once', () => {
+    expect(
+      findConfigShapeErrors(withSection({ channels: { ...channelsBlock(), whatsapp: null } })),
+    ).toEqual([{ path: 'channels.whatsapp', kind: 'object' }])
+  })
+
+  test('accepts a channels section without the optional web block', () => {
+    expect(firstError(withSection({ channels: channelsBlock() }))).toBeNull()
+  })
+
+  test('accepts an unknown channel block and an unknown web-tool block', () => {
+    expect(
+      findConfigShapeErrors(
+        withSection({
+          channels: { ...channelsBlock(), signal: { enabled: false } },
+          tools: { ...VALID.tools, web: { ...webToolsBlock(), serper: { enabled: false } } },
+        }),
+      ),
+    ).toEqual([])
+  })
+
+  test('accepts a provider entry without an api_key: the secret input renders it as empty', () => {
+    expect(
+      findConfigShapeErrors(withSection({ providers: { openai: { type: 'openai' } } })),
+    ).toEqual([])
+  })
+})
+describe('findConfigShapeError — the review’s valid-document table', () => {
+  const servedPlus = (patch: Record<string, unknown>) => withSection(patch)
+
+  const validRows: Array<[string, unknown]> = [
+    ['the served document', VALID],
+    [
+      'bindings and groups.list added',
+      servedPlus({
+        bindings: [{ agent_id: 'coder', match: { channel: 'telegram', peer: null } }],
+        groups: { enabled: false, list: [{ id: 'crew', participants: [] }] },
+      }),
+    ],
+    ['bindings: null', servedPlus({ bindings: null })],
+    ['groups: null', servedPlus({ groups: null })],
+    ['session: null', servedPlus({ session: null })],
+    ['agents.list: null', withAgents({ ...VALID.agents, list: null })],
+    [
+      'agents.list[] with null skills, tools and model',
+      withAgents({
+        ...VALID.agents,
+        list: [{ id: 'a', skills: null, tools: null, model: null }],
+      }),
+    ],
+    [
+      'agents.list[] with a string model',
+      withAgents({ ...VALID.agents, list: [{ id: 'a', model: 'test/x' }] }),
+    ],
+    [
+      'agents.defaults.model_fallbacks: null',
+      withAgents({
+        ...VALID.agents,
+        defaults: { ...VALID.agents.defaults, model_fallbacks: null },
+      }),
+    ],
+    [
+      'agents.list[] with extra fields',
+      withAgents({
+        ...VALID.agents,
+        list: [{ id: 'a', name: 'A', description: 'd', workspace: '~/w', subagents: null }],
+      }),
+    ],
+    [
+      'unknown root sections',
+      servedPlus({ commands: { c: { command: 'x' } }, harness: {}, keyring: { a: 1 } }),
+    ],
+    ['an unknown provider key', servedPlus({ providers: { openai: {}, other: {} } })],
+    ['an unknown channel key', servedPlus({ channels: { ...channelsBlock(), signal: {} } })],
+    ['agents.defaults: {}', withAgents({ ...VALID.agents, defaults: {} })],
+    ['gateway: {}', servedPlus({ gateway: {} })],
+    ['heartbeat: {}', servedPlus({ heartbeat: {} })],
+    ['devices: {}', servedPlus({ devices: {} })],
+    ['logs: {}', servedPlus({ logs: {} })],
+    [
+      'a secret leaf typed as a string',
+      servedPlus({
+        channels: {
+          ...channelsBlock(),
+          telegram: { enabled: false, token: 'abc' },
+        },
+      }),
+    ],
+    ['a number where a string belongs', servedPlus({ gateway: { host: 42 } })],
+    ['a string where a boolean belongs', servedPlus({ heartbeat: { enabled: 'yes' } })],
+    ['an empty group id', servedPlus({ groups: { list: [{ id: '', participants: [] }] } })],
+    [
+      'group participants: null',
+      servedPlus({ groups: { list: [{ id: 'g', participants: null }] } }),
+    ],
+    ['a binding without a channel', servedPlus({ bindings: [{ agent_id: 'a', match: {} }] })],
+    ['session.identity_links: {}', servedPlus({ session: { identity_links: {} } })],
+  ]
+
+  for (const [label, document] of validRows) {
+    test(`accepts ${label}`, () => {
+      expect(findConfigShapeErrors(document)).toEqual([])
+    })
+  }
 })
