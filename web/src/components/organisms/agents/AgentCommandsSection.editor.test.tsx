@@ -652,4 +652,28 @@ describe('AgentCommandEditorDialog — content stays coherent with the file on d
       expect(u.field<HTMLInputElement>('command-editor-description').value).toBe('Deploy hotfixes'),
     )
   })
+
+  test('an identical background refetch never resets the text the user is typing', async () => {
+    const u = setupStateful()
+    await openStatefulEditor(u, 'deploy')
+    await waitFor(() =>
+      expect(u.field<HTMLInputElement>('command-editor-description').value).toBe(
+        'Deploy the current branch',
+      ),
+    )
+    const detailCalls = u.callsOf('detail').length
+
+    fireEvent.change(u.requireTestId('command-editor-description'), {
+      target: { value: 'MY TYPING' },
+    })
+    await act(async () => {
+      await u.queryClient.invalidateQueries({ queryKey: agentCommandsQueryKey('coder') })
+    })
+    await waitFor(() => expect(u.callsOf('detail').length).toBe(detailCalls + 1))
+
+    expect(u.field<HTMLInputElement>('command-editor-description').value).toBe('MY TYPING')
+    expect(u.field<HTMLTextAreaElement>('command-editor-template').value).toBe(
+      'Ship $1 from @src/main.ts',
+    )
+  })
 })
