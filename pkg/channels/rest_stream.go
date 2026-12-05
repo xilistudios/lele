@@ -25,14 +25,16 @@ type restStreamEvent struct {
 
 type restStreamSubscriber struct {
 	id         string
+	clientID   string
 	sessionKey string
 	messageID  string
 	ch         chan restStreamEvent
 }
 
-func (n *NativeChannel) registerRESTStreamSubscriber(sessionKey, messageID string) *restStreamSubscriber {
+func (n *NativeChannel) registerRESTStreamSubscriber(clientID, sessionKey, messageID string) *restStreamSubscriber {
 	sub := &restStreamSubscriber{
 		id:         uuid.New().String(),
+		clientID:   clientID,
 		sessionKey: sessionKey,
 		messageID:  messageID,
 		ch:         make(chan restStreamEvent, 512),
@@ -143,7 +145,7 @@ func (n *NativeChannel) handleChatSendStream(w http.ResponseWriter, r *http.Requ
 		ackSessionKey = n.agentLoop.ResolveSessionKey(sessionKey)
 	}
 
-	sub := n.registerRESTStreamSubscriber(ackSessionKey, messageID)
+	sub := n.registerRESTStreamSubscriber(clientID, ackSessionKey, messageID)
 	defer n.unregisterRESTStreamSubscriber(sub.id)
 
 	attachments := n.processAttachments(req.Attachments, sessionKey)

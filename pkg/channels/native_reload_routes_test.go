@@ -186,9 +186,8 @@ func waitNativeSSEEvent(t *testing.T, frames <-chan nativeSSEFrame, want string)
 	}
 }
 
-func TestNativeRoutesFollowReloadedChannelWS(t *testing.T) {
-	f := newNativeReloadFixture(t)
-	current := f.reload(t)
+func dialNativeFixtureWS(t *testing.T, f *nativeReloadFixture) *websocket.Conn {
+	t.Helper()
 
 	wsURL := "ws" + strings.TrimPrefix(f.server.URL, "http") + "/api/v1/ws?token=" + url.QueryEscape(f.token)
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
@@ -196,7 +195,44 @@ func TestNativeRoutesFollowReloadedChannelWS(t *testing.T) {
 		t.Fatalf("Dial() error = %v", err)
 	}
 	t.Cleanup(func() { conn.Close() })
+	return conn
+}
 
+func openNativeChatStream(t *testing.T, f *nativeReloadFixture) (io.Closer, <-chan nativeSSEFrame, ChatSendResponse) {
+	t.Helper()
+
+	req, err := http.NewRequest(http.MethodPost, f.server.URL+"/api/v1/chat/send/stream", strings.NewReader(`{"content":"after reload"}`))
+	if err != nil {
+		t.Fatalf("NewRequest() error = %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		t.Fatalf("chat stream status = %d, want %d (body %s)", resp.StatusCode, http.StatusOK, body)
+	}
+
+	frames := nativeSSEFrames(resp.Body)
+	ack := waitNativeSSEEvent(t, frames, "message.ack")
+	var ackPayload ChatSendResponse
+	if err := json.Unmarshal([]byte(ack.data), &ackPayload); err != nil {
+		resp.Body.Close()
+		t.Fatalf("Unmarshal(message.ack) error = %v", err)
+	}
+	return resp.Body, frames, ackPayload
+}
+
+func TestNativeRoutesFollowReloadedChannelWS(t *testing.T) {
+	f := newNativeReloadFixture(t)
+	current := f.reload(t)
+
+	conn := dialNativeFixtureWS(t, f)
 	readNativeWSEvent(t, conn, "welcome")
 
 	out := bus.OutboundMessage{Channel: ChannelName, ChatID: f.clientID, Content: "after reload"}
@@ -214,29 +250,8 @@ func TestNativeRoutesFollowReloadedChannelSSE(t *testing.T) {
 	f := newNativeReloadFixture(t)
 	current := f.reload(t)
 
-	req, err := http.NewRequest(http.MethodPost, f.server.URL+"/api/v1/chat/send/stream", strings.NewReader(`{"content":"after reload"}`))
-	if err != nil {
-		t.Fatalf("NewRequest() error = %v", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+f.token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("Do() error = %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, http.StatusOK, body)
-	}
-
-	frames := nativeSSEFrames(resp.Body)
-	ack := waitNativeSSEEvent(t, frames, "message.ack")
-	var ackPayload ChatSendResponse
-	if err := json.Unmarshal([]byte(ack.data), &ackPayload); err != nil {
-		t.Fatalf("Unmarshal(message.ack) error = %v", err)
-	}
+	body, frames, ackPayload := openNativeChatStream(t, f)
+	defer body.Close()
 
 	out := bus.OutboundMessage{
 		Channel:   ChannelName,

@@ -64,7 +64,7 @@ func newLiveFakeClient(t *testing.T, ts *nativeTestServer, sessionKey string) *W
 func streamSpy(t *testing.T, ts *nativeTestServer, sessionKey string) *restStreamSubscriber {
 	t.Helper()
 
-	sub := ts.channel.registerRESTStreamSubscriber(sessionKey, "")
+	sub := ts.channel.registerRESTStreamSubscriber("", sessionKey, "")
 	t.Cleanup(func() { ts.channel.unregisterRESTStreamSubscriber(sub.id) })
 	return sub
 }

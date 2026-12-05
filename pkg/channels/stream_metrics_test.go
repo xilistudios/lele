@@ -254,7 +254,7 @@ func TestStreamMetricsFanoutToRESTSubscriber(t *testing.T) {
 	ts := newNativeTestServer(t)
 
 	sessionKey := "native:" + ts.clientID + "-fanout"
-	sub := ts.channel.registerRESTStreamSubscriber(sessionKey, "msg-fanout-1")
+	sub := ts.channel.registerRESTStreamSubscriber("", sessionKey, "msg-fanout-1")
 	defer ts.channel.unregisterRESTStreamSubscriber(sub.id)
 
 	ts.channel.dispatchOutboundMessage(bus.OutboundMessage{
@@ -570,7 +570,7 @@ func TestThinkingMetricsFanoutToRESTSubscriber(t *testing.T) {
 	ts := newNativeTestServer(t)
 
 	sessionKey := "native:" + ts.clientID + "-thinking-fanout"
-	sub := ts.channel.registerRESTStreamSubscriber(sessionKey, "msg-thinking-fanout")
+	sub := ts.channel.registerRESTStreamSubscriber("", sessionKey, "msg-thinking-fanout")
 	defer ts.channel.unregisterRESTStreamSubscriber(sub.id)
 
 	ts.channel.dispatchOutboundMessage(bus.OutboundMessage{

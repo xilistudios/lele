@@ -471,13 +471,13 @@ func (n *NativeChannel) runAuthRevocationReconcile(ctx context.Context) {
 				continue
 			}
 			if len(dropped) > 0 {
-				n.dropWSClientsForAuth(dropped)
+				n.dropClientsForAuth(dropped)
 			}
 		}
 	}
 }
 
-func (n *NativeChannel) dropWSClientsForAuth(authClientIDs []string) {
+func (n *NativeChannel) dropClientsForAuth(authClientIDs []string) {
 	revoked := make(map[string]struct{}, len(authClientIDs))
 	for _, id := range authClientIDs {
 		if id != "" {
@@ -495,13 +495,26 @@ func (n *NativeChannel) dropWSClientsForAuth(authClientIDs []string) {
 		if client.ClientInfo == nil {
 			continue
 		}
-		if _, ok := revoked[client.ClientInfo.ClientID]; ok {
-			logger.InfoCF("native", "dropping WebSocket of client revoked by another process", map[string]interface{}{
-				"auth_client_id": client.ClientInfo.ClientID,
-				"conn_id":        client.ID,
-			})
-			n.abandonWSClientLocked(client)
+		if _, ok := revoked[client.ClientInfo.ClientID]; !ok {
+			continue
 		}
+		logger.InfoCF("native", "dropping WebSocket and stream of a revoked client", map[string]interface{}{
+			"auth_client_id": client.ClientInfo.ClientID,
+			"conn_id":        client.ID,
+		})
+		n.abandonWSClientLocked(client)
+	}
+
+	for id, sub := range n.restStreams {
+		if _, ok := revoked[sub.clientID]; !ok {
+			continue
+		}
+		logger.InfoCF("native", "dropping SSE stream of a revoked client", map[string]interface{}{
+			"auth_client_id": sub.clientID,
+			"stream_id":      id,
+		})
+		delete(n.restStreams, id)
+		close(sub.ch)
 	}
 }
 

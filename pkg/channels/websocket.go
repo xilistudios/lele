@@ -355,6 +355,12 @@ func (n *NativeChannel) handleWSMessage(client *WSClient, msg WSMessage) {
 		return
 	}
 
+	if !n.authorizeWSEvent(client, msg.Event) {
+		n.sendError(client, "forbidden", "access denied to this session")
+		n.removeWSClient(client.ID)
+		return
+	}
+
 	eventID := msg.ID
 
 	switch msg.Event {
@@ -387,6 +393,29 @@ func (n *NativeChannel) handleWSMessage(client *WSClient, msg WSMessage) {
 	default:
 		n.sendError(client, "unknown_event", "unknown event type: "+msg.Event)
 	}
+}
+
+// wsEventsRequiringSessionOwnership lists the inbound events that act on behalf
+// of the session the socket was opened for. A socket authenticates once, in the
+// handshake, so a client revoked afterwards (by this process or another one)
+// would otherwise keep approving commands and driving turns until its socket
+// happened to close.
+var wsEventsRequiringSessionOwnership = map[string]bool{
+	"message":   true,
+	"approve":   true,
+	"subscribe": true,
+	"cancel":    true,
+	"typing":    true,
+}
+
+func (n *NativeChannel) authorizeWSEvent(client *WSClient, event string) bool {
+	if !wsEventsRequiringSessionOwnership[event] {
+		return true
+	}
+	if client == nil || client.ClientInfo == nil {
+		return false
+	}
+	return n.validateSessionOwnership(client.ClientInfo.ClientID, client.SessionKey)
 }
 
 func (n *NativeChannel) handleWSClientMessage(client *WSClient, data json.RawMessage, eventID string) {

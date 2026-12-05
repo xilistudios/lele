@@ -145,9 +145,8 @@ func (n *NativeChannel) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := n.auth.RemoveClient(clientID); err != nil {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-		return
+	if err := n.auth.RemoveClient(clientID); err == nil {
+		n.dropClientsForAuth([]string{clientID})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -165,6 +164,8 @@ func (n *NativeChannel) handleRemoveClient(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error(), "remove_client_error")
 		return
 	}
+
+	n.dropClientsForAuth([]string{clientID})
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
