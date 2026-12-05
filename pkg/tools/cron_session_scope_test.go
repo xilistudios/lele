@@ -168,3 +168,123 @@ func TestCronToolGlobalJobOwnershipRequiresTheCallingChannel(t *testing.T) {
 		t.Error("the owning channel could not remove its own global job")
 	}
 }
+func TestCronToolShowsOriginlessGlobalJobsToEverySession(t *testing.T) {
+	tool, svc := newScopedCronTool(t)
+
+	job, err := svc.AddJobWithOptions("cli reminder", cron.CronSchedule{Kind: "every", EveryMS: int64Ptr(3600_000)}, "cli task", false, "", "", "global", "")
+	if err != nil {
+		t.Fatalf("AddJobWithOptions: %v", err)
+	}
+
+	for _, caller := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"telegram", callerCtx("telegram", "chat-A", "telegram:chat-A")},
+		{"discord", callerCtx("discord", "chat-B", "discord:chat-B")},
+	} {
+		res := tool.Execute(caller.ctx, map[string]interface{}{"action": "list"})
+		if res.IsError {
+			t.Fatalf("%s list: %s", caller.name, res.ForLLM)
+		}
+		if !strings.Contains(res.ForLLM, "cli reminder") {
+			t.Errorf("%s list = %q, want a global job without an origin", caller.name, res.ForLLM)
+		}
+	}
+
+	discord := callerCtx("discord", "chat-B", "discord:chat-B")
+	if res := tool.Execute(discord, map[string]interface{}{"action": "remove", "job_id": job.ID}); res.IsError {
+		t.Fatalf("remove of an originless global job failed: %s", res.ForLLM)
+	}
+	if svc.GetJob(job.ID) != nil {
+		t.Error("the originless global job was not removed")
+	}
+}
+
+func TestCronToolShowsGlobalJobToMainScopedSession(t *testing.T) {
+	tool, svc := newScopedCronTool(t)
+
+	job, err := svc.AddJobWithOptions("reminder of chat-A", cron.CronSchedule{Kind: "every", EveryMS: int64Ptr(3600_000)}, "global task of chat-A", false, "telegram", "chat-A", "global", "")
+	if err != nil {
+		t.Fatalf("AddJobWithOptions: %v", err)
+	}
+
+	mainScoped := callerCtx("telegram", "chat-A", "agent:main:main")
+	res := tool.Execute(mainScoped, map[string]interface{}{"action": "list"})
+	if res.IsError {
+		t.Fatalf("list: %s", res.ForLLM)
+	}
+	if !strings.Contains(res.ForLLM, "reminder of chat-A") {
+		t.Errorf("list from a dm_scope=main session = %q, want the global job of the caller's chat", res.ForLLM)
+	}
+	if res := tool.Execute(mainScoped, map[string]interface{}{"action": "remove", "job_id": job.ID}); res.IsError {
+		t.Fatalf("remove from a dm_scope=main session failed: %s", res.ForLLM)
+	}
+	if svc.GetJob(job.ID) != nil {
+		t.Error("a dm_scope=main session could not remove the global job of its own chat")
+	}
+
+	if _, err := svc.AddJobWithOptions("reminder of chat-B", cron.CronSchedule{Kind: "every", EveryMS: int64Ptr(3600_000)}, "global task of chat-B", false, "telegram", "chat-B", "global", ""); err != nil {
+		t.Fatalf("AddJobWithOptions: %v", err)
+	}
+	res = tool.Execute(mainScoped, map[string]interface{}{"action": "list"})
+	if res.IsError {
+		t.Fatalf("list: %s", res.ForLLM)
+	}
+	if strings.Contains(res.ForLLM, "reminder of chat-B") {
+		t.Errorf("list = %q, must not expose the global job of another chat under dm_scope=main", res.ForLLM)
+	}
+}
+
+func TestCronToolSessionJobVisibilityFollowsTheSessionHierarchy(t *testing.T) {
+	tool, svc := newScopedCronTool(t)
+
+	parent := callerCtx("telegram", "chat-A", "telegram:chat-A")
+	childA := callerCtx("telegram", "chat-A", "telegram:chat-A:subagent-1")
+	childB := callerCtx("telegram", "chat-A", "telegram:chat-A:subagent-2")
+
+	addJobFromCaller(t, tool, parent, "task of the parent")
+	addJobFromCaller(t, tool, childA, "task of subagent 1")
+	addJobFromCaller(t, tool, childB, "task of subagent 2")
+
+	listFor := func(ctx context.Context) string {
+		t.Helper()
+		res := tool.Execute(ctx, map[string]interface{}{"action": "list"})
+		if res.IsError {
+			t.Fatalf("list: %s", res.ForLLM)
+		}
+		return res.ForLLM
+	}
+
+	if got := listFor(parent); !strings.Contains(got, "task of the parent") ||
+		!strings.Contains(got, "task of subagent 1") || !strings.Contains(got, "task of subagent 2") {
+		t.Errorf("parent list = %q, want the parent's own jobs and its subagents'", got)
+	}
+
+	got := listFor(childA)
+	if !strings.Contains(got, "task of the parent") {
+		t.Errorf("child list = %q, want the parent's job", got)
+	}
+	if !strings.Contains(got, "task of subagent 1") {
+		t.Errorf("child list = %q, want its own job", got)
+	}
+	if strings.Contains(got, "task of subagent 2") {
+		t.Errorf("child list = %q, must not expose a sibling's job", got)
+	}
+
+	siblingJob := jobByMessage(t, svc, "task of subagent 2")
+	if res := tool.Execute(childA, map[string]interface{}{"action": "remove", "job_id": siblingJob.ID}); !res.IsError {
+		t.Errorf("remove of a sibling's job succeeded: %s", res.ForLLM)
+	}
+	if svc.GetJob(siblingJob.ID) == nil {
+		t.Fatal("a sibling removed the job")
+	}
+
+	parentJob := jobByMessage(t, svc, "task of the parent")
+	if res := tool.Execute(childA, map[string]interface{}{"action": "disable", "job_id": parentJob.ID}); res.IsError {
+		t.Errorf("disable of the parent's job failed: %s", res.ForLLM)
+	}
+	if got := svc.GetJob(parentJob.ID); got == nil || got.Enabled {
+		t.Error("a subagent could not disable its parent's job")
+	}
+}
