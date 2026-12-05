@@ -194,3 +194,69 @@ func TestScanResultAfterEscOnPickerIsIgnored(t *testing.T) {
 		t.Fatalf("cancelled picker scan reopened modal %d", mm.modalMode)
 	}
 }
+
+func TestStaleSkillResultsLeaveTheSkillsFlowUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		msg  func(requestID int) tea.Msg
+	}{
+		{"install", func(id int) tea.Msg {
+			return skillsInstallResultMsg{installed: []string{"a"}, requestID: id}
+		}},
+		{"toggle", func(id int) tea.Msg {
+			return skillToggleResultMsg{skillName: "a", enabled: true, requestID: id}
+		}},
+		{"delete", func(id int) tea.Msg {
+			return skillDeleteResultMsg{skillName: "a", requestID: id}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(t)
+			m.width, m.height = 100, 40
+			m.resetModal(ModalSkills)
+			m.modalItems = []string{"sentinel-row"}
+			m.skillsModalKeys = []string{"sentinel-key"}
+			m.skillsFeedback = ""
+			m.skillsRequestID = 7
+
+			m.Update(tc.msg(3))
+
+			if m.modalMode != ModalSkills {
+				t.Fatalf("stale result switched the modal to %d", m.modalMode)
+			}
+			if len(m.modalItems) != 1 || m.modalItems[0] != "sentinel-row" {
+				t.Fatalf("stale result replaced the rows: %v", m.modalItems)
+			}
+			if len(m.skillsModalKeys) != 1 || m.skillsModalKeys[0] != "sentinel-key" {
+				t.Fatalf("stale result reloaded the skills list: %v", m.skillsModalKeys)
+			}
+			if m.skillsFeedback != "" {
+				t.Fatalf("stale result produced feedback: %q", m.skillsFeedback)
+			}
+		})
+	}
+}
+
+func TestInstallResultKeepsAForeignModal(t *testing.T) {
+	m := newTestModel(t)
+	m.width, m.height = 100, 40
+	m.modalMode = ModalSessions
+	m.modalItems = []string{"chat-one", "chat-two"}
+	m.modalSessionKeys = []string{"tui:chat:1", "tui:chat:2"}
+	requestID := m.nextSkillsRequest()
+
+	m.Update(skillsInstallResultMsg{installed: []string{"a"}, requestID: requestID})
+
+	if m.modalMode != ModalSessions {
+		t.Fatalf("install result switched the modal to %d", m.modalMode)
+	}
+	if len(m.modalItems) != 2 || m.modalItems[0] != "chat-one" {
+		t.Fatalf("install result replaced the session rows: %v", m.modalItems)
+	}
+	if len(m.modalSessionKeys) != 2 || m.modalSessionKeys[0] != "tui:chat:1" {
+		t.Fatalf("install result replaced the session keys: %v", m.modalSessionKeys)
+	}
+	if m.skillsFeedback == "" {
+		t.Fatal("install result was dropped instead of being reported as skills feedback")
+	}
+}
