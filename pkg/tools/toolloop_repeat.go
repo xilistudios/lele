@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultToolLoopMaxIterations = 30
+	defaultToolLoopMaxIterations = 150
 	toolLoopUnlimitedIterations  = -1
 	toolLoopRepeatGuidanceAt     = 3
 	toolLoopRepeatStopAt         = 12

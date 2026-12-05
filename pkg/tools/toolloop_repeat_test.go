@@ -284,3 +284,11 @@ func TestToolLoopWaitPollToolSetCoversEveryPollingTool(t *testing.T) {
 		}
 	}
 }
+func TestDefaultToolLoopCapLeavesRoomForLongCodingRuns(t *testing.T) {
+	if defaultToolLoopMaxIterations < 100 {
+		t.Errorf("defaultToolLoopMaxIterations = %d, want at least 100 so a multi-file coding run is not truncated by the last-resort cap", defaultToolLoopMaxIterations)
+	}
+	if defaultToolLoopMaxIterations <= toolLoopRepeatStopAt {
+		t.Errorf("defaultToolLoopMaxIterations = %d must sit well above the repeat guard threshold %d", defaultToolLoopMaxIterations, toolLoopRepeatStopAt)
+	}
+}

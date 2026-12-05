@@ -65,7 +65,7 @@ func ValidateEditableDocument(doc *EditableDocument) []ValidationError {
 	if doc.Agents.Defaults.MaxToolIterations < 0 {
 		errors = append(errors, ValidationError{
 			Path:    "agents.defaults.max_tool_iterations",
-			Message: "max_tool_iterations must be 0 (unlimited) or greater",
+			Message: "max_tool_iterations must be 0 (unlimited for the main loop, subagents then use their own default cap) or greater",
 			Code:    "invalid_range",
 		})
 	}
