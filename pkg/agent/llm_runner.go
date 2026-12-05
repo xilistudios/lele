@@ -284,10 +284,8 @@ func (lr *llmRunnerImpl) maybeRunGoalContinuation(agent *AgentInstance, opts pro
 	if lr.al.goalManager == nil || !lr.al.goalManager.IsActive(opts.SessionKey) {
 		return
 	}
-	ctx := lr.al.goalStopCtx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx, releaseGoalLoop := lr.al.beginGoalLoop(opts.SessionKey)
+	defer releaseGoalLoop()
 	lr.runGoalContinuation(ctx, agent, opts, lastResponse)
 }
 

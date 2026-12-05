@@ -481,6 +481,7 @@ func (ap *agentProvidableImpl) StopAgent(sessionKey string) string {
 		subagentCount, groupCount, procCount = ap.al.toolCoordinator.cancelSessionTree(resolvedKey)
 	}
 	cancelled := ap.al.cancelSession(resolvedKey)
+	ap.al.stopGoalLoop(resolvedKey)
 	logger.InfoCF("agent", "StopAgent completed", map[string]interface{}{
 		"session_key":    resolvedKey,
 		"cancelled":      cancelled,

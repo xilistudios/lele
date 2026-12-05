@@ -430,6 +430,7 @@ func (mp *messageProcessorImpl) processSystemMessage(ctx context.Context, msg bu
 	case "/stop":
 		subagentCount, groupCount, procCount := mp.al.toolCoordinator.cancelSessionTree(sessionKey)
 		mp.al.toolCoordinator.cancelSession(sessionKey)
+		mp.al.stopGoalLoop(sessionKey)
 		response := formatStopAgentResponse(subagentCount, groupCount, procCount)
 		mp.al.bus.PublishOutbound(bus.OutboundMessage{
 			Channel:   originChannel,
