@@ -149,13 +149,13 @@ func TestStopGoalLoopPausesActiveGoalWithoutRunningLoop(t *testing.T) {
 
 	gm.Set(sessionKey, "Ship the fix", 10)
 
-	if !al.stopGoalLoop(sessionKey) {
+	if stopped, paused := al.stopGoalLoop(sessionKey); !stopped || !paused {
 		t.Fatal("stopGoalLoop reported nothing to stop for an active goal")
 	}
 	if goal := gm.Get(sessionKey); goal == nil || goal.Status != GoalPaused {
 		t.Fatalf("goal status = %+v, want paused", goal)
 	}
-	if al.stopGoalLoop(sessionKey) {
+	if stopped, paused := al.stopGoalLoop(sessionKey); stopped || paused {
 		t.Fatal("stopGoalLoop reported a stop for an already paused goal with no running loop")
 	}
 }
@@ -298,5 +298,45 @@ func TestStopCommandCancelsTheGoalContext(t *testing.T) {
 	}
 	if al.isGoalLoopActive(sessionKey) {
 		t.Fatal("goal loop still marked active after /stop")
+	}
+}
+func TestStopCommandResponseMentionsThePausedGoal(t *testing.T) {
+	al, _, _, gm := newGoalStopTestLoop(t)
+	const sessionKey = "test-session-stop-text"
+	gm.Set(sessionKey, "Ship the fix", 10)
+
+	response, handled := al.commandHandler.handleCommand(context.Background(), bus.InboundMessage{
+		Channel:    "native",
+		SenderID:   "tui",
+		ChatID:     "chat-1",
+		Content:    "/stop",
+		SessionKey: sessionKey,
+	})
+	if !handled {
+		t.Fatal("/stop was not handled")
+	}
+	if !strings.Contains(response, "Objetivo pausado") || !strings.Contains(response, "/goal resume") {
+		t.Fatalf("/stop paused the goal without saying so, response = %q", response)
+	}
+	if goal := gm.Get(sessionKey); goal == nil || goal.Status != GoalPaused {
+		t.Fatalf("goal status after /stop = %+v, want paused", goal)
+	}
+}
+
+func TestStopCommandResponseDoesNotClaimAPauseWithoutAGoal(t *testing.T) {
+	al, _, _, _ := newGoalStopTestLoop(t)
+
+	response, handled := al.commandHandler.handleCommand(context.Background(), bus.InboundMessage{
+		Channel:    "native",
+		SenderID:   "tui",
+		ChatID:     "chat-1",
+		Content:    "/stop",
+		SessionKey: "test-session-stop-text-none",
+	})
+	if !handled {
+		t.Fatal("/stop was not handled")
+	}
+	if strings.Contains(response, "Objetivo pausado") {
+		t.Fatalf("/stop claimed a paused goal for a session without one, response = %q", response)
 	}
 }

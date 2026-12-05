@@ -1008,9 +1008,9 @@ func (al *AgentLoop) beginGoalLoop(sessionKey string) (context.Context, func()) 
 	}
 }
 
-func (al *AgentLoop) stopGoalLoop(sessionKey string) bool {
+func (al *AgentLoop) stopGoalLoop(sessionKey string) (stopped bool, goalPaused bool) {
 	if sessionKey == "" {
-		return false
+		return false, false
 	}
 
 	al.goalLoopMu.Lock()
@@ -1021,11 +1021,10 @@ func (al *AgentLoop) stopGoalLoop(sessionKey string) bool {
 		handle.cancel()
 	}
 
-	paused := false
 	if al.goalManager != nil {
-		paused = al.goalManager.Pause(sessionKey)
+		goalPaused = al.goalManager.Pause(sessionKey)
 	}
-	return handle != nil || paused
+	return handle != nil || goalPaused, goalPaused
 }
 
 func (al *AgentLoop) SetChannelManager(cm *channels.Manager) {
