@@ -39,6 +39,19 @@ export function getDesktopToken(): string | null {
   return desktop?.token ?? desktop?.session?.token ?? null
 }
 
+export function clearDesktopToken(): void {
+  if (typeof window === 'undefined') {
+    return
+  }
+  const desktop = window.__LELE_DESKTOP__
+  if (!desktop) {
+    return
+  }
+  desktop.token = undefined
+  desktop.refresh = undefined
+  desktop.session = undefined
+}
+
 export function bootstrapDesktopSession(): AuthSession | null {
   const token = getDesktopToken()
   if (!token) {

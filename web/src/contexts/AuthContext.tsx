@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { bootstrapDesktopSession, createApiClient } from '../lib/api'
+import { bootstrapDesktopSession, clearDesktopToken, createApiClient } from '../lib/api'
 import { getDesktopApiUrl } from '../lib/desktop'
 import { PROACTIVE_REFRESH_INTERVAL_MS, shouldProactivelyRefresh } from '../lib/sessionTiming'
 import { clearSession, loadApiUrl, loadSession, saveApiUrl, saveSession } from '../lib/storage'
@@ -79,6 +79,7 @@ export function AuthProvider({
     )
 
     client.setAuthFailureHandler((mayClearStorage) => {
+      clearDesktopToken()
       if (mayClearStorage) {
         persistRef.current(null)
       } else {

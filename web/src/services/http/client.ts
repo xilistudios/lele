@@ -220,6 +220,16 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
     return stored.token
   }
 
+  const storedSessionMatchesCaller = (
+    stored: AuthSession | null,
+    attemptedRefreshToken?: string,
+  ): boolean => {
+    if (!stored || !stored.refresh_token) return true
+    if (attemptedRefreshToken && stored.refresh_token === attemptedRefreshToken) return true
+    if (stored.token === tokenState.token) return true
+    return !!tokenState.clientId && stored.client_id === tokenState.clientId
+  }
+
   const runRefresh = async (): Promise<string | null> => {
     const attempted = tokenState.refreshToken
     if (!attempted) return null
@@ -270,12 +280,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
     const adoptedLate = adoptRotatedSession(attempted)
     if (adoptedLate) return adoptedLate
 
-    const stored = loadSession()
-    const storedIsOurs =
-      !stored ||
-      stored.refresh_token === attempted ||
-      stored.token === tokenState.token ||
-      (!!tokenState.clientId && stored.client_id === tokenState.clientId)
+    const storedIsOurs = storedSessionMatchesCaller(loadSession(), attempted)
 
     const onFail = tokenState.onAuthFailure
     clearToken()
@@ -297,6 +302,20 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
       })
     }
     return refreshInFlight
+  }
+
+  const notifyDeadCredential = () => {
+    const handler = tokenState.onAuthFailure
+    if (!handler || tokenState.token === null) return
+    const mayClearStorage = storedSessionMatchesCaller(loadSession())
+    clearToken()
+    handler(mayClearStorage)
+  }
+
+  const failResponse = async (response: Response): Promise<never> => {
+    const error = await parseApiError(response)
+    if (response.status === 401 && !tokenState.refreshToken) notifyDeadCredential()
+    throw error
   }
 
   const requestWithRetry = async <T>(
@@ -366,7 +385,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
         }
 
         if (!response.ok) {
-          throw await parseApiError(response)
+          return await failResponse(response)
         }
 
         if (response.status === 204) {
@@ -441,7 +460,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
     }
 
     if (!response.ok) {
-      throw await parseApiError(response)
+      return await failResponse(response)
     }
 
     if (!response.body) {
@@ -1009,7 +1028,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
               signal: retrySignal,
             })
             if (!retryResponse.ok) {
-              throw await parseApiError(retryResponse)
+              return await failResponse(retryResponse)
             }
             return await retryResponse.blob()
           } finally {
@@ -1019,7 +1038,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
       }
 
       if (!response.ok) {
-        throw await parseApiError(response)
+        return await failResponse(response)
       }
 
       return await response.blob()
@@ -1052,7 +1071,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
           })
 
           if (!retryResponse.ok) {
-            throw await parseApiError(retryResponse)
+            return await failResponse(retryResponse)
           }
 
           return (await retryResponse.json()) as FileUploadResponse
@@ -1060,7 +1079,7 @@ export const createApiClient = (baseUrl: string, initial?: ApiClientCredentials)
       }
 
       if (!response.ok) {
-        throw await parseApiError(response)
+        return await failResponse(response)
       }
 
       return (await response.json()) as FileUploadResponse

@@ -536,6 +536,41 @@ describe('refresh failure and session survival', () => {
     expect(isFatalRefreshFailure(400, undefined)).toBe(false)
   })
 
+  test('a 401 with no refresh token reports a dead credential exactly once', async () => {
+    mockServer({ refreshes: [], deny: 999 })
+    const api = createApiClient('http://127.0.0.1:18793')
+    const reports: boolean[] = []
+    api.setToken('access-1', '')
+    api.setAuthFailureHandler((mayClearStorage) => {
+      reports.push(mayClearStorage)
+    })
+
+    await expect(api.getAgentCatalog('coder')).rejects.toBeInstanceOf(ApiError)
+
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toBe(true)
+    expect(api.getToken()).toBeNull()
+  })
+
+  test('a 401 that a refresh recovers never reports the credential dead', async () => {
+    mockServer({
+      refreshes: [() => json({ token: 'access-2', refresh_token: 'refresh-2' })],
+      deny: 999,
+      accept: ['access-2'],
+    })
+    const api = createApiClient('http://127.0.0.1:18793')
+    const reports: boolean[] = []
+    api.setToken('access-1', 'refresh-1')
+    api.setAuthFailureHandler((mayClearStorage) => {
+      reports.push(mayClearStorage)
+    })
+
+    const catalog = await api.getAgentCatalog('coder')
+
+    expect(catalog.agent_id).toBe('coder')
+    expect(reports).toHaveLength(0)
+  })
+
   test('a 429 on refresh keeps the session and does not log out', async () => {
     const server = mockServer({
       refreshes: [() => json({ error: 'too many requests', code: 'rate_limit_exceeded' }, 429)],
