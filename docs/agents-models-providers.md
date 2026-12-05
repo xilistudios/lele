@@ -40,7 +40,9 @@ the model stops because it reached that cap (`finish_reason: length` /
 presented as a complete one: lele attaches a **⚠️ Response truncated** notice to
 the turn (a system notice in the TUI and the WebUI, a warning message on the
 chat channels) telling the user to raise `max_tokens` or ask the model to
-continue. Nothing is retried or continued automatically.
+continue. The notice is shown to the user and never fed back to the model: the
+next turn reads the answer but not the warning. Nothing is retried or continued
+automatically.
 
 ### Prompt caching
 
