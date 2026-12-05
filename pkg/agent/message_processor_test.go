@@ -48,7 +48,8 @@ func TestProcessSystemMessage_ClearCommand(t *testing.T) {
 		Content:    "/clear",
 		SessionKey: sessionKey,
 		Metadata: map[string]string{
-			"message_id": "67890",
+			"message_id":              "67890",
+			bus.MetadataSystemCommand: "true",
 		},
 	}
 
@@ -107,7 +108,8 @@ func TestProcessSystemMessage_CompactCommand_NotEnoughMessages(t *testing.T) {
 		Content:    "/compact",
 		SessionKey: sessionKey,
 		Metadata: map[string]string{
-			"message_id": "67890",
+			"message_id":              "67890",
+			bus.MetadataSystemCommand: "true",
 		},
 	}
 

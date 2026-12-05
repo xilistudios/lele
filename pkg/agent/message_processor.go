@@ -339,8 +339,12 @@ func (mp *messageProcessorImpl) processSystemMessage(ctx context.Context, msg bu
 	if len(parts) == 0 {
 		return "", nil
 	}
-	cmd := parts[0]
-	args := parts[1:]
+	cmd := ""
+	var args []string
+	if msg.IsTrustedSystemCommand() {
+		cmd = parts[0]
+		args = parts[1:]
+	}
 
 	agent := mp.al.registry.GetDefaultAgent()
 
