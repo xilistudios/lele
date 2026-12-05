@@ -57,7 +57,7 @@ func TestReadFileRangedReadTruncatesHugeLine(t *testing.T) {
 	if !strings.Contains(result.ForLLM, "line truncated") {
 		t.Errorf("the over-long line is not marked as truncated")
 	}
-	if len(result.ForLLM) > 2*maxReadFileLineChars {
+	if len(result.ForLLM) > 2*maxReadFileLineBytes {
 		t.Errorf("payload = %d bytes, want it bounded by the per-line cap", len(result.ForLLM))
 	}
 	if !strings.Contains(result.ForLLM, "before") || !strings.Contains(result.ForLLM, "after") {
@@ -151,5 +151,56 @@ func TestReadFileRangedReadStripsOneLineTerminator(t *testing.T) {
 	want := "(showing lines 1-2)\n\nv\r\nw\n"
 	if result.ForLLM != want {
 		t.Errorf("payload = %q, want %q (a literal CR before the line terminator must survive)", result.ForLLM, want)
+	}
+}
+func TestReadFileRangedReadTruncationBoundaryCountsContentOnly(t *testing.T) {
+	tests := []struct {
+		name        string
+		content     string
+		wantLength  int
+		wantTruncat bool
+	}{
+		{
+			name:       "content of exactly the cap with LF",
+			content:    strings.Repeat("x", maxReadFileLineBytes) + "\n",
+			wantLength: maxReadFileLineBytes,
+		},
+		{
+			name:       "content of the cap minus one with CRLF",
+			content:    strings.Repeat("y", maxReadFileLineBytes-1) + "\r\n",
+			wantLength: maxReadFileLineBytes - 1,
+		},
+		{
+			name:        "content one byte over the cap",
+			content:     strings.Repeat("z", maxReadFileLineBytes+1) + "\n",
+			wantLength:  maxReadFileLineBytes,
+			wantTruncat: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeRawFixture(t, "boundary.txt", tt.content)
+
+			tool := NewReadFileTool(filepath.Dir(path), false, 500)
+			result := tool.Execute(context.Background(), map[string]interface{}{
+				"path": path,
+				"from": float64(1),
+				"to":   float64(1),
+			})
+			if result.IsError {
+				t.Fatalf("ranged read failed: %s", result.ForLLM)
+			}
+
+			hasMarker := strings.Contains(result.ForLLM, "line truncated")
+			if hasMarker != tt.wantTruncat {
+				t.Errorf("truncation marker = %v, want %v (the line terminator must not count toward the cap)", hasMarker, tt.wantTruncat)
+			}
+
+			want := "(showing lines 1-1)\n\n" + strings.Repeat(string(tt.content[0]), tt.wantLength) + "\n"
+			if !tt.wantTruncat && result.ForLLM != want {
+				t.Errorf("payload differs from the exactly-%d-byte line (got %d bytes)", tt.wantLength, len(result.ForLLM))
+			}
+		})
 	}
 }

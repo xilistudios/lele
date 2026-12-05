@@ -198,7 +198,7 @@ func estimateLineCount(path string, fileSize int64) int {
 	return int(float64(fileSize) / avgLineLength)
 }
 
-const maxReadFileLineChars = 1 << 20
+const maxReadFileLineBytes = 1 << 20
 
 func readLineBounded(reader *bufio.Reader) (string, bool, error) {
 	var line strings.Builder
@@ -206,15 +206,15 @@ func readLineBounded(reader *bufio.Reader) (string, bool, error) {
 
 	for {
 		chunk, readErr := reader.ReadSlice('\n')
-		if remaining := maxReadFileLineChars - line.Len(); len(chunk) > 0 && remaining > 0 {
-			if len(chunk) > remaining {
-				chunk = chunk[:remaining]
-				truncated = true
-			}
-			line.Write(chunk)
-		} else if len(chunk) > 0 {
+		content := chunk
+		if len(content) > 0 && content[len(content)-1] == '\n' {
+			content = content[:len(content)-1]
+		}
+		if remaining := maxReadFileLineBytes - line.Len(); len(content) > remaining {
+			content = content[:remaining]
 			truncated = true
 		}
+		line.Write(content)
 
 		if errors.Is(readErr, bufio.ErrBufferFull) {
 			continue
@@ -276,7 +276,7 @@ func readFileChunk(path string, fromLine, toLine int) (string, int, int, error) 
 
 			result.WriteString(line)
 			if truncated {
-				result.WriteString(fmt.Sprintf(" ... (line truncated at %d bytes)", maxReadFileLineChars))
+				result.WriteString(fmt.Sprintf(" ... (line truncated at %d bytes)", maxReadFileLineBytes))
 			}
 			result.WriteString("\n")
 		}
