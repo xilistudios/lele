@@ -1112,7 +1112,11 @@ neither tool** (v1).
   response). Such a call is reported **once** instead, wrapping
   `ErrToolMayHaveRun`: `… the tool may already have run — check its effect
   before retrying`. The dead connection is dropped and only the **next** call
-  redials (with the re-resolved config above).
+  redials (with the re-resolved config above). An interrupted call — the
+  caller's own context cancelling while the request was in flight — carries
+  the same hint and **keeps** the connection, which is not broken: only the
+  outcome is unknown. A call cancelled before its request was handed to the
+  transport reports the plain context error, since nothing can have run.
 - **Shutdown:** `CloseMCPManagers` (agent-loop shutdown and the gateway's
   `mcp-stop` hook) closes every connection, terminating stdio children. It is
   idempotent and safe when nothing was ever dialed. The gateway registers
