@@ -15,10 +15,27 @@ export function migrateRestoreId(
   msgId: string,
   sessionKey: string,
 ): ChatMessage[] {
-  if (current.some((m) => m.id === msgId)) return current
   const restoreIdx = current.findIndex((m) => isRestorePlaceholder(m, sessionKey))
   if (restoreIdx < 0) return current
-  return current.map((m, i) => (i === restoreIdx ? { ...m, id: msgId } : m))
+
+  const targetIdx = current.findIndex((m) => m.id === msgId)
+  if (targetIdx < 0) {
+    return current.map((m, i) => (i === restoreIdx ? { ...m, id: msgId } : m))
+  }
+
+  const snapshot = current[restoreIdx]
+  return current.flatMap((m, i) => {
+    if (i === restoreIdx) return []
+    if (i !== targetIdx) return [m]
+    return [
+      {
+        ...m,
+        content: snapshot.content || m.content,
+        reasoningContent: snapshot.reasoningContent || m.reasoningContent,
+        streaming: true,
+      },
+    ]
+  })
 }
 
 export function removeRestorePlaceholders(

@@ -71,13 +71,16 @@ describe('migrateRestoreId', () => {
     expect(next[0].content).toBe('partial')
   })
 
-  test('no-op when real id already present', () => {
+  test('reconciles the snapshot into the existing message and drops the placeholder', () => {
     const current = [
       msg('restore-s1', 'assistant', 'partial', { streaming: true }),
-      msg('real-uuid', 'assistant', 'real', { streaming: true }),
+      msg('real-uuid', 'assistant', 'stale', { streaming: false }),
     ]
     const next = migrateRestoreId(current, 'real-uuid', 's1')
-    expect(next).toBe(current)
+    expect(next).toHaveLength(1)
+    expect(next[0].id).toBe('real-uuid')
+    expect(next[0].content).toBe('partial')
+    expect(next[0].streaming).toBe(true)
   })
 
   test('no-op when no restore placeholder for session', () => {
