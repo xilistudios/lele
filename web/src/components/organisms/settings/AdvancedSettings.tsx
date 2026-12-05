@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSettings } from '../../../contexts/SettingsContext'
 import { getErrorForPath, isDirtyPath } from '../../../hooks/useSettingsHelpers'
 import { useStableListKeys } from '../../../hooks/useStableListKeys'
-import { type ConfigShapeError, findConfigShapeError } from '../../../lib/configShape'
+import { type ConfigShapeError, findConfigShapeErrors } from '../../../lib/configShape'
 import type { EditableConfig } from '../../../lib/types'
 import { AddButton } from '../../atoms/AddButton'
 import { RemoveButton } from '../../atoms/RemoveButton'
@@ -10,7 +10,9 @@ import { NumberInput, SettingsField, SettingsSection, TextInput } from '../../mo
 
 const CARD_CLS = 'rounded border border-border bg-background-primary p-4'
 
-type JsonError = { kind: 'syntax' | 'shape'; message: string }
+const MAX_SHAPE_ERRORS = 5
+
+type JsonError = { kind: 'syntax' | 'shape'; messages: string[] }
 
 export function AdvancedSettings() {
   const {
@@ -60,14 +62,17 @@ export function AdvancedSettings() {
       } catch (err) {
         setJsonError({
           kind: 'syntax',
-          message: err instanceof SyntaxError ? err.message : t('settings.jsonValidationError'),
+          messages: [err instanceof SyntaxError ? err.message : t('settings.jsonValidationError')],
         })
         return null
       }
 
-      const shapeError = findConfigShapeError(parsed)
-      if (shapeError) {
-        setJsonError({ kind: 'shape', message: describeShapeError(shapeError) })
+      const shapeErrors = findConfigShapeErrors(parsed)
+      if (shapeErrors.length > 0) {
+        setJsonError({
+          kind: 'shape',
+          messages: shapeErrors.slice(0, MAX_SHAPE_ERRORS).map(describeShapeError),
+        })
         return null
       }
 
@@ -341,6 +346,37 @@ export function AdvancedSettings() {
         </div>
         {showRawJson && (
           <div className="relative">
+            {jsonError && (
+              <div
+                data-testid="json-error"
+                className="mb-2 rounded border border-state-error bg-state-error/10 p-3"
+              >
+                <div className="flex items-start gap-2">
+                  <span className="mt-0.5 shrink-0 text-sm">⚠️</span>
+                  <div>
+                    <p className="text-xs font-medium text-state-error">
+                      {t(
+                        jsonError.kind === 'shape'
+                          ? 'settings.jsonShapeError'
+                          : 'settings.jsonValidationError',
+                      )}
+                    </p>
+                    <ul className="mt-1 space-y-1 font-mono text-xs text-text-secondary whitespace-pre-wrap">
+                      {jsonError.messages.map((message) => (
+                        <li key={message}>{message}</li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-xs text-text-tertiary">
+                      {t(
+                        jsonError.kind === 'shape'
+                          ? 'settings.jsonShapeErrorHint'
+                          : 'settings.jsonErrorHint',
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={rawJsonText}
@@ -354,32 +390,6 @@ export function AdvancedSettings() {
               spellCheck={false}
               placeholder={t('settings.jsonEditorPlaceholder')}
             />
-            {jsonError && (
-              <div className="mt-2 rounded border border-state-error bg-state-error/10 p-3">
-                <div className="flex items-start gap-2">
-                  <span className="mt-0.5 shrink-0 text-sm">⚠️</span>
-                  <div>
-                    <p className="text-xs font-medium text-state-error">
-                      {t(
-                        jsonError.kind === 'shape'
-                          ? 'settings.jsonShapeError'
-                          : 'settings.jsonValidationError',
-                      )}
-                    </p>
-                    <p className="mt-1 text-xs text-text-secondary font-mono whitespace-pre-wrap">
-                      {jsonError.message}
-                    </p>
-                    <p className="mt-2 text-xs text-text-tertiary">
-                      {t(
-                        jsonError.kind === 'shape'
-                          ? 'settings.jsonShapeErrorHint'
-                          : 'settings.jsonErrorHint',
-                      )}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </SettingsSection>

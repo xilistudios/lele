@@ -103,40 +103,46 @@ function kindOf(value: unknown): ContainerKind | 'primitive' {
   return 'primitive'
 }
 
-function checkNode(value: unknown, shape: Shape, path: string): ConfigShapeError | null {
+function collect(value: unknown, shape: Shape, path: string, errors: ConfigShapeError[]): void {
   if (value === null || value === undefined) {
-    return shape.required ? { path, kind: shape.kind } : null
+    if (shape.required) errors.push({ path, kind: shape.kind })
+    return
   }
 
   if (shape.kind === 'string') {
-    return typeof value === 'string' ? null : { path, kind: 'string' }
+    if (typeof value !== 'string') errors.push({ path, kind: 'string' })
+    return
   }
 
   if (shape.kind === 'array') {
-    if (!Array.isArray(value)) return { path, kind: 'array' }
-    for (let index = 0; index < value.length; index += 1) {
-      const error = checkNode(value[index], shape.items, `${path}[${index}]`)
-      if (error) return error
+    if (!Array.isArray(value)) {
+      errors.push({ path, kind: 'array' })
+      return
     }
-    return null
+    for (let index = 0; index < value.length; index += 1) {
+      collect(value[index], shape.items, `${path}[${index}]`, errors)
+    }
+    return
   }
 
-  if (kindOf(value) !== 'object') return { path, kind: 'object' }
+  if (kindOf(value) !== 'object') {
+    errors.push({ path, kind: 'object' })
+    return
+  }
 
   const record = value as Record<string, unknown>
   for (const [key, child] of Object.entries(shape.fields ?? {})) {
-    const error = checkNode(record[key], child, path ? `${path}.${key}` : key)
-    if (error) return error
+    collect(record[key], child, path ? `${path}.${key}` : key, errors)
   }
   if (shape.values) {
     for (const [key, child] of Object.entries(record)) {
-      const error = checkNode(child, shape.values, path ? `${path}.${key}` : key)
-      if (error) return error
+      collect(child, shape.values, path ? `${path}.${key}` : key, errors)
     }
   }
-  return null
 }
 
-export function findConfigShapeError(candidate: unknown): ConfigShapeError | null {
-  return checkNode(candidate, CONFIG_SHAPE, '')
+export function findConfigShapeErrors(candidate: unknown): ConfigShapeError[] {
+  const errors: ConfigShapeError[] = []
+  collect(candidate, CONFIG_SHAPE, '', errors)
+  return errors
 }

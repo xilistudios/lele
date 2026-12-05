@@ -288,3 +288,71 @@ describe('AdvancedSettings — every pasted shape the tabs cannot render is reje
     expect(workspace.value).toBe('~/.lele/workspace')
   })
 })
+const errorBanner = (container: HTMLElement) =>
+  container.querySelector('[data-testid="json-error"]') as HTMLElement | null
+
+const errorMessages = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll('[data-testid="json-error"] li')).map(
+    (item) => item.textContent ?? '',
+  )
+
+describe('AdvancedSettings — the structure error is visible without scrolling', () => {
+  test('the banner renders above the editor, not below the tall textarea', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, { target: { value: '{"agents":{}}' } })
+
+    await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+    expect(errorBanner(container)).not.toBeNull()
+
+    const order = Array.from(
+      container.querySelectorAll('[data-testid="json-error"], textarea'),
+    ).map((element) => element.tagName)
+    expect(order).toEqual(['DIV', 'TEXTAREA'])
+  })
+})
+
+describe('AdvancedSettings — every shape error is reported, not only the first', () => {
+  test('a document whose first section hides a second mistake reports both', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, { target: { value: '{"agents":{"list":[null]}}' } })
+
+    await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+    const messages = errorMessages(container)
+    expect(messages).toContain('agents.defaults must be an object')
+    expect(messages).toContain('agents.list[0] must be an object')
+  })
+
+  test('the report stops at five errors', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, {
+      target: {
+        value: JSON.stringify({
+          agents: {},
+          bindings: 'x',
+          channels: null,
+          providers: null,
+          gateway: null,
+          tools: null,
+          heartbeat: null,
+          devices: null,
+          logs: null,
+        }),
+      },
+    })
+
+    await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+    expect(errorMessages(container)).toHaveLength(5)
+  })
+
+  test('a JSON syntax error still shows its single message', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, { target: { value: '{"agents":' } })
+
+    await waitFor(() => expect(syntaxErrorShown(container)).toBe(true))
+    expect(errorMessages(container)).toHaveLength(1)
+  })
+})
