@@ -17,7 +17,9 @@ import (
 	"github.com/xilistudios/lele/pkg/bus"
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/cron"
+	"github.com/xilistudios/lele/pkg/keyring"
 	"github.com/xilistudios/lele/pkg/security"
+	"github.com/xilistudios/lele/pkg/update"
 )
 
 // Audit R4-01: the HTTP mux binds its handlers once, at startup, while
@@ -279,17 +281,43 @@ func TestNativeReloadKeepsRuntimeWiring(t *testing.T) {
 	f := newNativeReloadFixture(t)
 
 	cronService := cron.NewCronService(filepath.Join(t.TempDir(), "cron.json"), nil)
-	calls := 0
+	keyringService := keyring.NewService(keyring.ServiceConfig{
+		Enabled:      true,
+		VaultPath:    filepath.Join(t.TempDir(), "keyring.enc"),
+		Backend:      keyring.BackendFile,
+		AuditLogSize: 100,
+		LeleDir:      t.TempDir(),
+	})
+	updateService := update.NewUpdater("", t.TempDir(), "0.1.0")
+	flusher := &recordingFlusher{}
+	reloadCalls, mcpCalls := 0, 0
+
 	f.first.SetCronService(cronService)
+	f.first.SetKeyringService(keyringService)
+	f.first.SetUpdateService(updateService)
 	f.first.SetReloadConfig(func() error {
-		calls++
+		reloadCalls++
 		return nil
 	})
+	f.first.SetReloadMCP(func() { mcpCalls++ })
+	f.first.SetOutboundFlusher(flusher)
 
 	current := f.reload(t)
 
 	if current.cronService != CronProvidable(cronService) {
 		t.Fatal("reload dropped the cron service injected by the gateway; the cron endpoints would answer 503 until a restart")
+	}
+	if current.keyringService != keyringService {
+		t.Fatal("reload dropped the keyring service injected by the gateway; the secrets endpoints would answer 503 until a restart")
+	}
+	if current.updateService != updateService {
+		t.Fatal("reload dropped the update service injected by the gateway; the updates endpoints would answer 503 until a restart")
+	}
+	if current.reloadMCP == nil {
+		t.Fatal("reload dropped the MCP reload callback; MCP servers would stop reloading after a config save")
+	}
+	if current.outboundFlusher != flusher {
+		t.Fatal("reload dropped the outbound flusher; durable outbound would stop returning ErrPeerNotReady after a reload")
 	}
 	if current.reloadConfig == nil {
 		t.Fatal("reload dropped the config reload callback; saving the config would stop applying at runtime")
@@ -297,7 +325,11 @@ func TestNativeReloadKeepsRuntimeWiring(t *testing.T) {
 	if err := current.reloadConfig(); err != nil {
 		t.Fatalf("reloadConfig() error = %v", err)
 	}
-	if calls != 1 {
-		t.Fatalf("reloadConfig() calls = %d, want 1", calls)
+	if reloadCalls != 1 {
+		t.Fatalf("reloadConfig() calls = %d, want 1", reloadCalls)
+	}
+	current.reloadMCP()
+	if mcpCalls != 1 {
+		t.Fatalf("reloadMCP() calls = %d, want 1", mcpCalls)
 	}
 }
