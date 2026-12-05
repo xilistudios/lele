@@ -31,6 +31,7 @@ type fakeCopilotClient struct {
 	startErr    error
 	createErr   error
 	session     *fakeCopilotSession
+	startHook   func(ctx context.Context) error
 
 	starts  int
 	stops   int
@@ -40,6 +41,9 @@ type fakeCopilotClient struct {
 
 func (c *fakeCopilotClient) Start(ctx context.Context) error {
 	c.starts++
+	if c.startHook != nil {
+		return c.startHook(ctx)
+	}
 	return c.startErr
 }
 
@@ -66,6 +70,7 @@ type fakeCopilotFactory struct {
 	err       error
 	startErr  error
 	createErr error
+	startHook func(ctx context.Context) error
 }
 
 func (f *fakeCopilotFactory) newClient(connectMode, uri string) (copilotClient, error) {
@@ -73,7 +78,7 @@ func (f *fakeCopilotFactory) newClient(connectMode, uri string) (copilotClient, 
 	if f.err != nil {
 		return nil, f.err
 	}
-	client := &fakeCopilotClient{connectMode: connectMode, uri: uri, startErr: f.startErr, createErr: f.createErr}
+	client := &fakeCopilotClient{connectMode: connectMode, uri: uri, startErr: f.startErr, createErr: f.createErr, startHook: f.startHook}
 	f.created = append(f.created, client)
 	return client, nil
 }
@@ -184,7 +189,7 @@ func TestGitHubCopilotProviderRetriesConnectionAfterStartFailure(t *testing.T) {
 	}
 }
 
-func TestGitHubCopilotProviderCanceledContextDoesNotCacheSession(t *testing.T) {
+func TestGitHubCopilotProviderFailedSessionCreationIsNotCached(t *testing.T) {
 	provider, factory := newTestGitHubCopilotProvider(t, "grpc", "localhost:4321", "gpt-4.1")
 	factory.createErr = context.Canceled
 
@@ -194,6 +199,32 @@ func TestGitHubCopilotProviderCanceledContextDoesNotCacheSession(t *testing.T) {
 	}
 	if factory.created[0].stops != 1 {
 		t.Errorf("client Stop() calls = %d, want 1 after a failed session creation", factory.created[0].stops)
+	}
+}
+
+func TestGitHubCopilotProviderCanceledConnectDoesNotCacheSession(t *testing.T) {
+	provider, factory := newTestGitHubCopilotProvider(t, "grpc", "localhost:4321", "gpt-4.1")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	factory.startHook = func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	}
+
+	_, err := provider.Chat(ctx, copilotCallMessages(), nil, "gpt-4.1", nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Chat() error = %v, want the cancellation that aborted the connect", err)
+	}
+	if factory.created[0].stops != 1 {
+		t.Errorf("client Stop() calls = %d, want 1 after a canceled connect", factory.created[0].stops)
+	}
+
+	factory.startHook = nil
+	if _, err := provider.Chat(t.Context(), copilotCallMessages(), nil, "gpt-4.1", nil); err != nil {
+		t.Fatalf("Chat() after the canceled connect error = %v", err)
+	}
+	if len(factory.created) != 2 {
+		t.Fatalf("clients created = %d, want a fresh connect after the cancellation", len(factory.created))
 	}
 }
 
