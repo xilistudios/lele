@@ -29,6 +29,26 @@ const (
 	toolLoopRepeatStop
 )
 
+var toolLoopWaitPollTools = map[string]struct{}{
+	"wait_for_subagent":          {},
+	"sleep":                      {},
+	"get_background_exec_output": {},
+	"list_background_execs":      {},
+	"list_active_subagents":      {},
+}
+
+func isToolLoopWaitPollCalls(calls []providers.ToolCall) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	for _, call := range calls {
+		if _, ok := toolLoopWaitPollTools[call.Name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 type toolLoopRepeatGuard struct {
 	lastSignature string
 	count         int
@@ -45,6 +65,10 @@ func (g *toolLoopRepeatGuard) Observe(calls []providers.ToolCall) toolLoopRepeat
 	} else {
 		g.lastSignature = signature
 		g.count = 1
+	}
+
+	if isToolLoopWaitPollCalls(calls) {
+		return toolLoopRepeatProgressing
 	}
 
 	switch {

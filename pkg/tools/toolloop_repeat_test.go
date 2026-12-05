@@ -170,3 +170,117 @@ func TestRunToolLoopDoesNotStopOnDistinctToolCalls(t *testing.T) {
 		t.Errorf("provider calls = %d, want 6", provider.callCount())
 	}
 }
+func waitOnlyRegistry(sm *SubagentManager) *ToolRegistry {
+	registry := NewToolRegistry()
+	registry.Register(NewWaitForSubagentTool(sm))
+	return registry
+}
+
+func fixedWaitCall(taskID string) func(int) []providers.ToolCall {
+	return func(int) []providers.ToolCall {
+		return []providers.ToolCall{{
+			ID:        "call-wait",
+			Name:      "wait_for_subagent",
+			Arguments: map[string]interface{}{"task_id": taskID, "timeout_seconds": float64(1)},
+		}}
+	}
+}
+
+func TestRunToolLoopDoesNotStopRepeatedWaitForSubagent(t *testing.T) {
+	sm, provider := newBlockingSubagentManager(t)
+	t.Cleanup(func() { sm.StopAll() })
+
+	msg, err := sm.Spawn(context.Background(), "block forever", "wait-me", "agent", "native", "chat-wait", nil)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	taskID := subagentIDFromSpawnMessage(t, msg)
+	waitProviderEntered(t, provider)
+
+	const waitCalls = 20
+	llm := &loopingProvider{buildCall: fixedWaitCall(taskID), finalAt: waitCalls + 1}
+
+	result, err := RunToolLoop(context.Background(), ToolLoopConfig{
+		Provider: llm,
+		Model:    "test-model",
+		Tools:    waitOnlyRegistry(sm),
+	}, []providers.Message{{Role: "user", Content: "wait for the child"}}, "cli", "direct")
+	if err != nil {
+		t.Fatalf("RunToolLoop: %v", err)
+	}
+
+	if strings.Contains(result.Content, "same tool calls kept repeating") {
+		t.Fatalf("a polling waiter was stopped by the repeated-call guard: %q", result.Content)
+	}
+	if llm.callCount() != waitCalls+1 {
+		t.Errorf("provider calls = %d, want %d (identical wait_for_subagent calls must not stop the loop)", llm.callCount(), waitCalls+1)
+	}
+	if !strings.Contains(result.Content, "STATUS: completed") {
+		t.Errorf("content = %q, want the provider's final answer", result.Content)
+	}
+
+	task, ok := sm.GetTask(taskID)
+	if !ok || task == nil {
+		t.Fatalf("child task %s vanished", taskID)
+	}
+	if task.Status != SubagentStatusRunning {
+		t.Errorf("child status = %q, want %q (the waiter must not disturb the child)", task.Status, SubagentStatusRunning)
+	}
+
+	for _, seen := range llm.messagesSeen() {
+		for _, message := range seen {
+			if message.Role == "user" && strings.Contains(message.Content, "GUIDANCE: You have sent the same tool calls repeatedly") {
+				t.Fatalf("loop guidance was injected into a polling waiter")
+			}
+		}
+	}
+}
+
+func TestRunToolLoopStopsRepeatedMixedWaitAndWorkCalls(t *testing.T) {
+	registry := NewToolRegistry()
+	registry.Register(namedMockTool{toolName: "sleep"})
+	registry.Register(mockTool{})
+
+	provider := &loopingProvider{buildCall: func(int) []providers.ToolCall {
+		return []providers.ToolCall{
+			{ID: "call-sleep", Name: "sleep", Arguments: map[string]interface{}{"seconds": float64(1)}},
+			{ID: "call-echo", Name: "echo", Arguments: map[string]interface{}{"path": "/tmp/unchanged"}},
+		}
+	}}
+
+	result, err := RunToolLoop(context.Background(), ToolLoopConfig{
+		Provider: provider,
+		Model:    "test-model",
+		Tools:    registry,
+	}, []providers.Message{{Role: "user", Content: "go"}}, "cli", "direct")
+	if err != nil {
+		t.Fatalf("RunToolLoop: %v", err)
+	}
+
+	if provider.callCount() != toolLoopRepeatStopAt {
+		t.Errorf("provider calls = %d, want %d (a signature that mixes a poll with real work must still stop)", provider.callCount(), toolLoopRepeatStopAt)
+	}
+	if result.Content != toolLoopRepeatedCallsContent {
+		t.Errorf("content = %q, want the repeated-calls notice", result.Content)
+	}
+}
+
+func TestToolLoopWaitPollToolSetCoversEveryPollingTool(t *testing.T) {
+	tools := []Tool{
+		NewWaitForSubagentTool(nil),
+		NewSleepTool(),
+		NewGetBackgroundExecOutputTool(nil),
+		NewListBackgroundExecsTool(nil),
+		NewListSubagentsTool(nil),
+	}
+	for _, tool := range tools {
+		if _, ok := toolLoopWaitPollTools[tool.Name()]; !ok {
+			t.Errorf("polling tool %q is missing from toolLoopWaitPollTools", tool.Name())
+		}
+	}
+	for _, name := range []string{"read_file", "write_file", "edit_file", "bash", "subagent", "echo", ""} {
+		if _, ok := toolLoopWaitPollTools[name]; ok {
+			t.Errorf("%q must not be treated as a polling tool", name)
+		}
+	}
+}
