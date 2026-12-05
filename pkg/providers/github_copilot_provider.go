@@ -41,7 +41,15 @@ func (c copilotSDKClient) Start(ctx context.Context) error {
 	return c.client.Start(ctx)
 }
 
-func (c copilotSDKClient) Stop() error {
+// Stop tolerates the copilot SDK panicking when the CLI process never started:
+// its Client.Stop dereferences the nil exec.Cmd.Process left behind by a failed
+// spawn, so the panic is converted into an error instead of crashing the agent.
+func (c copilotSDKClient) Stop() (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("stopping the github copilot CLI client: %v", recovered)
+		}
+	}()
 	return c.client.Stop()
 }
 

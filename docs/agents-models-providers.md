@@ -680,6 +680,36 @@ The transport is stateless: one process per request, no session reuse, and
 > (`auth_method: oauth`/`token`) or `claude-code` if that is not acceptable —
 > see `docs/security-and-sandbox.md`, *CLI provider transports*.
 
+### GitHub Copilot
+
+`github_copilot` talks to the Copilot CLI through the official
+[`copilot-sdk`](https://github.com/github/copilot-sdk/blob/main/docs/getting-started.md),
+and `connect_mode` decides **who runs that CLI process**:
+
+| `connect_mode` | Meaning | Needs |
+| -------------- | ------- | ----- |
+| `grpc` (default) | Attach to a CLI server the user already started. `api_base` is its `host:port`. | A running `copilot` server; `api_base` is required. |
+| `stdio` | lele spawns the CLI itself over stdio and owns the child process. | The `copilot` CLI on `PATH`, or `COPILOT_CLI_PATH` pointing at the binary. |
+
+```json
+{
+  "providers": {
+    "github_copilot": {
+      "type": "github_copilot",
+      "connect_mode": "stdio",
+      "model": "gpt-4.1"
+    }
+  },
+  "agents": { "defaults": { "provider": "github_copilot", "model": "gpt-4.1" } }
+}
+```
+
+`api_base` is ignored by `stdio` (nothing to connect to), and any other
+`connect_mode` value is rejected when the provider is created instead of being
+silently treated as `grpc`. `stdio` starts the CLI lazily on the first request;
+if the binary is missing the error names the mode and the path it tried, and
+the agent keeps running with the other providers instead of crashing.
+
 ### OpenCode Go
 
 `opencode_go` is OpenCode's subscription LLM service
