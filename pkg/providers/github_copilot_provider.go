@@ -10,6 +10,7 @@ import (
 	json "encoding/json"
 
 	copilot "github.com/github/copilot-sdk/go"
+	"github.com/xilistudios/lele/pkg/providers/common"
 )
 
 const (
@@ -22,7 +23,7 @@ const (
 var errGitHubCopilotProviderClosed = errors.New("github copilot provider closed")
 
 type copilotSession interface {
-	Send(ctx context.Context, options copilot.MessageOptions) (string, error)
+	SendAndWait(ctx context.Context, options copilot.MessageOptions) (*copilot.SessionEvent, error)
 }
 
 type copilotClient interface {
@@ -188,16 +189,22 @@ func (p *GitHubCopilotProvider) Chat(ctx context.Context, messages []Message, to
 		return nil, fmt.Errorf("marshal messages: %w", err)
 	}
 
-	content, err := session.Send(ctx, copilot.MessageOptions{
+	replyCtx, cancel := context.WithTimeout(ctx, common.MaxRequestLifetime)
+	defer cancel()
+
+	reply, err := session.SendAndWait(replyCtx, copilot.MessageOptions{
 		Prompt: string(fullcontent),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("copilot send: %w", err)
 	}
+	if reply == nil || reply.Data.Content == nil {
+		return nil, errors.New("copilot send: the session went idle without an assistant message")
+	}
 
 	return &LLMResponse{
 		FinishReason: "stop",
-		Content:      content,
+		Content:      *reply.Data.Content,
 	}, nil
 }
 

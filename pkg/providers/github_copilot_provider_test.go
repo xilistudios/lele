@@ -5,24 +5,34 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	copilot "github.com/github/copilot-sdk/go"
 )
 
 type fakeCopilotSession struct {
-	sends  int
-	prompt string
-	answer string
-	err    error
+	sends      int
+	prompt     string
+	answer     string
+	err        error
+	blockOnCtx bool
 }
 
-func (s *fakeCopilotSession) Send(ctx context.Context, options copilot.MessageOptions) (string, error) {
+func (s *fakeCopilotSession) SendAndWait(ctx context.Context, options copilot.MessageOptions) (*copilot.SessionEvent, error) {
 	s.sends++
 	s.prompt = options.Prompt
-	if s.err != nil {
-		return "", s.err
+	if s.blockOnCtx {
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
-	return s.answer, nil
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.answer == "" {
+		return nil, nil
+	}
+	content := s.answer
+	return &copilot.SessionEvent{Type: copilot.AssistantMessage, Data: copilot.Data{Content: &content}}, nil
 }
 
 type fakeCopilotClient struct {
@@ -71,6 +81,7 @@ type fakeCopilotFactory struct {
 	startErr  error
 	createErr error
 	startHook func(ctx context.Context) error
+	session   *fakeCopilotSession
 }
 
 func (f *fakeCopilotFactory) newClient(connectMode, uri string) (copilotClient, error) {
@@ -78,7 +89,14 @@ func (f *fakeCopilotFactory) newClient(connectMode, uri string) (copilotClient, 
 	if f.err != nil {
 		return nil, f.err
 	}
-	client := &fakeCopilotClient{connectMode: connectMode, uri: uri, startErr: f.startErr, createErr: f.createErr, startHook: f.startHook}
+	client := &fakeCopilotClient{
+		connectMode: connectMode,
+		uri:         uri,
+		startErr:    f.startErr,
+		createErr:   f.createErr,
+		startHook:   f.startHook,
+		session:     f.session,
+	}
 	f.created = append(f.created, client)
 	return client, nil
 }
@@ -225,6 +243,67 @@ func TestGitHubCopilotProviderCanceledConnectDoesNotCacheSession(t *testing.T) {
 	}
 	if len(factory.created) != 2 {
 		t.Fatalf("clients created = %d, want a fresh connect after the cancellation", len(factory.created))
+	}
+}
+
+func TestGitHubCopilotProviderReturnsTheAssistantReply(t *testing.T) {
+	provider, factory := newTestGitHubCopilotProvider(t, "grpc", "localhost:4321", "gpt-4.1")
+	factory.session = &fakeCopilotSession{answer: "the answer, not the message id"}
+
+	resp, err := provider.Chat(t.Context(), []Message{{Role: "user", Content: "hi"}}, nil, "gpt-4.1", nil)
+	if err != nil {
+		t.Fatalf("Chat() error = %v", err)
+	}
+	if resp.Content != "the answer, not the message id" {
+		t.Errorf("Content = %q, want the assistant reply", resp.Content)
+	}
+	if resp.FinishReason != "stop" {
+		t.Errorf("FinishReason = %q, want %q", resp.FinishReason, "stop")
+	}
+	if !strings.Contains(factory.session.prompt, "hi") {
+		t.Errorf("prompt = %q, want the serialized conversation", factory.session.prompt)
+	}
+}
+
+func TestGitHubCopilotProviderErrorsWhenTheSessionGoesIdleWithoutAReply(t *testing.T) {
+	provider, factory := newTestGitHubCopilotProvider(t, "grpc", "localhost:4321", "gpt-4.1")
+	factory.session = &fakeCopilotSession{}
+
+	resp, err := provider.Chat(t.Context(), copilotCallMessages(), nil, "gpt-4.1", nil)
+	if err == nil {
+		t.Fatalf("Chat() error = nil, want an error when no assistant message arrived (content=%q)", resp.Content)
+	}
+	if !strings.Contains(err.Error(), "assistant message") {
+		t.Errorf("error = %q, want it to name the missing assistant message", err.Error())
+	}
+}
+
+func TestGitHubCopilotProviderSurfacesSendErrors(t *testing.T) {
+	provider, factory := newTestGitHubCopilotProvider(t, "grpc", "localhost:4321", "gpt-4.1")
+	factory.session = &fakeCopilotSession{err: errors.New("session destroyed")}
+
+	_, err := provider.Chat(t.Context(), copilotCallMessages(), nil, "gpt-4.1", nil)
+	if err == nil || !strings.Contains(err.Error(), "session destroyed") {
+		t.Fatalf("Chat() error = %v, want the send failure surfaced", err)
+	}
+}
+
+func TestGitHubCopilotProviderReplyWaitIsBoundedByTheRequestContext(t *testing.T) {
+	provider, factory := newTestGitHubCopilotProvider(t, "grpc", "localhost:4321", "gpt-4.1")
+	factory.session = &fakeCopilotSession{blockOnCtx: true}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := provider.Chat(ctx, copilotCallMessages(), nil, "gpt-4.1", nil)
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Chat() error = %v, want the request deadline to bound the reply wait", err)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("Chat() took %v, want it to return as soon as the request context expired", elapsed)
 	}
 }
 

@@ -710,6 +710,13 @@ silently treated as `grpc`. `stdio` starts the CLI lazily on the first request;
 if the binary is missing the error names the mode and the path it tried, and
 the agent keeps running with the other providers instead of crashing.
 
+Every request waits for the assistant reply (`session.idle`) before the turn
+continues, so the agent receives the CLI's answer rather than the id of the
+message it sent. The wait is bounded by the request context (and by the
+provider request lifetime when the caller sets no deadline); a session that goes
+idle without an assistant message is reported as an error instead of an empty
+reply.
+
 ### OpenCode Go
 
 `opencode_go` is OpenCode's subscription LLM service
