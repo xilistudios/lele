@@ -21,7 +21,11 @@ import (
 const (
 	checksumsMaxBytes = 1 << 20
 	signatureMaxBytes = 1 << 10
+
+	defaultARMVersion = "6"
 )
+
+var arm32ArchiveArches = []string{"armv6", "armv7", "arm"}
 
 type DownloadResult struct {
 	ArchivePath string
@@ -34,13 +38,22 @@ type Downloader struct {
 	Client *http.Client
 
 	signingKey ed25519.PublicKey
+	platform   func() (Platform, error)
 }
 
 func NewDownloader() *Downloader {
 	return &Downloader{
 		Client:     &http.Client{Timeout: 10 * time.Minute},
 		signingKey: releaseSigningPublicKey,
+		platform:   CurrentPlatform,
 	}
+}
+
+func (d *Downloader) currentPlatform() (Platform, error) {
+	if d.platform != nil {
+		return d.platform()
+	}
+	return CurrentPlatform()
 }
 
 func (d *Downloader) releaseKey() (ed25519.PublicKey, error) {
@@ -59,8 +72,12 @@ type Platform struct {
 }
 
 func CurrentPlatform() (Platform, error) {
+	return platformFor(runtime.GOOS, runtime.GOARCH, os.Getenv("GOARM"))
+}
+
+func platformFor(goos, goarch, goarm string) (Platform, error) {
 	var p Platform
-	switch runtime.GOOS {
+	switch goos {
 	case "linux":
 		p.OS = "Linux"
 	case "darwin":
@@ -73,7 +90,7 @@ func CurrentPlatform() (Platform, error) {
 		return p, fmt.Errorf("unsupported OS: %s", runtime.GOOS)
 	}
 
-	switch runtime.GOARCH {
+	switch goarch {
 	case "amd64":
 		p.Arch = "x86_64"
 	case "386":
@@ -81,17 +98,20 @@ func CurrentPlatform() (Platform, error) {
 	case "arm64":
 		p.Arch = "arm64"
 	case "arm":
-		arm := os.Getenv("GOARM")
-		if arm == "" {
-			arm = "7"
-		}
-		p.Arch = "armv" + arm
+		p.Arch = "armv" + armVersion(goarm)
 	case "riscv64", "s390x", "mips64":
-		p.Arch = runtime.GOARCH
+		p.Arch = goarch
 	default:
-		return p, fmt.Errorf("unsupported architecture: %s", runtime.GOARCH)
+		return p, fmt.Errorf("unsupported architecture: %s", goarch)
 	}
 	return p, nil
+}
+
+func armVersion(goarm string) string {
+	if goarm != "" {
+		return goarm
+	}
+	return defaultARMVersion
 }
 
 func ArchiveName(p Platform) string {
@@ -99,6 +119,43 @@ func ArchiveName(p Platform) string {
 		return fmt.Sprintf("lele_%s_%s.zip", p.OS, p.Arch)
 	}
 	return fmt.Sprintf("lele_%s_%s.tar.gz", p.OS, p.Arch)
+}
+
+func ArchiveCandidates(p Platform) []string {
+	arches := []string{p.Arch}
+	if isARM32(p.Arch) {
+		arches = append(arches, arm32ArchiveArches...)
+	}
+
+	names := make([]string, 0, len(arches))
+	seen := make(map[string]bool, len(arches))
+	for _, arch := range arches {
+		name := ArchiveName(Platform{OS: p.OS, Arch: arch})
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+func isARM32(arch string) bool {
+	for _, known := range arm32ArchiveArches {
+		if arch == known {
+			return true
+		}
+	}
+	return false
+}
+
+func findArchiveAsset(rel *Release, platform Platform) (string, *Asset) {
+	for _, name := range ArchiveCandidates(platform) {
+		if asset := rel.FindAsset(name); asset != nil {
+			return name, asset
+		}
+	}
+	return "", nil
 }
 
 func ChecksumsName(version string) string {
@@ -111,15 +168,15 @@ func (d *Downloader) Download(ctx context.Context, rel *Release, progress func(d
 		return nil, err
 	}
 
-	platform, err := CurrentPlatform()
+	platform, err := d.currentPlatform()
 	if err != nil {
 		return nil, err
 	}
 
-	archiveName := ArchiveName(platform)
-	asset := rel.FindAsset(archiveName)
+	archiveName, asset := findArchiveAsset(rel, platform)
 	if asset == nil {
-		return nil, fmt.Errorf("release %s has no asset for this platform (%s)", rel.Tag, archiveName)
+		return nil, fmt.Errorf("release %s has no asset for this platform (%s)",
+			rel.Tag, strings.Join(ArchiveCandidates(platform), " or "))
 	}
 	checksumsName := ChecksumsName(rel.Version())
 	checksumsAsset := rel.FindAsset(checksumsName)
