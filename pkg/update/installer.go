@@ -102,8 +102,24 @@ func (in *Installer) backup(targetPath, currentVersion string) (string, error) {
 }
 
 type backupFile struct {
-	path    string
-	modTime time.Time
+	path     string
+	modTime  time.Time
+	stamp    time.Time
+	hasStamp bool
+}
+
+const backupNameStampLayout = "20060102-150405"
+
+func backupStamp(path string) (time.Time, bool) {
+	base := filepath.Base(path)
+	if len(base) <= len(backupNameStampLayout) {
+		return time.Time{}, false
+	}
+	parsed, err := time.ParseInLocation(backupNameStampLayout, base[len(base)-len(backupNameStampLayout):], time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 func (in *Installer) ListBackups() ([]string, error) {
@@ -123,13 +139,22 @@ func (in *Installer) ListBackups() ([]string, error) {
 		if err != nil {
 			continue
 		}
-		found = append(found, backupFile{path: filepath.Join(in.BackupDir, e.Name()), modTime: info.ModTime()})
+		path := filepath.Join(in.BackupDir, e.Name())
+		stamp, hasStamp := backupStamp(path)
+		found = append(found, backupFile{path: path, modTime: info.ModTime(), stamp: stamp, hasStamp: hasStamp})
 	}
 	sort.Slice(found, func(i, j int) bool {
-		if !found[i].modTime.Equal(found[j].modTime) {
-			return found[i].modTime.After(found[j].modTime)
+		a, b := found[i], found[j]
+		if a.hasStamp != b.hasStamp {
+			return a.hasStamp
 		}
-		return found[i].path > found[j].path
+		if a.hasStamp && !a.stamp.Equal(b.stamp) {
+			return a.stamp.After(b.stamp)
+		}
+		if !a.modTime.Equal(b.modTime) {
+			return a.modTime.After(b.modTime)
+		}
+		return a.path > b.path
 	})
 	paths := make([]string, len(found))
 	for i, b := range found {

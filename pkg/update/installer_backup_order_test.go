@@ -3,6 +3,7 @@ package update
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,13 +31,12 @@ func readBackupFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-func TestLatestBackupIsTheNewestByModificationTime(t *testing.T) {
+func TestLatestBackupIsTheNewestByTheTimestampInItsName(t *testing.T) {
 	dir := t.TempDir()
-	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	copied := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 
-	writeBackupFile(t, dir, "lele-0.12.9-20261103-000000", "0.12.9", base.AddDate(0, 0, 10))
-	writeBackupFile(t, dir, "lele-rollback-0.12.8-20261102-000000", "0.12.8", base.AddDate(0, 0, 20))
-	newest := writeBackupFile(t, dir, "lele-0.12.7-20261101-000000", "0.12.7", base.AddDate(0, 0, 30))
+	writeBackupFile(t, dir, "lele-0.12.9-20261101-000000", "0.12.9", copied)
+	newest := writeBackupFile(t, dir, "lele-0.12.20-20261105-000000", "0.12.20", copied)
 
 	in := NewInstaller(dir)
 	got, err := in.LatestBackup()
@@ -44,8 +44,63 @@ func TestLatestBackupIsTheNewestByModificationTime(t *testing.T) {
 		t.Fatalf("LatestBackup: %v", err)
 	}
 	if got != newest {
-		t.Fatalf("LatestBackup() = %s, want the newest by modification time (%s); a backup taken by a rollback must never outrank a real pre-update backup",
+		t.Fatalf("LatestBackup() = %s, want %s: both files were copied with the same mtime, so the timestamp in the name is what says which backup is the newest — a plain name sort would hand back the older 0.12.9 build",
 			filepath.Base(got), filepath.Base(newest))
+	}
+}
+
+func TestBackupsWithResetMtimesAreOrderedByTheTimestampInTheirName(t *testing.T) {
+	dir := t.TempDir()
+	copied := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+
+	dev := writeBackupFile(t, dir, "lele-dev-20260101-000000", "dev", copied)
+	oldest := writeBackupFile(t, dir, "lele-0.12.7-20261101-000000", "0.12.7", copied)
+	newest := writeBackupFile(t, dir, "lele-0.12.9-20261103-000000", "0.12.9", copied)
+
+	in := NewInstaller(dir)
+	got, err := in.ListBackups()
+	if err != nil {
+		t.Fatalf("ListBackups: %v", err)
+	}
+	want := []string{newest, oldest, dev}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("ListBackups() =\n%s\nwant (newest first)\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestLatestBackupFallsBackToModificationTimeWithoutANameTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	writeBackupFile(t, dir, "lele-0.12.7-hand-copied", "0.12.7", base)
+	newest := writeBackupFile(t, dir, "lele-0.12.8-hand-copied", "0.12.8", base.AddDate(0, 0, 1))
+
+	in := NewInstaller(dir)
+	got, err := in.LatestBackup()
+	if err != nil {
+		t.Fatalf("LatestBackup: %v", err)
+	}
+	if got != newest {
+		t.Fatalf("LatestBackup() = %s, want %s: a name without a parseable timestamp leaves the modification time as the only ordering key",
+			filepath.Base(got), filepath.Base(newest))
+	}
+}
+
+func TestLatestBackupPrefersANameTimestampOverAnUnparseableName(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	stamped := writeBackupFile(t, dir, "lele-0.12.7-20261101-000000", "0.12.7", base)
+	writeBackupFile(t, dir, "lele-0.12.5-manual", "0.12.5", base.AddDate(3, 0, 0))
+
+	in := NewInstaller(dir)
+	got, err := in.LatestBackup()
+	if err != nil {
+		t.Fatalf("LatestBackup: %v", err)
+	}
+	if got != stamped {
+		t.Fatalf("LatestBackup() = %s, want %s: a name that carries its own timestamp outranks a copied file whose mtime proves nothing",
+			filepath.Base(got), filepath.Base(stamped))
 	}
 }
 
@@ -54,7 +109,7 @@ func TestLatestBackupIgnoresRollbackBackups(t *testing.T) {
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 
 	real := writeBackupFile(t, dir, "lele-0.12.7-20261101-000000", "0.12.7", base)
-	writeBackupFile(t, dir, "lele-rollback-0.12.8-20261102-000000", "0.12.8", base.AddDate(0, 0, 1))
+	writeBackupFile(t, dir, "lele-0.12.8-rollback-20261102-000000", "0.12.8", base.AddDate(0, 0, 1))
 
 	in := NewInstaller(dir)
 	got, err := in.LatestBackup()
@@ -136,19 +191,19 @@ func TestSecondRollbackRestoresBinaryThatWasRunningBeforeLatestUpdate(t *testing
 	rollback("0.12.9", "0.12.7")
 }
 
-func TestPruneBackupsKeepsTheNewestByModificationTime(t *testing.T) {
+func TestPruneBackupsKeepsTheNewestByTheTimestampInTheirName(t *testing.T) {
 	dir := t.TempDir()
-	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	copied := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 
-	writeBackupFile(t, dir, "lele-dev-20260101-000000", "dev", base.AddDate(0, 0, -300))
-	writeBackupFile(t, dir, "lele-0.12.8-rollback-20261102-000000", "0.12.8", base.AddDate(0, 0, 1))
+	writeBackupFile(t, dir, "lele-dev-20260101-000000", "dev", copied)
+	writeBackupFile(t, dir, "lele-0.12.8-rollback-20261102-000000", "0.12.8", copied)
 	newest := []string{
 		"lele-0.12.10-20261201-000000",
 		"lele-0.12.11-20261202-000000",
 		"lele-0.12.12-20261203-000000",
 	}
-	for i, name := range newest {
-		writeBackupFile(t, dir, name, name, base.AddDate(0, 0, 40+i))
+	for _, name := range newest {
+		writeBackupFile(t, dir, name, name, copied)
 	}
 
 	in := NewInstaller(dir)
