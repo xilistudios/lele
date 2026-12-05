@@ -83,7 +83,10 @@ func TestRestoreMaskedSecrets_HeaderEditsWin(t *testing.T) {
 
 	stored := doc.SecretValues()
 
-	incoming := loadFixtureDocument(t, headerSecretsFixture)
+	incoming, err := doc.MaskedCopy()
+	if err != nil {
+		t.Fatalf("MaskedCopy: %v", err)
+	}
 	incoming.Providers["openai"].Headers["Authorization"] = "Bearer rotated"
 	incoming.Providers["openai"].Headers["X-New"] = "fresh"
 	delete(incoming.Providers["openai"].Headers, "X-Trace")
