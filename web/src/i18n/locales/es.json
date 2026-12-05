@@ -951,7 +951,9 @@
       "deviceNamePlaceholder": "ej. Mi Teléfono, Mi Laptop",
       "generatePin": "Generar PIN",
       "pinGeneratedInstruction": "Ingresa este PIN en tu nuevo dispositivo cliente \"{{device}}\" para vincularlo:",
-      "expiresAt": "Expira a las {{time}}"
+      "expiresAt": "Expira a las {{time}}",
+      "thisDevice": "Este dispositivo",
+      "currentDeviceNotice": "No puedes revocar el dispositivo que estás usando. Cierra la sesión para desconectarlo."
     },
     "updates": {
       "title": "Actualizaciones",

@@ -123,6 +123,7 @@ func (n *NativeChannel) handleAuthStatus(w http.ResponseWriter, r *http.Request)
 }
 
 func (n *NativeChannel) handleListClients(w http.ResponseWriter, r *http.Request) {
+	callerID := getClientID(r)
 	clients := n.auth.ListClients()
 	safeClients := make([]SafeClientInfo, len(clients))
 	for i, c := range clients {
@@ -133,6 +134,7 @@ func (n *NativeChannel) handleListClients(w http.ResponseWriter, r *http.Request
 			Expires:     c.Expires,
 			LastSeen:    c.LastSeen,
 			SessionKeys: c.SessionKeys,
+			IsCurrent:   callerID != "" && c.ClientID == callerID,
 		}
 	}
 	writeJSON(w, http.StatusOK, safeClients)

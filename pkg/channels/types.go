@@ -34,6 +34,7 @@ type SafeClientInfo struct {
 	Expires     time.Time `json:"expires"`
 	LastSeen    time.Time `json:"last_seen"`
 	SessionKeys []string  `json:"session_keys,omitempty"`
+	IsCurrent   bool      `json:"is_current"`
 }
 
 type PendingPIN struct {

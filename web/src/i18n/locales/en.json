@@ -951,7 +951,9 @@
       "deviceNamePlaceholder": "e.g. My Phone, My Laptop",
       "generatePin": "Generate PIN",
       "pinGeneratedInstruction": "Enter this PIN on your new client device \"{{device}}\" to pair it:",
-      "expiresAt": "Expires at {{time}}"
+      "expiresAt": "Expires at {{time}}",
+      "thisDevice": "This device",
+      "currentDeviceNotice": "You cannot revoke the device you are using. Log out to disconnect it."
     },
     "updates": {
       "title": "Updates",

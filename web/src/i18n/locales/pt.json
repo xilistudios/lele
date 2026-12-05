@@ -951,7 +951,9 @@
       "deviceNamePlaceholder": "ex: Meu Telefone, Meu Laptop",
       "generatePin": "Gerar PIN",
       "pinGeneratedInstruction": "Insira este PIN no seu novo dispositivo cliente \"{{device}}\" para emparelhá-lo:",
-      "expiresAt": "Expira às {{time}}"
+      "expiresAt": "Expira às {{time}}",
+      "thisDevice": "Este dispositivo",
+      "currentDeviceNotice": "Você não pode revogar o dispositivo que está usando. Saia da sessão para desconectá-lo."
     },
     "updates": {
       "title": "Atualizações",
