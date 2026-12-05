@@ -1,17 +1,36 @@
 import '../../test/setup'
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
-import { MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import {
+  Navigate,
+  Outlet,
+  RouterProvider,
+  createMemoryRouter,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom'
 import '../../test/i18n'
 import { AppLogicContext, type AppLogicContextValue } from '../../contexts/AppLogicContext'
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext'
 import { useSettings } from '../../contexts/SettingsContext'
 import type { ApiClient } from '../../services/http/client'
+import i18n from '../../test/i18n'
 import { SettingsPage } from './SettingsPage'
 
 function TabProbe() {
   const settings = useSettings()
-  return <div data-testid="probe-tab">{JSON.stringify({ hasDraft: !!settings.draftConfig })}</div>
+  return (
+    <div data-testid="probe-tab">
+      {JSON.stringify({ hasDraft: !!settings.draftConfig, isDirty: settings.isDirty })}
+      <button
+        type="button"
+        data-testid="probe-dirty"
+        onClick={() => settings.updateField('agents.list.0.name', 'Changed')}
+      >
+        dirty
+      </button>
+    </div>
+  )
 }
 
 function DetailProbe() {
@@ -82,17 +101,34 @@ function renderLayout(initialEntry: string, counters: { config: number }) {
   return render(
     <AuthContext.Provider value={authValue}>
       <AppLogicContext.Provider value={logicValue}>
-        <MemoryRouter initialEntries={[initialEntry]}>
-          <NavigateCapture />
-          <LocationProbe />
-          <Routes>
-            <Route path="/settings" element={<SettingsPage />}>
-              <Route index element={<Navigate to="general" replace />} />
-              <Route path=":tab" element={<TabProbe />} />
-              <Route path="agents/:agentId/:tab?" element={<DetailProbe />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
+        <RouterProvider
+          router={createMemoryRouter(
+            [
+              {
+                element: (
+                  <>
+                    <NavigateCapture />
+                    <LocationProbe />
+                    <Outlet />
+                  </>
+                ),
+                children: [
+                  {
+                    path: '/settings',
+                    element: <SettingsPage />,
+                    children: [
+                      { index: true, element: <Navigate to="general" replace /> },
+                      { path: ':tab', element: <TabProbe /> },
+                      { path: 'agents/:agentId/:tab?', element: <DetailProbe /> },
+                    ],
+                  },
+                  { path: '/chat', element: <div data-testid="chat-probe" /> },
+                ],
+              },
+            ],
+            { initialEntries: [initialEntry] },
+          )}
+        />
       </AppLogicContext.Provider>
     </AuthContext.Provider>,
   )
@@ -109,7 +145,7 @@ const tabStrip = (container: HTMLElement) =>
 describe('SettingsPage — layout & tab strip', () => {
   test('renders the tab strip and the tab content for a settings tab', async () => {
     const view = renderLayout('/settings/providers', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     expect(tabStrip(view.container)).not.toBeNull()
     expect(
@@ -121,7 +157,7 @@ describe('SettingsPage — layout & tab strip', () => {
 
   test('every tab entry carries its own icon', async () => {
     const view = renderLayout('/settings/general', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     const buttons = Array.from(tabStrip(view.container)?.querySelectorAll('button') ?? [])
     expect(buttons.length).toBeGreaterThan(0)
@@ -133,7 +169,7 @@ describe('SettingsPage — layout & tab strip', () => {
 
   test('the agents list is a settings tab: strip visible, Agents highlighted', async () => {
     const view = renderLayout('/settings/agents', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     expect(tabStrip(view.container)).not.toBeNull()
     expect(
@@ -145,7 +181,7 @@ describe('SettingsPage — layout & tab strip', () => {
 
   test('an agent detail page hides the settings strip and titles the header "Agentes"', async () => {
     const view = renderLayout('/settings/agents/coder/tools', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-detail')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-detail')).not.toBeNull())
 
     expect(tabStrip(view.container)).toBeNull()
     expect(view.container.querySelector('h1')?.textContent).toBe('Agentes')
@@ -153,7 +189,9 @@ describe('SettingsPage — layout & tab strip', () => {
 
   test('an unknown tab redirects to general', async () => {
     const view = renderLayout('/settings/nope', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('location').textContent).toBe('/settings/general'))
+    await waitForState(() =>
+      expect(view.getByTestId('location').textContent).toBe('/settings/general'),
+    )
   })
 })
 
@@ -161,14 +199,14 @@ describe('SettingsPage — one draft for the whole subtree', () => {
   test('useSettingsConfig is loaded once and survives tab ↔ agent navigation', async () => {
     const counters = { config: 0 }
     const view = renderLayout('/settings/general', counters)
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
-    await waitFor(() => expect(counters.config).toBe(1))
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(counters.config).toBe(1))
 
     act(() => {
       if (!navigateRef) throw new Error('navigate not captured')
       navigateRef('/settings/agents/coder/tools')
     })
-    await waitFor(() => expect(view.getByTestId('probe-detail')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-detail')).not.toBeNull())
     expect(counters.config).toBe(1)
     expect(view.getByTestId('probe-detail').textContent).toContain('"hasDraft":true')
 
@@ -176,7 +214,7 @@ describe('SettingsPage — one draft for the whole subtree', () => {
       if (!navigateRef) throw new Error('navigate not captured')
       navigateRef('/settings/providers')
     })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
     expect(counters.config).toBe(1)
     expect(view.getByTestId('probe-tab').textContent).toContain('"hasDraft":true')
   })
@@ -190,7 +228,7 @@ describe('SettingsPage — new tabs', () => {
 
   test('subagents is a settings tab: strip visible, highlighted, no redirect', async () => {
     const view = renderLayout('/settings/subagents', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     expect(view.getByTestId('location').textContent).toBe('/settings/subagents')
     expect(tabStrip(view.container)).not.toBeNull()
@@ -203,7 +241,7 @@ describe('SettingsPage — new tabs', () => {
 
   test('mcp is a settings tab: strip visible, highlighted, no redirect', async () => {
     const view = renderLayout('/settings/mcp', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     expect(view.getByTestId('location').textContent).toBe('/settings/mcp')
     expect(tabStrip(view.container)).not.toBeNull()
@@ -216,7 +254,7 @@ describe('SettingsPage — new tabs', () => {
 
   test('the strip places subagents after agents and mcp after tools', async () => {
     const view = renderLayout('/settings/general', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     const ids = tabIds(view.container)
     expect(ids[ids.indexOf('settings-tab-agents') + 1]).toBe('settings-tab-subagents')
@@ -226,11 +264,119 @@ describe('SettingsPage — new tabs', () => {
 describe('SettingsPage — scroll area containment', () => {
   test('the scroll area is a positioned containing block (structural pin)', async () => {
     const view = renderLayout('/settings/mcp', { config: 0 })
-    await waitFor(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
+    await waitForState(() => expect(view.getByTestId('probe-tab')).not.toBeNull())
 
     const scrollArea = view.getByTestId('settings-scroll-area')
     expect(scrollArea.className).toContain('overflow-y-auto')
     expect(scrollArea.className).toContain('relative')
     expect(scrollArea.contains(view.getByTestId('probe-tab'))).toBe(true)
   })
+})
+const WAIT_BUDGET_MS = 10_000
+
+async function waitForState(assertion: () => void) {
+  await waitFor(assertion, { timeout: WAIT_BUDGET_MS, interval: 25 })
+}
+
+async function flushEffects() {
+  await act(async () => {})
+}
+
+async function makeDirty(view: ReturnType<typeof renderLayout>) {
+  await waitForState(() =>
+    expect(view.getByTestId('probe-tab').textContent).toContain('"hasDraft":true'),
+  )
+  fireEvent.click(view.getByTestId('probe-dirty'))
+  await waitForState(() =>
+    expect(view.getByTestId('probe-tab').textContent).toContain('"isDirty":true'),
+  )
+  await flushEffects()
+}
+
+function navigateTo(path: string) {
+  act(() => {
+    if (!navigateRef) throw new Error('navigate not captured')
+    navigateRef(path)
+  })
+}
+
+describe('SettingsPage — unsaved draft leaving guard', () => {
+  test('a dirty draft asks before leaving the settings subtree', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await makeDirty(view)
+
+    navigateTo('/chat')
+
+    await waitForState(() => expect(view.getByTestId('settings-leave-stay')).not.toBeNull())
+    expect(view.getByTestId('location').textContent).toBe('/settings/general')
+
+    fireEvent.click(view.getByTestId('settings-leave-stay'))
+    await waitForState(() => expect(view.queryByTestId('settings-leave-stay')).toBeNull())
+    expect(view.getByTestId('location').textContent).toBe('/settings/general')
+
+    navigateTo('/chat')
+    await waitForState(() => expect(view.getByTestId('settings-leave-discard')).not.toBeNull())
+    fireEvent.click(view.getByTestId('settings-leave-discard'))
+
+    await waitForState(() => expect(view.getByTestId('location').textContent).toBe('/chat'))
+  }, 30_000)
+
+  test('a clean draft never blocks navigation', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await waitForState(() =>
+      expect(view.getByTestId('probe-tab').textContent).toContain('"hasDraft":true'),
+    )
+
+    navigateTo('/chat')
+
+    await waitForState(() => expect(view.getByTestId('location').textContent).toBe('/chat'))
+    expect(view.queryByTestId('settings-leave-stay')).toBeNull()
+  }, 30_000)
+
+  test('switching settings tabs is not blocked while the draft is dirty', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await makeDirty(view)
+
+    fireEvent.click(view.container.querySelector('[data-testid="settings-tab-mcp"]') as HTMLElement)
+
+    await waitForState(() => expect(view.getByTestId('location').textContent).toBe('/settings/mcp'))
+    expect(view.queryByTestId('settings-leave-stay')).toBeNull()
+    expect(view.getByTestId('probe-tab').textContent).toContain('"isDirty":true')
+  }, 30_000)
+
+  test('saving the draft clears the guard', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await makeDirty(view)
+
+    fireEvent.click(view.getByRole('button', { name: i18n.t('common.save') }))
+
+    await waitForState(() =>
+      expect(view.getByTestId('probe-tab').textContent).toContain('"isDirty":false'),
+    )
+    await flushEffects()
+
+    navigateTo('/chat')
+
+    await waitForState(() => expect(view.getByTestId('location').textContent).toBe('/chat'))
+    expect(view.queryByTestId('settings-leave-stay')).toBeNull()
+  }, 30_000)
+
+  test('a dirty draft blocks the browser from closing the tab', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await makeDirty(view)
+
+    const dirtyUnload = new window.Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyUnload)
+    expect(dirtyUnload.defaultPrevented).toBe(true)
+
+    fireEvent.click(view.getByRole('button', { name: i18n.t('common.save') }))
+    await waitForState(() =>
+      expect(view.getByTestId('probe-tab').textContent).toContain('"isDirty":false'),
+    )
+    await flushEffects()
+
+    const cleanUnload = new window.Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanUnload)
+    expect(cleanUnload.defaultPrevented).toBe(false)
+  }, 30_000)
 })

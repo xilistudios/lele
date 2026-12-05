@@ -5,7 +5,9 @@ import { useAppLogicContext } from '../../contexts/AppLogicContext'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { SettingsProvider } from '../../contexts/SettingsContext'
 import { useSettingsConfig } from '../../hooks/useSettingsConfig'
+import { useSettingsLeaveGuard } from '../../hooks/useSettingsLeaveGuard'
 import { type SettingsTab, isSettingsTab } from '../../lib/settingsTabs'
+import { Button, Modal } from '../atoms'
 import { SettingsFooter, SettingsHeader, SettingsTabs } from '../molecules'
 import { Sidebar } from '../organisms/Sidebar'
 
@@ -30,6 +32,7 @@ export function SettingsPage() {
   }, [rawTab, navigate])
 
   const settingsState = useSettingsConfig(api)
+  const leaveGuard = useSettingsLeaveGuard(settingsState.isDirty)
 
   const handleSave = async () => {
     const isValid = await settingsState.validate()
@@ -83,6 +86,37 @@ export function SettingsPage() {
           </div>
         </main>
       </div>
+
+      <Modal
+        isOpen={leaveGuard.isBlocked}
+        onClose={leaveGuard.stay}
+        title={t('settings.unsavedChanges')}
+        size="sm"
+      >
+        <div className="flex flex-col gap-4 p-6">
+          <p className="text-sm text-text-secondary">{t('settings.leaveGuard.body')}</p>
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="md"
+              type="button"
+              data-testid="settings-leave-stay"
+              onClick={leaveGuard.stay}
+            >
+              {t('settings.leaveGuard.stay')}
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              type="button"
+              data-testid="settings-leave-discard"
+              onClick={leaveGuard.discard}
+            >
+              {t('settings.leaveGuard.discard')}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </SettingsProvider>
   )
 }
