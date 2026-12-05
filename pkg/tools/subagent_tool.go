@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 )
 
@@ -162,6 +163,9 @@ func (t *SubagentTool) Execute(ctx context.Context, args map[string]interface{})
 	llmContent := fmt.Sprintf("%s\nLabel: %s\nAgent: %s\nIterations: %d\nStatus: %s\nSummary: %s\nDetails:\n%s",
 		subagentInlineResultHeadline(outcome.Status),
 		labelStr, agentID, loopResult.Iterations, outcome.Status, outcome.Summary, outcome.Details)
+	if loopResult.FinalAnswerTruncated {
+		llmContent += "\n" + notices.SubagentTruncatedAnswerMessage()
+	}
 
 	return &ToolResult{
 		ForLLM:  llmContent,

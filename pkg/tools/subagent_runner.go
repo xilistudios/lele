@@ -515,6 +515,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		task.Result = outcome.Details
 		task.ContextRequest = outcome.ContextRequest
 		task.Iterations = loopResult.Iterations
+		task.FinalAnswerTruncated = loopResult.FinalAnswerTruncated
 		task.lastErr = nil
 		task.Updated = time.Now().UnixMilli()
 

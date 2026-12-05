@@ -18,32 +18,33 @@ const (
 )
 
 type SubagentTask struct {
-	ID                string
-	Task              string
-	Label             string
-	AgentID           string
-	ModelOverride     string
-	OriginChannel     string
-	OriginChatID      string
-	OriginSessionKey  string
-	SpawnerSessionKey string
-	Status            string
-	Summary           string
-	Result            string
-	ContextRequest    string
-	Guidance          []string
-	Created           int64
-	Updated           int64
-	Iterations        int
-	doneCh            chan struct{}
-	Progress          string
-	Dependencies      []string
-	MaxRetries        int
-	RetryCount        int
-	resultClaimed     bool
-	resultWaiters     int
-	lastErr           error
-	mu                *sync.Mutex
+	ID                   string
+	Task                 string
+	Label                string
+	AgentID              string
+	ModelOverride        string
+	OriginChannel        string
+	OriginChatID         string
+	OriginSessionKey     string
+	SpawnerSessionKey    string
+	Status               string
+	Summary              string
+	Result               string
+	ContextRequest       string
+	Guidance             []string
+	Created              int64
+	Updated              int64
+	Iterations           int
+	FinalAnswerTruncated bool
+	doneCh               chan struct{}
+	Progress             string
+	Dependencies         []string
+	MaxRetries           int
+	RetryCount           int
+	resultClaimed        bool
+	resultWaiters        int
+	lastErr              error
+	mu                   *sync.Mutex
 }
 
 func (task *SubagentTask) DoneChannel() <-chan struct{} {

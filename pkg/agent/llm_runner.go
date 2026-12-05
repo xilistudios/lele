@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/xilistudios/lele/pkg/bus"
+	"github.com/xilistudios/lele/pkg/channels"
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/constants"
 	"github.com/xilistudios/lele/pkg/logger"
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 	"github.com/xilistudios/lele/pkg/tools"
 	"github.com/xilistudios/lele/pkg/utils"
@@ -22,6 +24,8 @@ type llmRunner interface {
 }
 
 const transientLLMRetries = 3
+
+const truncatedResponseNotice = notices.TruncatedResponse
 
 func transientLLMBackoff(attempt int) time.Duration {
 	backoffs := []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second}
@@ -207,6 +211,7 @@ func (lr *llmRunnerImpl) runAgentLoop(ctx context.Context, agent *AgentInstance,
 	}
 
 	opts.midTurnQueue = noticeQueue
+	opts.signals = &turnSignals{}
 	finalContent, iteration, err := lr.runLLMIteration(runCtx, agent, messages, opts)
 	if err != nil {
 		if agent.LLMLoopTimeoutMinutes > 0 && errors.Is(err, context.DeadlineExceeded) {
@@ -251,6 +256,10 @@ func (lr *llmRunnerImpl) runAgentLoop(ctx context.Context, agent *AgentInstance,
 			outboundMsg.ReplyTo = opts.ReplyTo
 		}
 		lr.al.bus.PublishOutbound(outboundMsg)
+	}
+
+	if opts.responseTruncated() {
+		lr.noticeTruncatedResponse(agent, opts)
 	}
 
 	if opts.SendResponse {
@@ -695,6 +704,10 @@ func (lr *llmRunnerImpl) runLLMIteration(ctx context.Context, agent *AgentInstan
 				}
 			}
 
+			if response.Truncated() {
+				opts.markResponseTruncated()
+			}
+
 			break
 		}
 
@@ -830,6 +843,52 @@ func (lr *llmRunnerImpl) runLLMIteration(ctx context.Context, agent *AgentInstan
 	}
 
 	return finalContent, iteration, nil
+}
+
+func (lr *llmRunnerImpl) noticeTruncatedResponse(agent *AgentInstance, opts processOptions) {
+	logger.WarnCF("agent", "Response truncated: the model hit the output token cap", map[string]interface{}{
+		"agent_id":    agent.ID,
+		"session_key": opts.SessionKey,
+		"channel":     opts.Channel,
+		"model":       agent.Model,
+	})
+
+	agent.Sessions.AddFullMessage(opts.SessionKey, providers.Message{
+		Role:               "user",
+		Content:            notices.TruncatedResponseMessage(),
+		ExcludeFromContext: true,
+	})
+	if err := agent.Sessions.Save(opts.SessionKey); err != nil {
+		logger.WarnCF("agent", "Failed to save the truncated-response notice", map[string]interface{}{
+			"session_key": opts.SessionKey,
+			"error":       err.Error(),
+		})
+	}
+
+	if !opts.SendResponse {
+		return
+	}
+
+	if constants.IsInternalChannel(opts.Channel) {
+		return
+	}
+
+	if opts.Channel == channels.ChannelName {
+		lr.al.bus.PublishOutbound(bus.OutboundMessage{
+			Channel:  opts.Channel,
+			ChatID:   opts.SessionKey,
+			Event:    "history.updated",
+			Metadata: map[string]string{"reason": "truncated_response"},
+		})
+		return
+	}
+
+	lr.al.bus.PublishOutbound(bus.OutboundMessage{
+		Channel:  opts.Channel,
+		ChatID:   opts.ChatID,
+		Content:  truncatedResponseNotice,
+		Metadata: map[string]string{"reason": "max_tokens"},
+	})
 }
 
 func midTurnNoticeBoundaryIsSafe(messages []providers.Message) bool {

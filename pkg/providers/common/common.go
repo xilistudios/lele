@@ -423,8 +423,8 @@ func ParseResponse(body io.Reader) (*LLMResponse, error) {
 }
 
 func normalizeFinishReason(reason string) string {
-	if reason == "length" {
-		return "truncated"
+	if reason == protocoltypes.FinishReasonLength {
+		return protocoltypes.FinishReasonTruncated
 	}
 	return reason
 }

@@ -32,6 +32,18 @@ Supported fields include:
 - `max_tool_iterations`
 - `prompt_cache`
 
+### Output token cap
+
+`max_tokens` caps how many tokens the model may produce in one response. When
+the model stops because it reached that cap (`finish_reason: length` /
+`max_tokens`), the partial answer is kept as the response but is no longer
+presented as a complete one: lele attaches a **⚠️ Response truncated** notice to
+the turn (a system notice in the TUI and the WebUI, a warning message on the
+chat channels) telling the user to raise `max_tokens` or ask the model to
+continue. The notice is shown to the user and never fed back to the model: the
+next turn reads the answer but not the warning. Nothing is retried or continued
+automatically.
+
 ### Prompt caching
 
 `prompt_cache` enables explicit prompt-cache breakpoints (Anthropic-style

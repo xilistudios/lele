@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 )
 
@@ -66,6 +67,13 @@ func (task *SubagentTask) buildMessages(systemPrompt string) []providers.Message
 	return messages
 }
 
+func (task *SubagentTask) truncationMarker() string {
+	if !task.FinalAnswerTruncated {
+		return ""
+	}
+	return "\n" + notices.SubagentTruncatedAnswerMessage()
+}
+
 func (task *SubagentTask) statusMessage() string {
 	lines := []string{
 		"Subagent status update.",
@@ -101,5 +109,5 @@ func (task *SubagentTask) statusMessage() string {
 		)
 	}
 
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n") + task.truncationMarker()
 }
