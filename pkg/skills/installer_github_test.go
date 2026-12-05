@@ -8,23 +8,51 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+type skillFetchRecorder struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (r *skillFetchRecorder) record(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = append(r.paths, path)
+}
+
+func (r *skillFetchRecorder) Paths() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.paths...)
+}
 
 func newSkillFetchServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
+	srv, _ := newRecordingSkillFetchServer(t)
+	return srv
+}
+
+func newRecordingSkillFetchServer(t *testing.T) (*httptest.Server, *skillFetchRecorder) {
+	t.Helper()
+
 	files := map[string]string{
-		"/xilistudios/demo/main/SKILL.md":                   "# demo\n",
-		"/xilistudios/demo/main/skills/memory/SKILL.md":     "# memory\n",
-		"/xilistudios/demo/main/skills/memory/reference.md": "# reference\n",
+		"/xilistudios/demo/main/SKILL.md":                         "# demo\n",
+		"/xilistudios/demo/main/skills/memory/SKILL.md":           "# memory\n",
+		"/xilistudios/demo/main/skills/memory/reference.md":       "# reference\n",
+		"/xilistudios/demo/main/skills/../skills/memory/SKILL.md": "# traversal\n",
 		"/catalog/index.json": `[
 			{"name":"memory","repository":"xilistudios/demo/skills/memory","description":"memory skill","author":"xilistudios","tags":["memory"]},
 			{"name":"minimal","repository":"xilistudios/demo/minimal","description":"no tags entry","author":"xilistudios"}
 		]`,
 	}
 
+	recorder := &skillFetchRecorder{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder.record(r.URL.Path)
 		body, ok := files[r.URL.Path]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
@@ -35,7 +63,7 @@ func newSkillFetchServer(t *testing.T) *httptest.Server {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, recorder
 }
 
 func newTestInstaller(t *testing.T, server *httptest.Server) *SkillInstaller {
@@ -173,26 +201,58 @@ func TestInstallFromGitHubAcceptsGitHubURL(t *testing.T) {
 	}
 }
 
-func TestInstallFromGitHubRejectsInvalidRef(t *testing.T) {
-	server := newSkillFetchServer(t)
-	si := newTestInstaller(t, server)
+func TestSkillFetchServerServesTheUnvalidatedTraversalPath(t *testing.T) {
+	server, _ := newRecordingSkillFetchServer(t)
 
-	refs := []string{
-		"",
-		"   ",
-		"demo",
-		"xilistudios/",
-		"/demo",
-		"xilistudios/demo/../../etc",
-		"xilistudios/demo/skills/.",
-		"xilistudios//demo",
-		"ftp:/xilistudios/demo",
+	url := server.URL + "/xilistudios/demo/main/skills/../skills/memory/SKILL.md"
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("Get(%s): %v", url, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: the traversal fixture must be fetchable so a 404 cannot stand in for validation", resp.StatusCode)
+	}
+}
+
+func TestInstallFromGitHubRejectsInvalidRefBeforeAnyRequest(t *testing.T) {
+	cases := []struct {
+		name string
+		ref  string
+	}{
+		{"empty", ""},
+		{"blank", "   "},
+		{"no-separator", "demo"},
+		{"trailing-separator-only", "xilistudios/"},
+		{"absolute-path", "/etc/passwd"},
+		{"empty-segment", "xilistudios//demo"},
+		{"parent-traversal", "xilistudios/demo/../../etc"},
+		{"parent-traversal-that-would-install", "xilistudios/demo/skills/../skills/memory"},
+		{"dot-segment", "xilistudios/demo/skills/."},
+		{"backslash", `xilistudios/demo/skills/..\..\etc`},
+		{"non-http-scheme", "ftp:/xilistudios/demo"},
+		{"foreign-host", "https://evil.example/x/y"},
+		{"host-prefix-lookalike", "https://github.com.evil.example/x/y"},
+		{"scp-like-git-remote", "git@github.com:xilistudios/demo.git"},
+		{"query-string", "xilistudios/demo/skills/memory?raw=1"},
+		{"non-ascii-segment", "xilistudios/demo/skills/mémory"},
 	}
 
-	for _, ref := range refs {
-		t.Run(ref, func(t *testing.T) {
-			if err := si.InstallFromGitHub(context.Background(), ref); err == nil {
-				t.Fatalf("InstallFromGitHub(%q) = nil error, want a rejection", ref)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server, recorder := newRecordingSkillFetchServer(t)
+			si := newTestInstaller(t, server)
+
+			err := si.InstallFromGitHub(context.Background(), tc.ref)
+			if err == nil {
+				t.Fatalf("InstallFromGitHub(%q) = nil error, want a rejection", tc.ref)
+			}
+			if !strings.Contains(err.Error(), "invalid skill reference") {
+				t.Fatalf("error = %v, want the ref-validation error, not an HTTP failure", err)
+			}
+			if paths := recorder.Paths(); len(paths) != 0 {
+				t.Fatalf("server saw %d request(s) %v for %q, want none: the ref must be validated before any I/O", len(paths), paths, tc.ref)
 			}
 			entries, err := os.ReadDir(si.Workspace())
 			if err != nil {
