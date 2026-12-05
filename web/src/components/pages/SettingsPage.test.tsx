@@ -8,6 +8,7 @@ import {
   createMemoryRouter,
   useLocation,
   useNavigate,
+  useParams,
 } from 'react-router-dom'
 import '../../test/i18n'
 import { AppLogicContext, type AppLogicContextValue } from '../../contexts/AppLogicContext'
@@ -36,8 +37,15 @@ function TabProbe() {
 function DetailProbe() {
   const settings = useSettings()
   return (
-    <div data-testid="probe-detail">{JSON.stringify({ hasDraft: !!settings.draftConfig })}</div>
+    <div data-testid="probe-detail">
+      {JSON.stringify({ hasDraft: !!settings.draftConfig, isDirty: settings.isDirty })}
+    </div>
   )
+}
+
+function AgentFilesProbe() {
+  const { agentId, fileName } = useParams()
+  return <div data-testid="probe-agent-files">{`${agentId}/${fileName ?? ''}`}</div>
 }
 
 let navigateRef: ((to: string) => void) | null = null
@@ -122,6 +130,7 @@ function renderLayout(initialEntry: string, counters: { config: number }) {
                       { path: 'agents/:agentId/:tab?', element: <DetailProbe /> },
                     ],
                   },
+                  { path: '/settings/agent/:agentId/:fileName?', element: <AgentFilesProbe /> },
                   { path: '/chat', element: <div data-testid="chat-probe" /> },
                 ],
               },
@@ -359,6 +368,36 @@ describe('SettingsPage — unsaved draft leaving guard', () => {
 
     await waitForState(() => expect(view.getByTestId('location').textContent).toBe('/chat'))
     expect(view.queryByTestId('settings-leave-stay')).toBeNull()
+  }, 30_000)
+
+  test('an agent config page is not blocked while dirty: it is a child of the settings draft', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await makeDirty(view)
+
+    navigateTo('/settings/agents/coder/tools')
+
+    await waitForState(() => expect(view.getByTestId('probe-detail')).not.toBeNull())
+    expect(view.getByTestId('location').textContent).toBe('/settings/agents/coder/tools')
+    expect(view.getByTestId('probe-detail').textContent).toContain('"isDirty":true')
+    expect(view.queryByTestId('settings-leave-stay')).toBeNull()
+  }, 30_000)
+
+  test('the agent files page IS blocked while dirty: it is a sibling route that unmounts the draft', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+    await makeDirty(view)
+
+    navigateTo('/settings/agent/coder/AGENTS.md')
+
+    await waitForState(() => expect(view.getByTestId('settings-leave-stay')).not.toBeNull())
+    expect(view.getByTestId('location').textContent).toBe('/settings/general')
+    expect(view.queryByTestId('probe-agent-files')).toBeNull()
+
+    fireEvent.click(view.getByTestId('settings-leave-discard'))
+
+    await waitForState(() =>
+      expect(view.getByTestId('location').textContent).toBe('/settings/agent/coder/AGENTS.md'),
+    )
+    expect(view.getByTestId('probe-agent-files').textContent).toBe('coder/AGENTS.md')
   }, 30_000)
 
   test('a dirty draft blocks the browser from closing the tab', async () => {
