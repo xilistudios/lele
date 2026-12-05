@@ -193,6 +193,7 @@ func (m *Manager) initChannels() error {
 				"error": err.Error(),
 			})
 		} else {
+			native.SetRouteResolver(m.CurrentNativeChannel)
 			m.channels["native"] = native
 			m.dispatchQueues["native"] = make(chan bus.OutboundMessage, 200)
 		}
@@ -244,6 +245,7 @@ func (m *Manager) ReloadConfig(cfg *config.Config) error {
 	m.mu.Lock()
 	ctx := m.runCtx
 	oldChannels := m.channels
+	prevNative, _ := oldChannels[ChannelName].(*NativeChannel)
 	oldDispatch := m.dispatchTask
 	m.config = cfg
 	m.channels = make(map[string]Channel)
@@ -266,6 +268,11 @@ func (m *Manager) ReloadConfig(cfg *config.Config) error {
 	if err := m.initChannels(); err != nil {
 		m.mu.Unlock()
 		return err
+	}
+	if prevNative != nil {
+		if nc := m.nativeChannelLocked(); nc != nil {
+			nc.adoptRuntime(prevNative)
+		}
 	}
 	if m.nativeClientRepo != nil {
 		if ch, ok := m.channels["native"]; ok {
@@ -451,6 +458,28 @@ func (m *Manager) GetChannel(name string) (Channel, bool) {
 	defer m.mu.RUnlock()
 	channel, ok := m.channels[name]
 	return channel, ok
+}
+
+// CurrentNativeChannel returns the native channel the manager holds right now,
+// which is the instance the outbound dispatcher resolves. RegisterRoutes
+// handlers resolve through it on every request, so a config reload cannot split
+// the HTTP routes from the dispatcher.
+func (m *Manager) CurrentNativeChannel() *NativeChannel {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.nativeChannelLocked()
+}
+
+func (m *Manager) nativeChannelLocked() *NativeChannel {
+	ch, ok := m.channels[ChannelName]
+	if !ok {
+		return nil
+	}
+	nc, ok := ch.(*NativeChannel)
+	if !ok {
+		return nil
+	}
+	return nc
 }
 
 func (m *Manager) SetOutboundSpooler(s OutboundCompleter, f PeerFlusher) {
