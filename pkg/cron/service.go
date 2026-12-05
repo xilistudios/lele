@@ -419,7 +419,7 @@ func (cs *CronService) recomputeNextRuns() {
 		if !job.Enabled {
 			continue
 		}
-		next := cs.computeNextRun(&job.Schedule, now)
+		next := cs.nextRunOnStart(job, now)
 		if sameEpochMillis(job.State.NextRunAtMS, next) {
 			continue
 		}
@@ -431,6 +431,13 @@ func (cs *CronService) recomputeNextRuns() {
 			log.Printf("[cron] failed to persist next run of job %s: %v", job.ID, err)
 		}
 	}
+}
+
+func (cs *CronService) nextRunOnStart(job *CronJob, nowMS int64) *int64 {
+	if job.Schedule.Kind == "every" && job.State.NextRunAtMS != nil && *job.State.NextRunAtMS > nowMS {
+		return job.State.NextRunAtMS
+	}
+	return cs.computeNextRun(&job.Schedule, nowMS)
 }
 
 func sameEpochMillis(a, b *int64) bool {
