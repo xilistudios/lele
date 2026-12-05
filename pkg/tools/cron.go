@@ -349,11 +349,11 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 }
 
 func (t *CronTool) listJobs(ctx context.Context) *ToolResult {
-	_, chatID, sessionKey := t.turnContext(ctx)
+	channel, chatID, sessionKey := t.turnContext(ctx)
 
 	var visible []cron.CronJob
 	for _, j := range t.cronService.ListJobs(false) {
-		if jobBelongsToCaller(&j, chatID, sessionKey) {
+		if jobBelongsToCaller(&j, channel, chatID, sessionKey) {
 			visible = append(visible, j)
 		}
 	}
@@ -429,11 +429,11 @@ func (t *CronTool) callerOwnsJob(ctx context.Context, jobID string) bool {
 	if job == nil {
 		return false
 	}
-	_, chatID, sessionKey := t.turnContext(ctx)
-	return jobBelongsToCaller(job, chatID, sessionKey)
+	channel, chatID, sessionKey := t.turnContext(ctx)
+	return jobBelongsToCaller(job, channel, chatID, sessionKey)
 }
 
-func jobBelongsToCaller(job *cron.CronJob, callerChatID, callerSessionKey string) bool {
+func jobBelongsToCaller(job *cron.CronJob, callerChannel, callerChatID, callerSessionKey string) bool {
 	if callerSessionKey == "" {
 		return true
 	}
@@ -443,7 +443,7 @@ func jobBelongsToCaller(job *cron.CronJob, callerChatID, callerSessionKey string
 	if job.Payload.To == "" {
 		return true
 	}
-	if callerChatID != "" && job.Payload.To == callerChatID {
+	if callerChatID != "" && job.Payload.To == callerChatID && job.Payload.Channel == callerChannel {
 		return true
 	}
 	origin := job.Payload.To

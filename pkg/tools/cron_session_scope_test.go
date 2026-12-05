@@ -126,3 +126,45 @@ func TestCronToolListWithoutSessionContextShowsEveryJob(t *testing.T) {
 func int64Ptr(v int64) *int64 {
 	return &v
 }
+func TestCronToolGlobalJobOwnershipRequiresTheCallingChannel(t *testing.T) {
+	tool, svc := newScopedCronTool(t)
+
+	job, err := svc.AddJobWithOptions("reminder of telegram 42", cron.CronSchedule{Kind: "every", EveryMS: int64Ptr(3600_000)}, "telegram task", false, "telegram", "42", "global", "")
+	if err != nil {
+		t.Fatalf("AddJobWithOptions: %v", err)
+	}
+
+	discord := callerCtx("discord", "42", "discord:42")
+	res := tool.Execute(discord, map[string]interface{}{"action": "list"})
+	if res.IsError {
+		t.Fatalf("list: %s", res.ForLLM)
+	}
+	if strings.Contains(res.ForLLM, "reminder of telegram 42") {
+		t.Errorf("list on discord = %q, must not expose a global job of telegram chat 42", res.ForLLM)
+	}
+
+	res = tool.Execute(discord, map[string]interface{}{"action": "remove", "job_id": job.ID})
+	if !res.IsError {
+		t.Errorf("remove from another channel with the same chat id succeeded: %s", res.ForLLM)
+	}
+	if svc.GetJob(job.ID) == nil {
+		t.Fatal("a caller on another channel removed the job")
+	}
+
+	telegram := callerCtx("telegram", "42", "telegram:42")
+	res = tool.Execute(telegram, map[string]interface{}{"action": "list"})
+	if res.IsError {
+		t.Fatalf("list: %s", res.ForLLM)
+	}
+	if !strings.Contains(res.ForLLM, "reminder of telegram 42") {
+		t.Errorf("list on telegram = %q, want the job created in telegram chat 42", res.ForLLM)
+	}
+
+	res = tool.Execute(telegram, map[string]interface{}{"action": "remove", "job_id": job.ID})
+	if res.IsError {
+		t.Fatalf("remove from the owning channel failed: %s", res.ForLLM)
+	}
+	if svc.GetJob(job.ID) != nil {
+		t.Error("the owning channel could not remove its own global job")
+	}
+}
