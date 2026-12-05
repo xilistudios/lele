@@ -385,10 +385,7 @@ export function InstallSkillModal({
                 }}
               />
               <p className="mt-1.5 text-xs text-text-tertiary">
-                {t(
-                  'skills.githubRepoHint',
-                  'e.g. xilistudios/awesome-lele/skills/memory — install that skill directory, or scan the repo root (xilistudios/awesome-lele)',
-                )}
+                {t('skills.githubRepoHint', 'e.g. xilistudios/awesome-lele/skills/memory')}
               </p>
             </div>
 
