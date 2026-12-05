@@ -96,3 +96,38 @@ func TestListenGatewayBindsAFreePortImmediately(t *testing.T) {
 		_ = ln.Close()
 	}
 }
+func TestListenGatewayDoesNotRetryOtherBindErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		host string
+		port int
+		want string
+	}{
+		{name: "port out of range", host: "127.0.0.1", port: 65536 + 1, want: "invalid port"},
+		{name: "host this machine does not own", host: "203.0.113.1", port: 0, want: "cannot assign requested address"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			shrinkHandoff(t, 5*time.Second, 10*time.Millisecond)
+
+			started := time.Now()
+			ln, err := listenGateway(tc.host, tc.port, true)
+			elapsed := time.Since(started)
+
+			if err == nil {
+				_ = ln.Close()
+				t.Skipf("this host can bind %s:%d, so it cannot stand in for a bind failure", tc.host, tc.port)
+			}
+			if strings.Contains(err.Error(), "still in use") {
+				t.Fatalf("listenGateway waited out the restart handoff for a bind error that is not EADDRINUSE: %v; only a port that is genuinely in use justifies the wait", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want it to carry the bind failure (%q)", err, tc.want)
+			}
+			if elapsed > time.Second {
+				t.Errorf("returned after %v, want an immediate failure: a restart child must not wait for a bind error it cannot recover from", elapsed)
+			}
+		})
+	}
+}
