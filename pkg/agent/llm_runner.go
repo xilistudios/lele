@@ -12,6 +12,7 @@ import (
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/constants"
 	"github.com/xilistudios/lele/pkg/logger"
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 	"github.com/xilistudios/lele/pkg/tools"
 	"github.com/xilistudios/lele/pkg/utils"
@@ -24,10 +25,7 @@ type llmRunner interface {
 
 const transientLLMRetries = 3
 
-const (
-	truncatedResponseNotice       = "⚠️ Response truncated: the model hit `max_tokens` — raise `max_tokens` or ask it to continue."
-	truncatedResponseNoticeSender = "lele"
-)
+const truncatedResponseNotice = notices.TruncatedResponse
 
 func transientLLMBackoff(attempt int) time.Duration {
 	backoffs := []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second}
@@ -857,7 +855,7 @@ func (lr *llmRunnerImpl) noticeTruncatedResponse(agent *AgentInstance, opts proc
 
 	agent.Sessions.AddFullMessage(opts.SessionKey, providers.Message{
 		Role:               "user",
-		Content:            systemNoticeContent(truncatedResponseNoticeSender, truncatedResponseNotice),
+		Content:            notices.TruncatedResponseMessage(),
 		ExcludeFromContext: true,
 	})
 	if err := agent.Sessions.Save(opts.SessionKey); err != nil {

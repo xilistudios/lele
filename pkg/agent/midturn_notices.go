@@ -1,16 +1,17 @@
 package agent
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/xilistudios/lele/pkg/notices"
+)
 
 const (
 	midTurnNoticeSender    = "subagent"
-	midTurnNoticePrefix    = "[System: " + midTurnNoticeSender + "] "
 	midTurnNoticeSeparator = "\n\n"
 )
 
-func systemNoticeContent(sender, content string) string {
-	return "[System: " + sender + "] " + content
-}
+var midTurnNoticePrefix = notices.SystemNotice(midTurnNoticeSender, "")
 
 type midTurnNotice struct {
 	content string
@@ -18,7 +19,7 @@ type midTurnNotice struct {
 }
 
 func (n midTurnNotice) messageContent() string {
-	return systemNoticeContent(midTurnNoticeSender, n.content)
+	return midTurnNoticePrefix + n.content
 }
 
 type midTurnNoticeQueue struct {

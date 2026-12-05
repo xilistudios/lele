@@ -11,6 +11,7 @@ import (
 	leleconfig "github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/keyring"
 	"github.com/xilistudios/lele/pkg/logger"
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 	"github.com/xilistudios/lele/pkg/utils"
 )
@@ -25,6 +26,27 @@ type SessionRecorder interface {
 func recordMessage(config ToolLoopConfig, msg providers.Message) {
 	if config.SessionRecorder != nil && config.SessionKey != "" {
 		config.SessionRecorder.AddFullMessage(config.SessionKey, msg)
+	}
+}
+
+func recordTruncatedAnswerNotice(config ToolLoopConfig) {
+	if config.SessionRecorder == nil || config.SessionKey == "" {
+		return
+	}
+	logger.WarnCF("toolloop", "Subagent response truncated: the model hit the output token cap", map[string]any{
+		"session_key": config.SessionKey,
+		"model":       config.Model,
+	})
+	recordMessage(config, providers.Message{
+		Role:               "user",
+		Content:            notices.TruncatedResponseMessage(),
+		ExcludeFromContext: true,
+	})
+	if err := config.SessionRecorder.Save(config.SessionKey); err != nil {
+		logger.WarnCF("toolloop", "Failed to save the truncated-response notice", map[string]any{
+			"session_key": config.SessionKey,
+			"error":       err.Error(),
+		})
 	}
 }
 
@@ -88,8 +110,9 @@ func toolLoopEmptyRetryBackoff(attempt int) time.Duration {
 }
 
 type ToolLoopResult struct {
-	Content    string
-	Iterations int
+	Content              string
+	Iterations           int
+	FinalAnswerTruncated bool
 }
 
 func EstimateLoopTokens(messages []providers.Message) int {
@@ -242,6 +265,7 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 	emptyRetries := 0
 	reactiveCompactions := 0
 	var finalContent string
+	finalAnswerTruncated := false
 
 	if config.OwnerAgentID == "" && config.OwnerSessionKey == "" {
 		config.OwnerAgentID, config.OwnerSessionKey = AgentToolContextFromCtx(ctx)
@@ -427,6 +451,11 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 			}
 			if config.SessionRecorder != nil && config.SessionKey != "" {
 				config.SessionRecorder.AddFullMessage(config.SessionKey, assistantMsg)
+			}
+
+			if response.Truncated() {
+				finalAnswerTruncated = true
+				recordTruncatedAnswerNotice(config)
 			}
 
 			if config.MessageBus != nil && finalContent != "" {
@@ -675,7 +704,8 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 	}
 
 	return &ToolLoopResult{
-		Content:    finalContent,
-		Iterations: iteration,
+		Content:              finalContent,
+		Iterations:           iteration,
+		FinalAnswerTruncated: finalAnswerTruncated,
 	}, nil
 }

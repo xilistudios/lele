@@ -194,5 +194,5 @@ func formatSubagentTaskResult(task *SubagentTask) string {
 		)
 	}
 
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n") + task.truncationMarker()
 }
