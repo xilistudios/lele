@@ -1051,6 +1051,75 @@ func TestPutConfig_MissingMapSectionKeepsStoredEntries(t *testing.T) {
 	}
 }
 
+func TestPutConfig_NullSectionClearsIt(t *testing.T) {
+	t.Run("providers", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{"providers": nil})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		saved := diskConfigTree(t, path)
+		if providers := diskObject(t, saved, "providers"); len(providers) != 0 {
+			t.Fatalf("providers: null did not clear the section: %v", providers)
+		}
+		if _, ok := diskObject(t, saved, "commands")["deploy"]; !ok {
+			t.Fatalf("clearing providers dropped the stored commands: %v", saved["commands"])
+		}
+	})
+
+	t.Run("commands", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{"commands": nil})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		saved := diskConfigTree(t, path)
+		if commands := diskObject(t, saved, "commands"); len(commands) != 0 {
+			t.Fatalf("commands: null did not clear the section: %v", commands)
+		}
+		if _, ok := diskObject(t, saved, "providers")["ollama"]; !ok {
+			t.Fatalf("clearing commands dropped the stored providers: %v", saved["providers"])
+		}
+	})
+
+	t.Run("session identity links", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{
+			"session": map[string]interface{}{"identity_links": nil},
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		links := diskObject(t, diskObject(t, diskConfigTree(t, path), "session"), "identity_links")
+		if len(links) != 0 {
+			t.Fatalf("session.identity_links: null did not clear the section: %v", links)
+		}
+	})
+
+	t.Run("null session keeps identity links", func(t *testing.T) {
+		nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+		w := putConfigDocument(t, nc, map[string]interface{}{"session": nil})
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+		}
+
+		links := diskObject(t, diskObject(t, diskConfigTree(t, path), "session"), "identity_links")
+		if _, ok := links["alice"]; !ok {
+			t.Fatalf("session: null dropped the stored identity links: %v", links)
+		}
+		if _, ok := links["bob"]; !ok {
+			t.Fatalf("session: null dropped the stored identity links: %v", links)
+		}
+	})
+}
+
 const restConfigHeadersFixture = `{
 	"agents": {"defaults": {"workspace": "/ws", "provider": "gw", "model": "gpt-4", "max_tokens": 4096}},
 	"providers": {

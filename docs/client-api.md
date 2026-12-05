@@ -533,7 +533,12 @@ are replaced by the map the body carries, so removing an entry from the map
 removes it from the file (that is how the Web UI deletes a provider, a command
 or an identity link); a section the body omits entirely is left untouched, so a
 partial document cannot wipe a map it does not mention. An empty map (`{}`)
-therefore clears the section.
+therefore clears the section, and so does an explicit `null`: `"providers": null`,
+`"commands": null` and `"session": {"identity_links": null}` all clear their
+section (merge-patch semantics — absent keeps, `{}` and `null` clear). `null`
+is not symmetric for the session block itself: `"session": null` keeps the
+stored `identity_links`, because the block is a struct and `null` changes
+nothing in it.
 
 **Secret write semantics** — for each secret field above:
 
