@@ -390,3 +390,38 @@ describe('findConfigShapeError — the review’s valid-document table', () => {
     })
   }
 })
+describe('findConfigShapeErrors — the order the paths are reported in', () => {
+  test('a value the document wrote is reported before the sections it omits', () => {
+    const paths = findConfigShapeErrors({ channels: {}, providers: { openai: null } }).map(
+      (error) => error.path,
+    )
+
+    expect(paths[0]).toBe('providers.openai')
+    expect(paths).toContain('channels.whatsapp')
+    expect(paths.indexOf('channels.whatsapp')).toBeGreaterThan(0)
+  })
+
+  test('a null the document wrote is reported before an omitted section', () => {
+    expect(findConfigShapeErrors({ gateway: null, agents: {} }).map((error) => error.path)).toEqual(
+      [
+        'gateway',
+        'agents.defaults',
+        'channels',
+        'providers',
+        'tools',
+        'heartbeat',
+        'devices',
+        'logs',
+      ],
+    )
+  })
+
+  test('the document order is kept inside the omitted sections', () => {
+    const paths = findConfigShapeErrors({ agents: {}, channels: {} }).map((error) => error.path)
+
+    expect(paths[0]).toBe('agents.defaults')
+    expect(paths.filter((path) => path.startsWith('channels.'))).toEqual(
+      CHANNEL_NAMES.map((name) => `channels.${name}`),
+    )
+  })
+})

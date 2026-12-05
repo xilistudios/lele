@@ -122,48 +122,60 @@ function kindOf(value: unknown): ContainerKind | 'primitive' {
   return 'primitive'
 }
 
-function collect(value: unknown, shape: Shape, path: string, errors: ConfigShapeError[]): void {
+type Entry = { error: ConfigShapeError; missing: boolean }
+
+function collect(
+  value: unknown,
+  shape: Shape,
+  path: string,
+  entries: Entry[],
+  missing: boolean,
+): void {
   if (value === null || value === undefined) {
-    if (shape.required) errors.push({ path, kind: shape.kind })
+    if (shape.required) entries.push({ error: { path, kind: shape.kind }, missing })
     return
   }
 
   if (shape.kind === 'string') {
-    if (typeof value !== 'string') errors.push({ path, kind: 'string' })
+    if (typeof value !== 'string') entries.push({ error: { path, kind: 'string' }, missing })
     return
   }
 
   if (shape.kind === 'array') {
     if (!Array.isArray(value)) {
-      errors.push({ path, kind: 'array' })
+      entries.push({ error: { path, kind: 'array' }, missing })
       return
     }
     for (let index = 0; index < value.length; index += 1) {
-      collect(value[index], shape.items, `${path}[${index}]`, errors)
+      collect(value[index], shape.items, `${path}[${index}]`, entries, false)
     }
     return
   }
 
   if (kindOf(value) !== 'object') {
-    errors.push({ path, kind: 'object' })
+    entries.push({ error: { path, kind: 'object' }, missing })
     return
   }
 
   const record = value as Record<string, unknown>
   const fields = shape.fields ?? {}
   for (const [key, child] of Object.entries(fields)) {
-    collect(record[key], child, path ? `${path}.${key}` : key, errors)
+    const childPath = path ? `${path}.${key}` : key
+    collect(record[key], child, childPath, entries, !Object.hasOwn(record, key))
   }
   if (shape.values) {
     for (const [key, child] of Object.entries(record)) {
       if (key in fields) continue
-      collect(child, shape.values, path ? `${path}.${key}` : key, errors)
+      collect(child, shape.values, path ? `${path}.${key}` : key, entries, false)
     }
   }
 }
 
 export function findConfigShapeErrors(candidate: unknown): ConfigShapeError[] {
-  const errors: ConfigShapeError[] = []
-  collect(candidate, CONFIG_SHAPE, '', errors)
-  return errors
+  const entries: Entry[] = []
+  collect(candidate, CONFIG_SHAPE, '', entries, false)
+  return [
+    ...entries.filter((entry) => !entry.missing),
+    ...entries.filter((entry) => entry.missing),
+  ].map((entry) => entry.error)
 }
