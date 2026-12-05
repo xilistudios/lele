@@ -85,7 +85,7 @@ func (s *Service) EnsureOpen() error {
 		return err
 	}
 	if err := s.store.Open(key); err != nil {
-		return err
+		return fmt.Errorf("keyring: open vault with %q backend: %w; a vault written under a different master key needs the recovery steps in docs/security-and-sandbox.md (\"The master key sits beside the vault\")", s.Backend(), err)
 	}
 	s.opened = true
 	return nil
