@@ -36,7 +36,7 @@ func main() {
 	case "onboard":
 		onboard()
 	case "agent":
-		agentCmd()
+		agentCmd(sessionID)
 	case "gateway":
 		gatewayCmd()
 	case "status":
