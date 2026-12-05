@@ -892,3 +892,161 @@ func TestRestConfig_PutPartialPreservesUnsentSections(t *testing.T) {
 		}
 	}
 }
+
+const restConfigDeletionFixture = `{
+	"agents": {
+		"defaults": {
+			"workspace": "/ws",
+			"provider": "openai",
+			"model": "gpt-4",
+			"max_tokens": 4096
+		}
+	},
+	"session": {
+		"identity_links": {
+			"alice": ["telegram:1", "discord:2"],
+			"bob": ["telegram:3"]
+		}
+	},
+	"commands": {
+		"deploy": {"template": "deploy it"},
+		"rollback": {"template": "roll back"}
+	},
+	"providers": {
+		"openai": {"type": "openai", "api_key": "sk-openai"},
+		"ollama": {"type": "ollama", "api_key": "sk-ollama", "api_base": "http://127.0.0.1:11434/v1"}
+	},
+	"future_section": {"anything": "yes"}
+}`
+
+func diskObject(t *testing.T, parent map[string]interface{}, key string) map[string]interface{} {
+	t.Helper()
+	raw, ok := parent[key]
+	if !ok {
+		return nil
+	}
+	object, ok := raw.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s is not an object: %#v", key, raw)
+	}
+	return object
+}
+
+func TestPutConfig_RemovedProviderIsDeleted(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	providers := diskObject(t, document, "providers")
+	if _, ok := providers["ollama"]; !ok {
+		t.Fatalf("GET document does not expose ollama, cannot remove it: %v", providers)
+	}
+	delete(providers, "ollama")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	savedProviders := diskObject(t, diskConfigTree(t, path), "providers")
+	if _, ok := savedProviders["ollama"]; ok {
+		t.Fatalf("removed provider ollama is still in config.json: %v", savedProviders)
+	}
+	openai := diskObject(t, savedProviders, "openai")
+	if openai["api_key"] != "sk-openai" {
+		t.Fatalf("kept provider lost its api_key: %v", openai)
+	}
+}
+
+func TestPutConfig_RemovedCommandAndIdentityLinkAreDeleted(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	delete(diskObject(t, document, "commands"), "rollback")
+	delete(diskObject(t, diskObject(t, document, "session"), "identity_links"), "bob")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := diskConfigTree(t, path)
+	commands := diskObject(t, saved, "commands")
+	if _, ok := commands["rollback"]; ok {
+		t.Fatalf("removed command rollback is still in config.json: %v", commands)
+	}
+	if _, ok := commands["deploy"]; !ok {
+		t.Fatalf("kept command deploy was dropped: %v", commands)
+	}
+	links := diskObject(t, diskObject(t, saved, "session"), "identity_links")
+	if _, ok := links["bob"]; ok {
+		t.Fatalf("removed identity link bob is still in config.json: %v", links)
+	}
+	if _, ok := links["alice"]; !ok {
+		t.Fatalf("kept identity link alice was dropped: %v", links)
+	}
+}
+
+func TestPutConfig_RemovingTheLastEntryEmptiesTheSection(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	delete(diskObject(t, document, "commands"), "deploy")
+	delete(diskObject(t, document, "commands"), "rollback")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	if commands := diskObject(t, diskConfigTree(t, path), "commands"); len(commands) != 0 {
+		t.Fatalf("commands section on disk = %v, want it emptied", commands)
+	}
+}
+
+func TestPutConfig_PreservesUnknownTopLevelSection(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	document := getConfigDocument(t, nc)
+	delete(diskObject(t, document, "providers"), "ollama")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := diskConfigTree(t, path)
+	future := diskObject(t, saved, "future_section")
+	if future["anything"] != "yes" {
+		t.Fatalf("unknown top-level section lost: %v", saved)
+	}
+}
+
+func TestPutConfig_MissingMapSectionKeepsStoredEntries(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigDeletionFixture)
+
+	body, err := json.Marshal(ConfigUpdateRequest{
+		Config: map[string]interface{}{
+			"agents": map[string]interface{}{
+				"defaults": map[string]interface{}{"max_tokens": 2048},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal PUT body: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	nc.handlePutConfig(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := diskConfigTree(t, path)
+	if _, ok := diskObject(t, saved, "providers")["ollama"]; !ok {
+		t.Fatalf("a body without a providers section dropped the stored providers: %v", saved["providers"])
+	}
+	if _, ok := diskObject(t, saved, "commands")["deploy"]; !ok {
+		t.Fatalf("a body without a commands section dropped the stored commands: %v", saved["commands"])
+	}
+}
