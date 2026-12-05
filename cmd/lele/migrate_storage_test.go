@@ -372,6 +372,29 @@ func TestMigrateStorageRollbackOfAnEmptyStoreNeedsNoConfirmation(t *testing.T) {
 	mustExist(t, filepath.Join(leleDir, "sessions", "s1.json"))
 }
 
+func TestUniquePathNeverOverwritesWhatIsAlreadyThere(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "lele.db.before-rollback-20261128-120000")
+	mustWriteFile(t, first, "first rollback")
+
+	second := uniquePath(first)
+	if second == first {
+		t.Fatalf("uniquePath(%s) returned the existing path: a second rollback in the same second would overwrite the store the first one kept", filepath.Base(first))
+	}
+	mustWriteFile(t, second, "second rollback")
+
+	third := uniquePath(first)
+	if third == first || third == second {
+		t.Fatalf("uniquePath(%s) = %s, want a path that does not exist yet", filepath.Base(first), filepath.Base(third))
+	}
+	if got := readFileString(t, first); got != "first rollback" {
+		t.Errorf("the first kept store was overwritten with %q", got)
+	}
+	if got := readFileString(t, second); got != "second rollback" {
+		t.Errorf("the second kept store was overwritten with %q", got)
+	}
+}
+
 func readFileString(t *testing.T, path string) string {
 	t.Helper()
 

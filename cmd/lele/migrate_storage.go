@@ -490,7 +490,10 @@ func moveMigratedSources(leleDir string, failures *migrationFailures) (string, e
 }
 
 func uniqueBackupDir(leleDir, stamp string) string {
-	base := filepath.Join(leleDir, "backup-json-"+stamp)
+	return uniquePath(filepath.Join(leleDir, "backup-json-"+stamp))
+}
+
+func uniquePath(base string) string {
 	if _, err := os.Stat(base); os.IsNotExist(err) {
 		return base
 	}
@@ -634,7 +637,7 @@ func keepStoreAside(leleDir string) ([]string, error) {
 			}
 			return kept, fmt.Errorf("checking %s: %w (%s)", path, err, keptNote(kept))
 		}
-		dst := filepath.Join(leleDir, fmt.Sprintf("%s.before-rollback-%s", name, stamp))
+		dst := uniquePath(filepath.Join(leleDir, fmt.Sprintf("%s.before-rollback-%s", name, stamp)))
 		if err := os.Rename(path, dst); err != nil {
 			return kept, fmt.Errorf("moving %s aside: %w (%s)", path, err, keptNote(kept))
 		}
