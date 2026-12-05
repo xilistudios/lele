@@ -264,13 +264,19 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 		}
 	}
 
-	for config.MaxIterations <= 0 || iteration < config.MaxIterations {
+	maxIterations := config.MaxIterations
+	if maxIterations == 0 {
+		maxIterations = defaultToolLoopMaxIterations
+	}
+	repeatGuard := &toolLoopRepeatGuard{}
+
+	for maxIterations < 0 || iteration < maxIterations {
 		iteration++
 
 		logger.DebugCF("toolloop", "LLM iteration",
 			map[string]any{
 				"iteration": iteration,
-				"max":       config.MaxIterations,
+				"max":       maxIterations,
 			})
 
 		var providerToolDefs []providers.ToolDefinition
@@ -476,6 +482,19 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 			continue
 		}
 
+		repeatVerdict := repeatGuard.Observe(assistantMsg.ToolCalls)
+		if repeatVerdict == toolLoopRepeatStop {
+			logRepeatedToolCalls(repeatVerdict, repeatGuard, iteration, config.SessionKey)
+			finalContent = toolLoopRepeatedCallsContent
+			finalMsg := providers.Message{Role: "assistant", Content: finalContent}
+			messages = append(messages, finalMsg)
+			recordMessage(config, finalMsg)
+			break
+		}
+		if repeatVerdict == toolLoopRepeatGuidance {
+			logRepeatedToolCalls(repeatVerdict, repeatGuard, iteration, config.SessionKey)
+		}
+
 		messages = append(messages, assistantMsg)
 		recordMessage(config, assistantMsg)
 
@@ -587,6 +606,12 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 			}
 		}
 
+		if repeatVerdict == toolLoopRepeatGuidance {
+			guidanceMsg := providers.Message{Role: "user", Content: toolLoopRepeatedCallsGuidanceContent}
+			messages = append(messages, guidanceMsg)
+			recordMessage(config, guidanceMsg)
+		}
+
 		if reduced, evicted := EnforceImageBudget(messages); evicted > 0 {
 			messages = reduced
 			logger.InfoCF("toolloop", "Request image budget enforced", map[string]any{
@@ -638,7 +663,7 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 		logger.WarnCF("toolloop", "Max iterations reached without final response",
 			map[string]any{
 				"iterations": iteration,
-				"max":        config.MaxIterations,
+				"max":        maxIterations,
 			})
 
 		if config.SessionRecorder != nil && config.SessionKey != "" {
