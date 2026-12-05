@@ -11,6 +11,7 @@ import (
 	"github.com/xilistudios/lele/pkg/constants"
 	"github.com/xilistudios/lele/pkg/logger"
 	"github.com/xilistudios/lele/pkg/store"
+	"github.com/xilistudios/lele/pkg/voice"
 )
 
 type Manager struct {
@@ -29,6 +30,7 @@ type Manager struct {
 	nativeClientRepo *store.NativeClientRepo
 	inboundSpooler   InboundSpooler
 	telegramKVRepo   *store.KVRepo
+	transcriber      *voice.GroqTranscriber
 
 	nativeStoreUnavailable error
 
@@ -280,6 +282,7 @@ func (m *Manager) ReloadConfig(cfg *config.Config) error {
 			tgc.SetKVRepo(m.telegramKVRepo)
 		}
 	}
+	m.applyTranscriberLocked(m.transcriber)
 	if m.nativeClientRepo != nil {
 		if ch, ok := m.channels["native"]; ok {
 			if nc, ok := ch.(*NativeChannel); ok {
@@ -601,6 +604,33 @@ func (m *Manager) SetTelegramKVRepo(repo *store.KVRepo) {
 
 	if tgc := m.telegramChannelLocked(); tgc != nil {
 		tgc.SetKVRepo(repo)
+	}
+}
+
+type transcriberSetter interface {
+	SetTranscriber(transcriber *voice.GroqTranscriber)
+}
+
+// SetTranscriber stores the voice transcriber and wires it into every channel
+// that can transcribe voice messages. ReloadConfig rebuilds those channels, so
+// the manager keeps the reference and re-applies it: a channel built without it
+// silently stops transcribing voice notes after any config save.
+func (m *Manager) SetTranscriber(transcriber *voice.GroqTranscriber) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.transcriber = transcriber
+	m.applyTranscriberLocked(transcriber)
+}
+
+func (m *Manager) applyTranscriberLocked(transcriber *voice.GroqTranscriber) {
+	if transcriber == nil {
+		return
+	}
+	for _, channel := range m.channels {
+		if setter, ok := channel.(transcriberSetter); ok {
+			setter.SetTranscriber(transcriber)
+		}
 	}
 }
 

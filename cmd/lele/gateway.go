@@ -265,26 +265,7 @@ func gatewayCmd() {
 	}
 
 	if transcriber != nil {
-		if telegramChannel, ok := channelManager.GetChannel("telegram"); ok {
-			if tc, ok := telegramChannel.(*channels.TelegramChannel); ok {
-				tc.SetTranscriber(transcriber)
-			}
-		}
-		if discordChannel, ok := channelManager.GetChannel("discord"); ok {
-			if dc, ok := discordChannel.(*channels.DiscordChannel); ok {
-				dc.SetTranscriber(transcriber)
-			}
-		}
-		if slackChannel, ok := channelManager.GetChannel("slack"); ok {
-			if sc, ok := slackChannel.(*channels.SlackChannel); ok {
-				sc.SetTranscriber(transcriber)
-			}
-		}
-		if onebotChannel, ok := channelManager.GetChannel("onebot"); ok {
-			if oc, ok := onebotChannel.(*channels.OneBotChannel); ok {
-				oc.SetTranscriber(transcriber)
-			}
-		}
+		channelManager.SetTranscriber(transcriber)
 	}
 
 	enabledChannels := channelManager.GetEnabledChannels()
