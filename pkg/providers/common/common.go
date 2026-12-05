@@ -60,7 +60,25 @@ func ReadLimitedBody(r io.Reader) ([]byte, error) {
 	return body, nil
 }
 
+var transportCache = struct {
+	sync.Mutex
+	byKey map[string]*http.Transport
+}{byKey: make(map[string]*http.Transport)}
+
 func newTransport(proxy string, headerTimeout time.Duration) *http.Transport {
+	key := proxy + "|" + headerTimeout.String()
+
+	transportCache.Lock()
+	defer transportCache.Unlock()
+	if tr, ok := transportCache.byKey[key]; ok {
+		return tr
+	}
+	tr := buildTransport(proxy, headerTimeout)
+	transportCache.byKey[key] = tr
+	return tr
+}
+
+func buildTransport(proxy string, headerTimeout time.Duration) *http.Transport {
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
 		tr := base.Clone()
 		if headerTimeout > 0 {
