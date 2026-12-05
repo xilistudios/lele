@@ -226,6 +226,7 @@ func TestAllKeysExist(t *testing.T) {
 		"tui.cronDetailHints",
 		"tui.cronRunNotAvailable",
 		"tui.unknownCommand",
+		"tui.languages.remoteKeys",
 	}
 
 	Init()

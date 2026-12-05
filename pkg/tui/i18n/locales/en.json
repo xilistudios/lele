@@ -510,6 +510,7 @@
   "tui.languages.catalogFailed": "Could not load language catalog",
   "tui.languages.allInstalled": "All available languages are already installed",
   "tui.languages.remoteHint": "Select a language to download from the lele GitHub repo",
+  "tui.languages.remoteKeys": "↑/↓: select · enter: download · esc: back",
   "tui.commands.newCommand": "New command",
   "tui.commands.new": "New Command",
   "tui.commands.edit": "Edit Command",

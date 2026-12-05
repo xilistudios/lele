@@ -510,6 +510,7 @@
   "tui.languages.catalogFailed": "Não foi possível carregar o catálogo de idiomas",
   "tui.languages.allInstalled": "Todos os idiomas disponíveis já estão instalados",
   "tui.languages.remoteHint": "Selecione um idioma para baixar do repositório lele no GitHub",
+  "tui.languages.remoteKeys": "↑/↓: escolher · enter: baixar · esc: voltar",
   "tui.commands.newCommand": "Novo comando",
   "tui.commands.new": "Novo Comando",
   "tui.commands.edit": "Editar Comando",

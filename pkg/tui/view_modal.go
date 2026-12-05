@@ -114,6 +114,8 @@ func (m *Model) renderActiveModal() string {
 		return m.renderFormModal(title, []string{i18n.T("tui.skillRepoPlaceholder")})
 	case ModalSkillPicker:
 		return m.renderSkillPicker(title)
+	case ModalLangRemote:
+		return m.renderLangRemote(title)
 	case ModalCommandDetail:
 		return m.renderCommandDetail()
 	case ModalMCPDetail:
