@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,7 +165,63 @@ func TestServiceReportsFileBackendForAutoFallback(t *testing.T) {
 		newAutoProviderWithKeychain(t, dir, vaultPath, &stubKeychain{err: errors.New("keychain is unavailable")}),
 	)
 
+	status := svc.Status()
+	assert.Equal(t, BackendFile, status["backend"], "Status() must resolve the backend it opened with, not report auto")
+	assert.Equal(t, 0, status["count"])
+
 	require.NoError(t, svc.SetFromUI("token", "value", "", nil, nil, "tui"))
 	assert.Equal(t, BackendFile, svc.Backend())
 	assert.Equal(t, 1, svc.Count())
+}
+
+type countingStore struct {
+	Store
+	opens atomic.Int64
+}
+
+func (s *countingStore) Open(key []byte) error {
+	s.opens.Add(1)
+	return s.Store.Open(key)
+}
+
+type slowKeyProvider struct {
+	key  []byte
+	gets atomic.Int64
+}
+
+func (p *slowKeyProvider) GetKey() ([]byte, error) {
+	p.gets.Add(1)
+	time.Sleep(50 * time.Millisecond)
+	return p.key, nil
+}
+
+func (p *slowKeyProvider) Backend() string { return BackendKeychain }
+
+func TestEnsureOpenOpensOnceForConcurrentCallers(t *testing.T) {
+	dir := t.TempDir()
+	vaultPath := filepath.Join(dir, "keyring.enc")
+	writeVault(t, vaultPath, testKey())
+
+	keyProv := &slowKeyProvider{key: testKey()}
+	store := &countingStore{Store: NewFileStore(vaultPath)}
+	svc := NewServiceWithDeps(ServiceConfig{Enabled: true, VaultPath: vaultPath}, store, keyProv)
+
+	const callers = 32
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- svc.EnsureOpen()
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, int64(1), keyProv.gets.Load(), "concurrent callers must share one master key lookup")
+	assert.Equal(t, int64(1), store.opens.Load(), "concurrent callers must share one store open")
 }
