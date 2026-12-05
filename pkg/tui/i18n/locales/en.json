@@ -95,6 +95,7 @@
   "tui.cronLastError": "Last error",
   "tui.cronDetailHints": "ENTER/ESC: back to list | E: enable/disable | D: delete",
   "tui.cronRunNotAvailable": "Run now is not available here: jobs run in the gateway.",
+  "tui.unknownCommand": "Unknown command: %s — press / for the list",
   "tui.secrets": "Secrets",
   "tui.secretsUnavailable": "Keyring service unavailable",
   "tui.noSecrets": "No secrets stored",

@@ -95,6 +95,7 @@
   "tui.cronLastError": "Último error",
   "tui.cronDetailHints": "ENTER/ESC: lista | E: activar/desactivar | D: eliminar",
   "tui.cronRunNotAvailable": "Ejecutar ahora no está disponible aquí: los trabajos corren en el gateway.",
+  "tui.unknownCommand": "Comando desconocido: %s — pulsa / para ver la lista",
   "tui.secrets": "Secretos",
   "tui.secretsUnavailable": "Servicio de keyring no disponible",
   "tui.noSecrets": "No hay secretos guardados",

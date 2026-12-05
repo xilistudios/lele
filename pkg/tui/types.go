@@ -247,6 +247,7 @@ type Model struct {
 	communityErr       string
 	themePickerItems   []themePickerItem
 
+	keepCommandInput  bool
 	showAutocomplete  bool
 	autocompleteItems []commandInfo
 	autocompleteIdx   int
