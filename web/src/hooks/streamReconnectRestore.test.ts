@@ -47,7 +47,9 @@ function reconnectSequence(): ChatMessage[] {
 
 function makeCtx(initialStreaming: ChatMessage[]) {
   let streaming = initialStreaming
-  const enqueueChunk = mock((_id: string, _sessionKey: string, _chunk: string, _done: boolean) => {})
+  const enqueueChunk = mock(
+    (_id: string, _sessionKey: string, _chunk: string, _done: boolean) => {},
+  )
 
   const setStreamingMessages: MessageEventContext['setStreamingMessages'] = (updater) => {
     streaming =
@@ -114,7 +116,6 @@ describe('migrateRestoreId — reconnect while the restore placeholder is live',
     expect(live[0].content).toBe(FULL)
     expect(streamed.some((m) => m.id.startsWith('restore-'))).toBe(false)
   })
-
 })
 
 describe('mid-stream reconnect through the event handlers', () => {
