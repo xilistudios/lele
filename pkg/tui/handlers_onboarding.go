@@ -65,7 +65,9 @@ func (m *Model) handleOnboardingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			lang := langs[m.modalSelectedIdx]
-			_ = m.applyLanguage(lang)
+			if err := m.applyLanguage(lang); err != nil {
+				m.formError = formatLangFeedback(lang, err)
+			}
 			m.onboardingStep = obTheme
 			m.themePreviewName = m.currentThemeName
 			names := theme.Builtins()

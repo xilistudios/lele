@@ -109,7 +109,7 @@ func (m *Model) handleLangInstallResult(msg langInstallResultMsg) tea.Cmd {
 	i18n.RegisterExternal(msg.code, loadPackMap(m.getLocalesMgr(), msg.code))
 	m.cfg.Language = msg.code
 	if err := m.persistConfig(); err != nil {
-		m.langInstallMsg = err.Error()
+		m.langInstallMsg = sanitizeDisplayText(formatLangFeedback(msg.code, err))
 		return nil
 	}
 	i18n.SetLanguage(msg.code)
