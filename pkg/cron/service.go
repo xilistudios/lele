@@ -698,14 +698,31 @@ func (cs *CronService) UpdateJob(job *CronJob) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
+	now := time.Now().UnixMilli()
 	for i := range cs.store.Jobs {
-		if cs.store.Jobs[i].ID == job.ID {
-			cs.store.Jobs[i] = *job
-			cs.store.Jobs[i].UpdatedAtMS = time.Now().UnixMilli()
-			return cs.persistJobStateUnsafe(&cs.store.Jobs[i])
+		current := &cs.store.Jobs[i]
+		if current.ID != job.ID {
+			continue
 		}
+		scheduleChanged := !sameSchedule(current.Schedule, job.Schedule)
+		*current = *job
+		current.UpdatedAtMS = now
+		if !current.Enabled {
+			current.State.NextRunAtMS = nil
+		} else if scheduleChanged || current.State.NextRunAtMS == nil {
+			current.State.NextRunAtMS = cs.computeNextRun(&current.Schedule, now)
+		}
+		return cs.persistJobStateUnsafe(current)
 	}
 	return fmt.Errorf("job not found")
+}
+
+func sameSchedule(a, b CronSchedule) bool {
+	return a.Kind == b.Kind &&
+		a.Expr == b.Expr &&
+		a.TZ == b.TZ &&
+		sameEpochMillis(a.AtMS, b.AtMS) &&
+		sameEpochMillis(a.EveryMS, b.EveryMS)
 }
 
 func (cs *CronService) RemoveJob(jobID string) bool {
