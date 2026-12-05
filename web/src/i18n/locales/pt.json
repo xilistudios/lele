@@ -827,6 +827,12 @@
     "copyJson": "Copiar",
     "jsonValidationError": "JSON inválido",
     "jsonErrorHint": "Corrija a sintaxe JSON acima. A configuração não será salva enquanto houver erros. Verifique vírgulas faltando, chaves não fechadas ou vírgulas extras.",
+    "shapeError": {
+      "root": "A configuração deve ser um objeto JSON",
+      "object": "{{path}} deve ser um objeto",
+      "array": "{{path}} deve ser uma lista",
+      "string": "{{path}} deve ser um texto"
+    },
     "jsonEditorPlaceholder": "Cole ou edite a configuração JSON aqui...",
     "jsonLinesCount": "{{count}} linhas",
     "rawJsonDescription": "Edite a configuração completa diretamente como JSON. As alterações são validadas em tempo real e aplicadas a todos os campos de configuração.",

@@ -827,6 +827,12 @@
     "copyJson": "Copy",
     "jsonValidationError": "Invalid JSON",
     "jsonErrorHint": "Fix the JSON syntax above. The config will not be saved while errors exist. Check for missing commas, unmatched brackets, or trailing commas.",
+    "shapeError": {
+      "root": "The config must be a JSON object",
+      "object": "{{path}} must be an object",
+      "array": "{{path}} must be an array",
+      "string": "{{path}} must be a string"
+    },
     "jsonEditorPlaceholder": "Paste or edit JSON config here...",
     "jsonLinesCount": "{{count}} lines",
     "rawJsonDescription": "Edit the full configuration directly as JSON. Changes are validated in real time and applied to all settings fields.",

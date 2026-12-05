@@ -196,3 +196,88 @@ describe('AdvancedSettings — the raw JSON editor rejects configs the UI cannot
     expect(draftAgents(container)).toEqual(CONFIG.agents)
   })
 })
+
+const PLAIN_CONFIG = {
+  agents: { defaults: { workspace: '~/.lele/workspace' }, list: [{ id: 'coder' }] },
+  channels: { telegram: { enabled: false } },
+  providers: {},
+  gateway: { host: '127.0.0.1', port: 18793 },
+  tools: { web: { brave: { enabled: false } }, exec: {}, cron: {} },
+  heartbeat: { enabled: false, interval: 30 },
+  devices: { enabled: false, monitor_usb: false },
+  logs: { enabled: false, max_days: 7 },
+} as unknown as EditableConfig
+
+async function expectRejectedPaste(
+  document: unknown,
+  expectedPath: string,
+  config: EditableConfig = CONFIG,
+) {
+  const { container, textarea } = await renderAdvanced(config)
+
+  fireEvent.change(textarea, { target: { value: JSON.stringify(document) } })
+
+  await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+  expect(container.textContent).toContain(expectedPath)
+  expect(draftAgents(container)).toEqual(config.agents)
+}
+
+describe('AdvancedSettings — every pasted shape the tabs cannot render is rejected', () => {
+  test('a null binding', async () => {
+    await expectRejectedPaste({ ...CONFIG, bindings: [null] }, 'bindings[0] must be an object')
+  })
+
+  test('a binding without match', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, bindings: [{ agent_id: 'coder' }] },
+      'bindings[0].match must be an object',
+    )
+  })
+
+  test('a null agent', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, agents: { ...CONFIG.agents, list: [null] } },
+      'agents.list[0] must be an object',
+    )
+  })
+
+  test('a bindings section that is not a list, on a config that had none', async () => {
+    await expectRejectedPaste(
+      { ...PLAIN_CONFIG, bindings: 'x' },
+      'bindings must be an array',
+      PLAIN_CONFIG,
+    )
+  })
+
+  test('a groups.list that is not a list', async () => {
+    await expectRejectedPaste({ ...CONFIG, groups: { list: 'x' } }, 'groups.list must be an array')
+  })
+
+  test('a null provider entry', async () => {
+    await expectRejectedPaste(
+      { ...CONFIG, providers: { openai: null } },
+      'providers.openai must be an object',
+    )
+  })
+
+  test('switching to the general tab after a rejected paste keeps every tab alive', async () => {
+    const { container, textarea } = await renderAdvanced()
+
+    fireEvent.change(textarea, {
+      target: { value: JSON.stringify({ ...CONFIG, agents: { defaults: {}, list: [null] } }) },
+    })
+    await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
+
+    const general = Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent === 'open-general',
+    )
+    fireEvent.click(general as HTMLButtonElement)
+
+    const workspace = await waitFor(() => {
+      const element = container.querySelector('#agents\\.defaults\\.workspace')
+      if (!element) throw new Error('workspace input not rendered')
+      return element as HTMLInputElement
+    })
+    expect(workspace.value).toBe('~/.lele/workspace')
+  })
+})

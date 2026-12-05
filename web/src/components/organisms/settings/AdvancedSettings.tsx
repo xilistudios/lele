@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSettings } from '../../../contexts/SettingsContext'
 import { getErrorForPath, isDirtyPath } from '../../../hooks/useSettingsHelpers'
 import { useStableListKeys } from '../../../hooks/useStableListKeys'
-import { findConfigShapeError } from '../../../lib/configShape'
+import { type ConfigShapeError, findConfigShapeError } from '../../../lib/configShape'
 import type { EditableConfig } from '../../../lib/types'
 import { AddButton } from '../../atoms/AddButton'
 import { RemoveButton } from '../../atoms/RemoveButton'
 import { NumberInput, SettingsField, SettingsSection, TextInput } from '../../molecules'
 
 const CARD_CLS = 'rounded border border-border bg-background-primary p-4'
+
+type JsonError = { kind: 'syntax' | 'shape'; message: string }
 
 export function AdvancedSettings() {
   const {
@@ -22,7 +24,7 @@ export function AdvancedSettings() {
   } = useSettings()
   const [showRawJson, setShowRawJson] = useState(false)
   const [rawJsonText, setRawJsonText] = useState('')
-  const [jsonParseError, setJsonParseError] = useState<string | null>(null)
+  const [jsonError, setJsonError] = useState<JsonError | null>(null)
   const [copied, setCopied] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const isInternalChange = useRef(false)
@@ -37,10 +39,18 @@ export function AdvancedSettings() {
   useEffect(() => {
     if (showRawJson && draftConfig && !isInternalChange.current) {
       setRawJsonText(JSON.stringify(draftConfig, null, 2))
-      setJsonParseError(null)
+      setJsonError(null)
     }
     isInternalChange.current = false
   }, [showRawJson, draftConfig])
+
+  const describeShapeError = useCallback(
+    (error: ConfigShapeError): string =>
+      error.path
+        ? t(`settings.shapeError.${error.kind}`, { path: error.path })
+        : t('settings.shapeError.root'),
+    [t],
+  )
 
   const parseRawJson = useCallback(
     (value: string): EditableConfig | null => {
@@ -48,20 +58,23 @@ export function AdvancedSettings() {
       try {
         parsed = JSON.parse(value)
       } catch (err) {
-        setJsonParseError(err instanceof SyntaxError ? err.message : 'Invalid JSON')
+        setJsonError({
+          kind: 'syntax',
+          message: err instanceof SyntaxError ? err.message : t('settings.jsonValidationError'),
+        })
         return null
       }
 
-      const shapeError = findConfigShapeError(parsed, draftConfig)
+      const shapeError = findConfigShapeError(parsed)
       if (shapeError) {
-        setJsonParseError(shapeError)
+        setJsonError({ kind: 'shape', message: describeShapeError(shapeError) })
         return null
       }
 
-      setJsonParseError(null)
+      setJsonError(null)
       return parsed as EditableConfig
     },
-    [draftConfig],
+    [describeShapeError, t],
   )
 
   const handleJsonChange = useCallback(
@@ -295,7 +308,7 @@ export function AdvancedSettings() {
             onClick={() => {
               setShowRawJson(!showRawJson)
               if (showRawJson) {
-                setJsonParseError(null)
+                setJsonError(null)
               }
             }}
             className="rounded border border-border px-3 py-2 text-xs text-text-secondary transition-colors hover:bg-surface-hover"
@@ -307,7 +320,7 @@ export function AdvancedSettings() {
               <button
                 type="button"
                 onClick={handleFormatJson}
-                disabled={!!jsonParseError}
+                disabled={!!jsonError}
                 title={t('settings.formatJson')}
                 className="rounded border border-border px-3 py-2 text-xs text-text-secondary transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -334,14 +347,14 @@ export function AdvancedSettings() {
               onChange={(e) => handleJsonChange(e.target.value)}
               onKeyDown={handleKeyDown}
               className={`h-[50vh] md:h-[500px] w-full rounded border p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background-primary ${
-                jsonParseError
+                jsonError
                   ? 'border-state-error bg-state-error/10 text-text-primary focus:border-state-error focus:ring-state-error'
                   : 'border-border bg-background-primary text-text-primary focus:border-focus focus:ring-focus'
               }`}
               spellCheck={false}
               placeholder={t('settings.jsonEditorPlaceholder')}
             />
-            {jsonParseError && (
+            {jsonError && (
               <div className="mt-2 rounded border border-state-error bg-state-error/10 p-3">
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 shrink-0 text-sm">⚠️</span>
@@ -350,7 +363,7 @@ export function AdvancedSettings() {
                       {t('settings.jsonValidationError')}
                     </p>
                     <p className="mt-1 text-xs text-text-secondary font-mono whitespace-pre-wrap">
-                      {jsonParseError}
+                      {jsonError.message}
                     </p>
                     <p className="mt-2 text-xs text-text-tertiary">{t('settings.jsonErrorHint')}</p>
                   </div>
