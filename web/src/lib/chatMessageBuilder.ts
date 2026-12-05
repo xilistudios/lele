@@ -209,6 +209,7 @@ interface AssistantMessageProps extends BaseMessageProps {
   reasoningContent?: string
   streaming?: boolean
   error?: string
+  restoreTargetId?: string
 }
 
 interface ToolMessageProps extends BaseMessageProps {
@@ -251,6 +252,7 @@ export function createAssistantMessage(props: AssistantMessageProps): ChatMessag
     excludeFromContext: props.excludeFromContext,
     stableId: props.stableId,
     error: props.error,
+    ...(props.restoreTargetId ? { restoreTargetId: props.restoreTargetId } : {}),
   }
 }
 

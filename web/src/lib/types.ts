@@ -897,6 +897,7 @@ export type ChatMessage = {
   error?: string
   excludeFromContext?: boolean
   stableId?: string
+  restoreTargetId?: string
 }
 
 export type ToolStatus = {

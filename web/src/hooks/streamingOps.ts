@@ -15,10 +15,30 @@ export function migrateRestoreId(
   msgId: string,
   sessionKey: string,
 ): ChatMessage[] {
-  if (current.some((m) => m.id === msgId)) return current
   const restoreIdx = current.findIndex((m) => isRestorePlaceholder(m, sessionKey))
   if (restoreIdx < 0) return current
-  return current.map((m, i) => (i === restoreIdx ? { ...m, id: msgId } : m))
+
+  const snapshot = current[restoreIdx]
+  if (snapshot.restoreTargetId && snapshot.restoreTargetId !== msgId) return current
+
+  // message ids never repeat across sessions: uuids for live streams, `<sessionKey>:<hash>` for history
+  const targetIdx = current.findIndex((m) => m.id === msgId)
+  if (targetIdx < 0) {
+    return current.map((m, i) => (i === restoreIdx ? { ...m, id: msgId } : m))
+  }
+
+  return current.flatMap((m, i) => {
+    if (i === restoreIdx) return []
+    if (i !== targetIdx) return [m]
+    return [
+      {
+        ...m,
+        content: snapshot.content || m.content,
+        reasoningContent: snapshot.reasoningContent || m.reasoningContent,
+        streaming: true,
+      },
+    ]
+  })
 }
 
 export function removeRestorePlaceholders(
@@ -52,9 +72,11 @@ export function restoreInProgressAssistant(
   content: string,
   reasoning: string,
   insertAfterLastUserForSession: boolean,
+  targetMessageId = '',
 ): ChatMessage[] {
   const restoreId = `${RESTORE_PREFIX}${sessionKey}`
   const existingIdx = current.findIndex((m) => m.id === restoreId)
+  const target = targetMessageId ? { restoreTargetId: targetMessageId } : {}
 
   if (existingIdx >= 0) {
     return current.map((m, i) =>
@@ -64,6 +86,7 @@ export function restoreInProgressAssistant(
             content: content || m.content,
             reasoningContent: reasoning || m.reasoningContent,
             streaming: true,
+            ...target,
           }
         : m,
     )
@@ -75,6 +98,7 @@ export function restoreInProgressAssistant(
     content,
     reasoningContent: reasoning || undefined,
     streaming: true,
+    ...target,
   })
 
   const arr = [...current]
