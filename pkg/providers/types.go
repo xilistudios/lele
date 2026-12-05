@@ -39,6 +39,15 @@ type StreamingLLMProvider interface {
 	ChatStream(ctx context.Context, messages []Message, tools []ToolDefinition, model string, options map[string]interface{}, onChunk func(chunk string, done bool), onReasoning func(reasoningChunk string)) (*LLMResponse, error)
 }
 
+func CloseProvider(p LLMProvider) {
+	switch closer := p.(type) {
+	case interface{ Close() error }:
+		_ = closer.Close()
+	case interface{ Close() }:
+		closer.Close()
+	}
+}
+
 type FailoverReason string
 
 const (

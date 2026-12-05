@@ -548,6 +548,7 @@ func (j *SummaryGoalJudge) JudgeGoal(ctx context.Context, sessionKey, goalText s
 			if j.cfg != nil {
 				if newProv, err := providers.CreateProviderForCandidate(j.cfg, ref.Provider); err == nil {
 					callProvider = newProv
+					defer providers.CloseProvider(newProv)
 				}
 			}
 		}

@@ -918,6 +918,7 @@ func (lr *llmRunnerImpl) maybeCompactLoopContext(ctx context.Context, agent *Age
 				if agentRef == nil || agentRef.Provider != ref.Provider {
 					if newProv, err := providers.CreateProviderForCandidate(lr.al.cfg(), ref.Provider); err == nil {
 						compactProvider = newProv
+						defer providers.CloseProvider(newProv)
 					}
 				}
 			}
