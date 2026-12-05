@@ -1516,17 +1516,10 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	sessionEphemeralConfigured := false
-	providersConfigured := false
 	if sessionRaw, ok := rawDoc["session"]; ok {
 		var rawSession map[string]json.RawMessage
 		if err := json.Unmarshal(sessionRaw, &rawSession); err == nil {
 			_, sessionEphemeralConfigured = rawSession["ephemeral"]
-		}
-	}
-	if providersRaw, ok := rawDoc["providers"]; ok {
-		var providerEntries map[string]json.RawMessage
-		if err := json.Unmarshal(providersRaw, &providerEntries); err == nil && len(providerEntries) > 0 {
-			providersConfigured = true
 		}
 	}
 
@@ -1541,10 +1534,6 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if cfg.Session.CompactionThresholdPercent <= 0 || cfg.Session.CompactionThresholdPercent > 100 {
 		cfg.Session.CompactionThresholdPercent = DefaultCompactionThresholdPercent
-	}
-
-	if !providersConfigured {
-		cfg.Providers = &ProvidersConfig{}
 	}
 
 	cfg.gatewayHostExplicit = gatewayHostExplicitlyConfigured(rawDoc)
