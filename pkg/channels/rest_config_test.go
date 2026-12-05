@@ -385,7 +385,7 @@ const restConfigEnvDefaultFixture = `{
 
 type validationSpy struct {
 	calls int
-	seen  map[string]config.SecretValue
+	seen  config.DocumentSecrets
 }
 
 func spyOnValidation(t *testing.T) *validationSpy {
@@ -497,7 +497,7 @@ func TestPutConfig_ValidationSeesRestoredSecrets(t *testing.T) {
 		t.Fatalf("validation ran %d times, want 1", spy.calls)
 	}
 
-	token := spy.seen["channels.telegram.token"]
+	token := spy.seen.Fields["channels.telegram.token"]
 	if token.Mode != config.SecretModeEnv || token.EnvDefault == nil || *token.EnvDefault != "tg-fallback-credential" {
 		t.Fatalf("validation saw token = %#v, want the restored env fallback", token)
 	}
@@ -516,7 +516,7 @@ func TestPutConfig_ValidationSeesRestoredLiteral(t *testing.T) {
 	if spy.calls != 1 {
 		t.Fatalf("validation ran %d times, want 1", spy.calls)
 	}
-	if got := spy.seen["channels.telegram.token"].Value; got != "tg-token" {
+	if got := spy.seen.Fields["channels.telegram.token"].Value; got != "tg-token" {
 		t.Fatalf("validation saw telegram token = %q, want the restored literal", got)
 	}
 }
@@ -556,7 +556,7 @@ func TestValidateConfig_ValidationSeesRestoredSecrets(t *testing.T) {
 		t.Fatalf("validation ran %d times, want 1", spy.calls)
 	}
 
-	token := spy.seen["channels.telegram.token"]
+	token := spy.seen.Fields["channels.telegram.token"]
 	if token.Mode != config.SecretModeEnv || token.EnvDefault == nil || *token.EnvDefault != "tg-fallback-credential" {
 		t.Fatalf("validation saw token = %#v, want the restored env fallback", token)
 	}
@@ -1048,5 +1048,126 @@ func TestPutConfig_MissingMapSectionKeepsStoredEntries(t *testing.T) {
 	}
 	if _, ok := diskObject(t, saved, "commands")["deploy"]; !ok {
 		t.Fatalf("a body without a commands section dropped the stored commands: %v", saved["commands"])
+	}
+}
+
+const restConfigHeadersFixture = `{
+	"agents": {"defaults": {"workspace": "/ws", "provider": "gw", "model": "gpt-4", "max_tokens": 4096}},
+	"providers": {
+		"gw": {
+			"type": "openai",
+			"api_key": "sk-gw",
+			"api_base": "https://proxy.example/v1",
+			"headers": {
+				"Authorization": "Bearer sk-header-secret",
+				"X-Api-Key": "sk-header-2",
+				"X-Trace": "trace-1"
+			}
+		}
+	}
+}`
+
+func providerHeaders(t *testing.T, document map[string]interface{}, name string) map[string]interface{} {
+	t.Helper()
+	provider := diskObject(t, diskObject(t, document, "providers"), name)
+	if provider == nil {
+		t.Fatalf("provider %q missing from the document: %v", name, document["providers"])
+	}
+	headers := diskObject(t, provider, "headers")
+	if headers == nil {
+		t.Fatalf("provider %q has no headers: %v", name, provider)
+	}
+	return headers
+}
+
+func TestGetConfig_MasksProviderHeaders(t *testing.T) {
+	nc, _ := newRestConfigChannel(t, restConfigHeadersFixture)
+
+	document := getConfigDocument(t, nc)
+	headers := providerHeaders(t, document, "gw")
+
+	if len(headers) != 3 {
+		t.Fatalf("headers = %v, want the three header names kept", headers)
+	}
+	for name, value := range headers {
+		if value != "" {
+			t.Fatalf("header %q = %v, want it masked", name, value)
+		}
+	}
+
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("marshal GET document: %v", err)
+	}
+	for _, secret := range []string{"sk-header-secret", "sk-header-2"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("GET /config leaked the header credential %q: %s", secret, encoded)
+		}
+	}
+}
+
+func TestPutConfig_HeaderMaskedRoundTripKept(t *testing.T) {
+	const fixture = `{
+	"agents": {"defaults": {"workspace": "/ws", "provider": "gw", "model": "gpt-4", "max_tokens": 4096}},
+	"providers": {
+		"gw": {
+			"type": "openai",
+			"api_key": "sk-gw",
+			"api_base": "https://proxy.example/v1",
+			"headers": {
+				"Authorization": "Bearer sk-header-secret",
+				"x-opencode-session": "{{session}}",
+				"X-Gateway-Token": "{{ENV_LELE_REST_GW_TOKEN}}"
+			}
+		}
+	}
+}`
+	nc, path := newRestConfigChannel(t, fixture)
+
+	document := getConfigDocument(t, nc)
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := providerHeaders(t, diskConfigTree(t, path), "gw")
+	want := map[string]string{
+		"Authorization":      "Bearer sk-header-secret",
+		"x-opencode-session": "{{session}}",
+		"X-Gateway-Token":    "{{ENV_LELE_REST_GW_TOKEN}}",
+	}
+	for name, value := range want {
+		if saved[name] != value {
+			t.Fatalf("header %q on disk = %v, want %q (masked round-trip destroyed it): %v", name, saved[name], value, saved)
+		}
+	}
+}
+
+func TestPutConfig_HeaderReplacementWins(t *testing.T) {
+	nc, path := newRestConfigChannel(t, restConfigHeadersFixture)
+
+	document := getConfigDocument(t, nc)
+	headers := providerHeaders(t, document, "gw")
+	headers["Authorization"] = "Bearer rotated"
+	headers["X-New"] = "fresh"
+	delete(headers, "X-Trace")
+
+	w := putConfigDocument(t, nc, document)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /config status = %d: %s", w.Code, w.Body.String())
+	}
+
+	saved := providerHeaders(t, diskConfigTree(t, path), "gw")
+	if saved["Authorization"] != "Bearer rotated" {
+		t.Fatalf("Authorization = %v, want the replacement", saved["Authorization"])
+	}
+	if saved["X-New"] != "fresh" {
+		t.Fatalf("X-New = %v, want the added header", saved["X-New"])
+	}
+	if _, ok := saved["X-Trace"]; ok {
+		t.Fatalf("X-Trace came back after the client removed it: %v", saved)
+	}
+	if saved["X-Api-Key"] != "sk-header-2" {
+		t.Fatalf("X-Api-Key = %v, want the stored value restored", saved["X-Api-Key"])
 	}
 }
