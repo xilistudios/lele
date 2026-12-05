@@ -18,6 +18,7 @@ func migrateStorageCmd() {
 	args := os.Args[2:]
 	dryRun := false
 	rollback := false
+	assumeYes := false
 
 	for _, arg := range args {
 		switch arg {
@@ -25,6 +26,8 @@ func migrateStorageCmd() {
 			dryRun = true
 		case "--rollback":
 			rollback = true
+		case "--yes", "-y":
+			assumeYes = true
 		case "--help", "-h":
 			migrateStorageHelp()
 			return
@@ -39,7 +42,7 @@ func migrateStorageCmd() {
 
 	var err error
 	if rollback {
-		err = migrateStorageRollback(leleDir)
+		err = migrateStorageRollback(leleDir, assumeYes)
 	} else {
 		err = migrateStorageForward(leleDir, dryRun)
 	}
@@ -56,13 +59,17 @@ func migrateStorageHelp() {
 	fmt.Println()
 	fmt.Println("Options:")
 	fmt.Println("  --dry-run    Show what would be migrated without writing to DB")
-	fmt.Println("  --rollback   Restore JSON files from backup and keep the DB aside")
+	fmt.Println("  --rollback   Restore JSON files from the backup and keep the SQLite store aside")
+	fmt.Println("               (as lele.db.before-rollback-<timestamp>; nothing is deleted)")
+	fmt.Println("  --yes, -y    Confirm the rollback of a store that holds data written since")
+	fmt.Println("               the migration (that data is not restored by the JSON backup)")
 	fmt.Println("  --help       Show this help")
 	fmt.Println()
 	fmt.Println("Examples:")
 	fmt.Println("  lele migrate-storage              Migrate all JSON data to SQLite")
 	fmt.Println("  lele migrate-storage --dry-run    Preview migration without changes")
-	fmt.Println("  lele migrate-storage --rollback   Restore from backup")
+	fmt.Println("  lele migrate-storage --rollback --yes")
+	fmt.Println("                                    Restore from backup, store kept aside")
 }
 
 type migrationFailures struct {
@@ -495,7 +502,7 @@ func uniqueBackupDir(leleDir, stamp string) string {
 	}
 }
 
-func migrateStorageRollback(leleDir string) error {
+func migrateStorageRollback(leleDir string, assumeYes bool) error {
 	backupDir, err := latestJSONBackup(leleDir)
 	if err != nil {
 		return err
@@ -503,6 +510,10 @@ func migrateStorageRollback(leleDir string) error {
 	if backupDir == "" {
 		return fmt.Errorf("no backup found in %s: there is nothing to restore, so %s was left untouched",
 			leleDir, storeFileName)
+	}
+
+	if err := confirmStoreDiscard(leleDir, assumeYes); err != nil {
+		return err
 	}
 
 	fmt.Printf("Restoring from: %s\n", backupDir)
@@ -581,6 +592,31 @@ func restoreJSONBackup(backupDir, leleDir string) (int, error) {
 }
 
 const storeFileName = "lele.db"
+
+func confirmStoreDiscard(leleDir string, assumeYes bool) error {
+	path := filepath.Join(leleDir, storeFileName)
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("checking %s: %w", path, err)
+	}
+	if info.Size() == 0 {
+		return nil
+	}
+
+	fmt.Printf("⚠ %s holds everything the gateway wrote since the migration — sessions, messages,\n", storeFileName)
+	fmt.Println("  cron jobs, goals, groups, credentials and channel state.")
+	fmt.Println("  The JSON backup restores the PRE-migration state only: that newer data will no")
+	fmt.Printf("  longer be visible. Nothing is destroyed — the file is kept as %s.before-rollback-<ts>.\n", storeFileName)
+
+	if !assumeYes {
+		return fmt.Errorf("refusing to roll back %s without confirmation: it holds data written since the migration, which the JSON backup does not restore; re-run with --yes to keep the store aside and restore the backup",
+			storeFileName)
+	}
+	return nil
+}
 
 func storeFileNames() []string {
 	return []string{storeFileName, storeFileName + "-wal", storeFileName + "-shm"}

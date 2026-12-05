@@ -143,7 +143,7 @@ func TestMigrateStorageRollbackRefusesToTouchAnythingWhenADestinationExists(t *t
 
 	var err error
 	out := captureOutput(func() {
-		err = migrateStorageRollback(leleDir)
+		err = migrateStorageRollback(leleDir, true)
 	})
 
 	if err == nil {
@@ -173,7 +173,7 @@ func TestMigrateStorageRollbackRestoresThenKeepsTheStoreAside(t *testing.T) {
 
 	var err error
 	out := captureOutput(func() {
-		err = migrateStorageRollback(leleDir)
+		err = migrateStorageRollback(leleDir, true)
 	})
 	if err != nil {
 		t.Fatalf("migrateStorageRollback: %v\n%s", err, out)
@@ -236,7 +236,7 @@ func TestMigrateStorageRollbackRefusesWhenTheBackupIsEmpty(t *testing.T) {
 
 	var err error
 	out := captureOutput(func() {
-		err = migrateStorageRollback(leleDir)
+		err = migrateStorageRollback(leleDir, true)
 	})
 	if err != nil {
 		t.Fatalf("first rollback: %v\n%s", err, out)
@@ -245,7 +245,7 @@ func TestMigrateStorageRollbackRefusesWhenTheBackupIsEmpty(t *testing.T) {
 	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sqlite after a week of use")
 
 	out = captureOutput(func() {
-		err = migrateStorageRollback(leleDir)
+		err = migrateStorageRollback(leleDir, true)
 	})
 	if err == nil {
 		t.Fatalf("a second rollback on the emptied backup restored nothing but reported success; the install would be left with neither JSON nor SQLite:\n%s", out)
@@ -270,6 +270,77 @@ func TestMigrateStorageRollbackRefusesWhenTheBackupIsEmpty(t *testing.T) {
 	}
 }
 
+func TestMigrateStorageRollbackWarnsAndRequiresConfirmationForANonEmptyStore(t *testing.T) {
+	leleDir := t.TempDir()
+	backup := writeRollbackFixture(t, leleDir)
+
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "sessions created after the migration")
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db-wal"), "wal")
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageRollback(leleDir, false)
+	})
+
+	if err == nil {
+		t.Fatalf("a rollback of a non-empty store went ahead without confirmation; the week of data written since the migration would disappear silently:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "--yes") {
+		t.Errorf("error %q should name the flag that confirms the rollback", err)
+	}
+	if !strings.Contains(out, "since the migration") {
+		t.Errorf("output should warn that data written since the migration is not restored, got:\n%s", out)
+	}
+	if strings.Contains(out, "Rollback complete") {
+		t.Errorf("an unconfirmed rollback must not print the success banner, got:\n%s", out)
+	}
+
+	mustExist(t, filepath.Join(leleDir, "lele.db"))
+	mustExist(t, filepath.Join(leleDir, "lele.db-wal"))
+	mustNotExist(t, filepath.Join(leleDir, "sessions"))
+	mustNotExist(t, filepath.Join(leleDir, "auth.json"))
+	mustExist(t, filepath.Join(backup, "sessions", "s1.json"))
+	if kept := rollbackStoreCopies(t, leleDir); len(kept) != 0 {
+		t.Errorf("an unconfirmed rollback must not move the store aside, kept copies: %v", kept)
+	}
+
+	out = captureOutput(func() {
+		err = migrateStorageRollback(leleDir, true)
+	})
+	if err != nil {
+		t.Fatalf("confirmed rollback: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "since the migration") {
+		t.Errorf("the warning must be printed even when the rollback is confirmed, got:\n%s", out)
+	}
+	if !strings.Contains(out, "Rollback complete") {
+		t.Errorf("a confirmed rollback should report completion, got:\n%s", out)
+	}
+	mustExist(t, filepath.Join(leleDir, "sessions", "s1.json"))
+	if got := rollbackStoreCopies(t, leleDir)["lele.db"]; got != "sessions created after the migration" {
+		t.Errorf("the post-migration store was not kept aside (got %q)", got)
+	}
+}
+
+func TestMigrateStorageRollbackOfAnEmptyStoreNeedsNoConfirmation(t *testing.T) {
+	leleDir := t.TempDir()
+	writeRollbackFixture(t, leleDir)
+
+	mustWriteFile(t, filepath.Join(leleDir, "lele.db"), "")
+
+	var err error
+	out := captureOutput(func() {
+		err = migrateStorageRollback(leleDir, false)
+	})
+	if err != nil {
+		t.Fatalf("rollback of an empty store should not ask for confirmation: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "since the migration") {
+		t.Errorf("an empty store carries nothing to warn about, got:\n%s", out)
+	}
+	mustExist(t, filepath.Join(leleDir, "sessions", "s1.json"))
+}
+
 func readFileString(t *testing.T, path string) string {
 	t.Helper()
 
@@ -286,7 +357,7 @@ func TestMigrateStorageRollbackWithoutBackupFailsWithoutTouchingTheStore(t *test
 
 	var err error
 	out := captureOutput(func() {
-		err = migrateStorageRollback(leleDir)
+		err = migrateStorageRollback(leleDir, false)
 	})
 	if err == nil {
 		t.Fatal("a rollback without any backup has nothing to restore and must not report success")
