@@ -419,3 +419,51 @@ describe('SettingsPage — unsaved draft leaving guard', () => {
     expect(cleanUnload.defaultPrevented).toBe(false)
   }, 30_000)
 })
+const modalBackdrop = (container: HTMLElement) =>
+  container.querySelector('div[aria-hidden="true"].absolute.inset-0') as HTMLElement | null
+
+async function expectStaysAfter(
+  view: ReturnType<typeof renderLayout>,
+  dismiss: (container: HTMLElement) => void,
+) {
+  await makeDirty(view)
+
+  navigateTo('/chat')
+  await waitForState(() => expect(view.getByTestId('settings-leave-stay')).not.toBeNull())
+
+  act(() => dismiss(view.container))
+
+  await waitForState(() => expect(view.queryByTestId('settings-leave-stay')).toBeNull())
+  expect(view.getByTestId('location').textContent).toBe('/settings/general')
+  expect(view.getByTestId('probe-tab').textContent).toContain('"isDirty":true')
+}
+
+describe('SettingsPage — dismissing the leave modal keeps the draft', () => {
+  test('Escape keeps the draft and stays on the page', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+
+    await expectStaysAfter(view, () => {
+      fireEvent.keyDown(document, { key: 'Escape' })
+    })
+  }, 30_000)
+
+  test('a click on the backdrop keeps the draft and stays on the page', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+
+    await expectStaysAfter(view, (container) => {
+      const backdrop = modalBackdrop(container)
+      if (!backdrop) throw new Error('modal backdrop not rendered')
+      fireEvent.click(backdrop)
+    })
+  }, 30_000)
+
+  test('the close button keeps the draft and stays on the page', async () => {
+    const view = renderLayout('/settings/general', { config: 0 })
+
+    await expectStaysAfter(view, (container) => {
+      const closeButton = container.querySelector('dialog button[aria-label]')
+      if (!closeButton) throw new Error('modal close button not rendered')
+      fireEvent.click(closeButton)
+    })
+  }, 30_000)
+})

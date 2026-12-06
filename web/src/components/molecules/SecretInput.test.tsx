@@ -130,3 +130,26 @@ describe('SecretInput', () => {
     expect(container.textContent).toContain(i18n.t('settings.emptySecretDescription'))
   })
 })
+describe('SecretInput — a secret the document does not carry', () => {
+  const renderWithoutSecret = () => {
+    const onChange = mock((_value: SecretValue) => {})
+    const utils = render(<SecretInput id="secret" onChange={onChange} />)
+    return { ...utils, onChange }
+  }
+
+  test('renders as an empty secret instead of throwing on a missing value', () => {
+    const { container } = renderWithoutSecret()
+
+    expect(container.textContent).toContain(i18n.t('settings.emptySecretDescription'))
+    expect(container.textContent).not.toContain(STORED_LABEL)
+  })
+
+  test('editing a missing secret writes a fresh value', () => {
+    const { getByRole, onChange } = renderWithoutSecret()
+
+    fireEvent.click(getByRole('button', { name: i18n.t('settings.literalValue') }))
+
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange.mock.calls[0][0].mode).toBe('literal')
+  })
+})

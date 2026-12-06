@@ -331,3 +331,48 @@ describe('AgentFilesPage — unsaved file drafts survive navigation or are confi
     expect(utils.container.textContent).not.toContain(tr('agentFiles.unsavedChanges'))
   })
 })
+async function expectAgentFilesStay(
+  utils: ReturnType<typeof renderPage>,
+  dismiss: (container: HTMLElement) => void,
+) {
+  const editor = await waitForEditor(utils, 'agents instructions')
+  fireEvent.change(editor, { target: { value: 'agents instructions edited' } })
+  await waitFor(() => expect(utils.buttonByText(tr('agentFiles.discard'))).toBeDefined())
+
+  fireEvent.click(utils.chatLink())
+  await waitFor(() =>
+    expect(utils.container.textContent).toContain(tr('agentFiles.discardChangesTitle')),
+  )
+
+  act(() => dismiss(utils.container))
+
+  await waitFor(() =>
+    expect(utils.container.textContent).not.toContain(tr('agentFiles.discardChangesTitle')),
+  )
+  expect(utils.path()).toBe('/settings/agent/coder/AGENTS.md')
+  expect(utils.container.querySelector('[data-testid="chat-page"]')).toBeNull()
+  expect(utils.editor()?.value).toBe('agents instructions edited')
+}
+
+const agentFilesBackdrop = (container: HTMLElement) =>
+  container.querySelector('div[aria-hidden="true"].absolute.inset-0') as HTMLElement | null
+
+describe('AgentFilesPage — dismissing the leave modal keeps the draft', () => {
+  test('Escape keeps the draft and stays on the page', async () => {
+    const utils = renderPage()
+
+    await expectAgentFilesStay(utils, () => {
+      fireEvent.keyDown(document, { key: 'Escape' })
+    })
+  })
+
+  test('a click on the backdrop keeps the draft and stays on the page', async () => {
+    const utils = renderPage()
+
+    await expectAgentFilesStay(utils, (container) => {
+      const backdrop = agentFilesBackdrop(container)
+      if (!backdrop) throw new Error('modal backdrop not rendered')
+      fireEvent.click(backdrop)
+    })
+  })
+})
