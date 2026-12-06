@@ -159,14 +159,14 @@ function collect(
 
   const record = value as Record<string, unknown>
   const fields = shape.fields ?? {}
+  const childPath = (key: string) => (path ? `${path}.${key}` : key)
   for (const [key, child] of Object.entries(fields)) {
-    const childPath = path ? `${path}.${key}` : key
-    collect(record[key], child, childPath, entries, !Object.hasOwn(record, key))
+    collect(record[key], child, childPath(key), entries, !Object.hasOwn(record, key))
   }
   if (shape.values) {
-    for (const [key, child] of Object.entries(record)) {
-      if (key in fields) continue
-      collect(child, shape.values, path ? `${path}.${key}` : key, entries, false)
+    for (const key of Object.keys(record)) {
+      if (Object.hasOwn(fields, key)) continue
+      collect(record[key], shape.values, childPath(key), entries, false)
     }
   }
 }

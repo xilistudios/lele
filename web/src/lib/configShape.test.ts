@@ -416,6 +416,33 @@ describe('findConfigShapeErrors — the order the paths are reported in', () => 
     )
   })
 
+  test('the report follows the shape, not the key order of the document', () => {
+    const paths = findConfigShapeErrors({ logs: null, gateway: null }).map((error) => error.path)
+
+    expect(paths.slice(0, 2)).toEqual(['gateway', 'logs'])
+  })
+
+  test('a missing field of an element the document wrote outranks the blocks it omits', () => {
+    const paths = findConfigShapeErrors(
+      withSection({
+        bindings: [{ agent_id: 'coder' }],
+        channels: { telegram: { enabled: false } },
+      }),
+    ).map((error) => error.path)
+
+    expect(paths[0]).toBe('bindings[0].match')
+    expect(paths).toContain('channels.whatsapp')
+  })
+
+  test('a value whose name a plain object also inherits is validated', () => {
+    const parsed = JSON.parse('{"providers": {"constructor": null, "toString": 5}}')
+
+    expect(findConfigShapeErrors(parsed).slice(0, 2)).toEqual([
+      { path: 'providers.constructor', kind: 'object' },
+      { path: 'providers.toString', kind: 'object' },
+    ])
+  })
+
   test('the document order is kept inside the omitted sections', () => {
     const paths = findConfigShapeErrors({ agents: {}, channels: {} }).map((error) => error.path)
 

@@ -348,7 +348,7 @@ export function AdvancedSettings() {
           <div className="relative">
             {jsonError && (
               <div
-                data-testid="json-error"
+                role="alert"
                 className="mb-2 rounded border border-state-error bg-state-error/10 p-3"
               >
                 <div className="flex items-start gap-2">

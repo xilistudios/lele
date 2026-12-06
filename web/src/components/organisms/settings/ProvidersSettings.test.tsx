@@ -57,19 +57,25 @@ function renderProviders(providers: unknown) {
 
 describe('ProvidersSettings — provider entries the server serves with a secret', () => {
   test('renders a provider entry that carries no api_key', () => {
-    const { container } = renderProviders({ openai: { type: 'openai', api_base: '' } })
+    const { container, getByLabelText } = renderProviders({
+      openai: { type: 'openai', api_base: '' },
+    })
 
     expect(container.textContent).toContain(tr('settings.sections.namedProviders'))
-    expect(container.querySelector('#providers\\.openai\\.type')).not.toBeNull()
+    expect((getByLabelText(tr('settings.fields.providerType')) as HTMLInputElement).value).toBe(
+      'openai',
+    )
     expect(container.textContent).not.toContain(tr('settings.noProviders'))
   })
 
   test('renders a provider entry whose api_key is null', () => {
-    const { container } = renderProviders({
+    const { container, getByLabelText } = renderProviders({
       openai: { type: 'openai', api_base: '', api_key: null },
     })
 
-    expect(container.querySelector('#providers\\.openai\\.type')).not.toBeNull()
+    expect((getByLabelText(tr('settings.fields.providerType')) as HTMLInputElement).value).toBe(
+      'openai',
+    )
     expect(container.textContent).toContain(tr('settings.emptySecretDescription'))
   })
 })

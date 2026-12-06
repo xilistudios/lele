@@ -1,6 +1,6 @@
 import '../../../test/setup'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { SettingsProvider, useSettings } from '../../../contexts/SettingsContext'
@@ -296,12 +296,15 @@ describe('AdvancedSettings — every pasted shape the tabs cannot render is reje
   })
 })
 const errorBanner = (container: HTMLElement) =>
-  container.querySelector('[data-testid="json-error"]') as HTMLElement | null
+  within(container).queryByRole('alert') as HTMLElement | null
 
-const errorMessages = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll('[data-testid="json-error"] li')).map(
-    (item) => item.textContent ?? '',
-  )
+const errorMessages = (container: HTMLElement) => {
+  const banner = errorBanner(container)
+  if (!banner) return []
+  return within(banner)
+    .queryAllByRole('listitem')
+    .map((item) => item.textContent ?? '')
+}
 
 describe('AdvancedSettings — the structure error is visible without scrolling', () => {
   test('the banner renders above the editor, not below the tall textarea', async () => {
@@ -312,10 +315,9 @@ describe('AdvancedSettings — the structure error is visible without scrolling'
     await waitFor(() => expect(shapeErrorShown(container)).toBe(true))
     expect(errorBanner(container)).not.toBeNull()
 
-    const order = Array.from(
-      container.querySelectorAll('[data-testid="json-error"], textarea'),
-    ).map((element) => element.tagName)
-    expect(order).toEqual(['DIV', 'TEXTAREA'])
+    const banner = errorBanner(container)
+    if (!banner) throw new Error('structure error banner not rendered')
+    expect(banner.compareDocumentPosition(textarea)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 })
 

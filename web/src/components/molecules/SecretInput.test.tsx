@@ -145,15 +145,9 @@ describe('SecretInput — a secret the document does not carry', () => {
   })
 
   test('editing a missing secret writes a fresh value', () => {
-    const { container, onChange } = renderWithoutSecret()
+    const { getByRole, onChange } = renderWithoutSecret()
 
-    const literalButton = Array.from(container.querySelectorAll('button')).find(
-      (button) => button.textContent === i18n.t('settings.literalValue'),
-    )
-    expect(literalButton).not.toBeUndefined()
-    if (!literalButton) return
-
-    fireEvent.click(literalButton)
+    fireEvent.click(getByRole('button', { name: i18n.t('settings.literalValue') }))
 
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange.mock.calls[0][0].mode).toBe('literal')
