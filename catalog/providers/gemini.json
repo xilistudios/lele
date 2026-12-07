@@ -157,20 +157,6 @@
       "tool_call": true
     },
     {
-      "id": "gemini-4-argon",
-      "name": "Gemini 4 Argon",
-      "context_window": 1048576,
-      "max_output": 32768,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "gemini-4-carbon",
       "name": "Gemini 4 Carbon",
       "context_window": 1048576,
@@ -311,14 +297,14 @@
     {
       "id": "lyria-3-clip-preview",
       "name": "Lyria 3 Clip Preview",
-      "context_window": 1048576,
+      "context_window": 131072,
       "max_output": 65536,
       "vision": true
     },
     {
       "id": "lyria-3-pro-preview",
       "name": "Lyria 3 Pro Preview",
-      "context_window": 1048576,
+      "context_window": 131072,
       "max_output": 65536,
       "vision": true
     }

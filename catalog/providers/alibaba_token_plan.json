@@ -5,20 +5,6 @@
   "api_base": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
   "models": [
     {
-      "id": "kimi-k2.5",
-      "name": "Kimi K2.5",
-      "context_window": 262144,
-      "max_output": 98304,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "kimi-k2.6",
       "name": "Kimi K2.6",
       "context_window": 262144,
@@ -36,7 +22,7 @@
       "id": "kimi-k2.7-code",
       "name": "Kimi K2.7 Code",
       "context_window": 262144,
-      "max_output": 262144,
+      "max_output": 16384,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -128,19 +114,6 @@
       "tool_call": true
     },
     {
-      "id": "MiniMax-M2.5",
-      "name": "MiniMax-M2.5",
-      "context_window": 196608,
-      "max_output": 32768,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "deepseek-v4.1-flash",
       "name": "DeepSeek V4.1 Flash",
       "context_window": 1000000,
@@ -167,11 +140,38 @@
       "tool_call": true
     },
     {
+      "id": "glm-5.4",
+      "name": "GLM-5.4",
+      "context_window": 1048576,
+      "max_output": 131072,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "qwen4-max",
+      "name": "Qwen4 Max",
+      "context_window": 1000000,
+      "max_output": 262144,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "deepseek-v4-flash-0731",
       "name": "DeepSeek V4 Flash 0731",
       "context_window": 1000000,
       "max_output": 384000,
       "thinking_levels": [
+        "low",
         "high"
       ],
       "reasoning": true,
@@ -194,19 +194,7 @@
       "context_window": 1000000,
       "max_output": 384000,
       "thinking_levels": [
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "glm-5",
-      "name": "GLM-5",
-      "context_window": 202752,
-      "max_output": 16384,
-      "thinking_levels": [
         "low",
-        "medium",
         "high"
       ],
       "reasoning": true,
@@ -251,22 +239,26 @@
     {
       "id": "qwen-image-2.0",
       "name": "Qwen Image 2.0",
-      "context_window": 8192
+      "context_window": 8192,
+      "vision": true
     },
     {
       "id": "qwen-image-2.0-pro",
       "name": "Qwen Image 2.0 Pro",
-      "context_window": 8192
+      "context_window": 8192,
+      "vision": true
     },
     {
       "id": "wan2.7-image",
       "name": "Wan2.7 Image",
-      "context_window": 8192
+      "context_window": 8192,
+      "vision": true
     },
     {
       "id": "wan2.7-image-pro",
       "name": "Wan2.7 Image Pro",
-      "context_window": 8192
+      "context_window": 8192,
+      "vision": true
     },
     {
       "id": "happyhorse-1.1-i2v",

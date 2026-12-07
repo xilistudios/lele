@@ -33,30 +33,6 @@
       "tool_call": true
     },
     {
-      "id": "mistral-large-2512",
-      "name": "Mistral Large 3",
-      "context_window": 262144,
-      "max_output": 262144,
-      "vision": true,
-      "tool_call": true
-    },
-    {
-      "id": "codestral-2508",
-      "name": "Codestral 25.08",
-      "context_window": 256000,
-      "max_output": 8192,
-      "vision": true,
-      "tool_call": true
-    },
-    {
-      "id": "codestral-latest",
-      "name": "Codestral (latest)",
-      "context_window": 256000,
-      "max_output": 4096,
-      "vision": true,
-      "tool_call": true
-    },
-    {
       "id": "deepseek-v4-1-flash-1017",
       "name": "DeepSeek V4.1 Flash 1017",
       "context_window": 1048576,
@@ -64,30 +40,6 @@
       "vision": true,
       "thinking_levels": [
         "low",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "mistral-medium-2604",
-      "name": "Mistral Medium 3.5",
-      "context_window": 262144,
-      "max_output": 262144,
-      "vision": true,
-      "thinking_levels": [
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "mistral-medium-latest",
-      "name": "Mistral Medium (latest)",
-      "context_window": 262144,
-      "max_output": 262144,
-      "vision": true,
-      "thinking_levels": [
         "high"
       ],
       "reasoning": true,
@@ -122,6 +74,19 @@
       "name": "GLM-5.3-Flash",
       "context_window": 1048576,
       "max_output": 131072,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "zai-glm-5-4",
+      "name": "GLM-5.4",
+      "context_window": 1048576,
+      "max_output": 128000,
       "vision": true,
       "thinking_levels": [
         "low",

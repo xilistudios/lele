@@ -17,20 +17,6 @@
       "reasoning": true
     },
     {
-      "id": "moonshotai/kimi-k2.5",
-      "name": "Kimi K2.5",
-      "context_window": 262144,
-      "max_output": 262144,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "moonshotai/kimi-k2.6",
       "name": "Kimi K2.6",
       "context_window": 262144,
@@ -49,20 +35,6 @@
       "name": "Kimi K2.7 Code",
       "context_window": 262144,
       "max_output": 262144,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "qwen/qwen3-omni-30b-a3b-thinking",
-      "name": "Qwen3 Omni 30B A3B Thinking",
-      "context_window": 65536,
-      "max_output": 16384,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -143,20 +115,6 @@
       "tool_call": true
     },
     {
-      "id": "qwen/qwen3.6-27b",
-      "name": "Qwen3.6 27B",
-      "context_window": 262144,
-      "max_output": 65536,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "qwen/qwen3.6-35b-a3b",
       "name": "Qwen3.6 35B-A3B",
       "context_window": 262144,
@@ -210,20 +168,6 @@
       "tool_call": true
     },
     {
-      "id": "zai-org/glm-4.6v",
-      "name": "GLM-4.6V",
-      "context_window": 131072,
-      "max_output": 32768,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "deepseek/deepseek-r1-0528",
       "name": "DeepSeek R1 0528",
       "context_window": 163840,
@@ -241,20 +185,6 @@
       "name": "DeepSeek R1 (Turbo)",
       "context_window": 64000,
       "max_output": 16000,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "zai-org/glm-4.5v",
-      "name": "GLM-4.5V",
-      "context_window": 65536,
-      "max_output": 16384,
-      "vision": true,
       "thinking_levels": [
         "low",
         "medium",
@@ -403,19 +333,6 @@
       "tool_call": true
     },
     {
-      "id": "minimaxai/minimax-m1-80k",
-      "name": "MiniMax M1 80K",
-      "context_window": 1000000,
-      "max_output": 40000,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "moonshotai/kimi-k2-0905",
       "name": "Kimi K2 Instruct 0905",
       "context_window": 262144,
@@ -428,20 +345,6 @@
       "context_window": 131072,
       "max_output": 98304,
       "tool_call": true
-    },
-    {
-      "id": "meta-llama/llama-3.3-70b-instruct",
-      "name": "Llama-3.3-70B-Instruct",
-      "context_window": 12288,
-      "max_output": 12288,
-      "tool_call": true
-    },
-    {
-      "id": "meta-llama/llama-4-maverick-17b-128e-instruct-fp8",
-      "name": "Llama 4 Maverick 17B Instruct",
-      "context_window": 1048576,
-      "max_output": 8192,
-      "vision": true
     },
     {
       "id": "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -477,10 +380,10 @@
       "tool_call": true
     },
     {
-      "id": "google/gemma-4-26b-a4b-it",
-      "name": "Gemma 4 26B A4B IT",
+      "id": "inclusionai/ling-3.0-flash-vl",
+      "name": "Ling 3.0 Flash VL",
       "context_window": 262144,
-      "max_output": 131072,
+      "max_output": 32768,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -491,10 +394,117 @@
       "tool_call": true
     },
     {
-      "id": "google/gemma-4-31b-it",
-      "name": "Gemma 4 31B IT",
-      "context_window": 262144,
+      "id": "moonshotai/kimi-k3",
+      "name": "Kimi K3",
+      "context_window": 1048576,
+      "max_output": 1048576,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "moonshotai/kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro",
+      "context_window": 1048576,
+      "max_output": 1048576,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "moonshotai/kimi-k3.1-pro-highspeed",
+      "name": "Kimi K3.1 Pro Highspeed",
+      "context_window": 1048576,
+      "max_output": 1048576,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "context_window": 1000000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "qwen/qwen4-max",
+      "name": "Qwen4 Max",
+      "context_window": 1000000,
       "max_output": 131072,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "stepfun/step-3.7-flash",
+      "name": "Step 3.7 Flash",
+      "context_window": 262144,
+      "max_output": 256000,
       "vision": true,
       "thinking_levels": [
         "low",

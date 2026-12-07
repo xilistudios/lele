@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-11-25T21:42:01Z",
+  "updated_at": "2026-12-07T19:10:06Z",
   "source": "models.dev",
   "providers": {
     "alibaba": {
@@ -17,7 +17,7 @@
       "type": "openai",
       "api_base": "https://coding-intl.dashscope.aliyuncs.com/v1",
       "file": "providers/alibaba_coding_plan.json",
-      "model_count": 6
+      "model_count": 2
     },
     "alibaba_token_plan": {
       "id": "alibaba_token_plan",
@@ -25,7 +25,7 @@
       "type": "openai",
       "api_base": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
       "file": "providers/alibaba_token_plan.json",
-      "model_count": 26
+      "model_count": 25
     },
     "alibaba_token_plan_cn": {
       "id": "alibaba_token_plan_cn",
@@ -33,7 +33,7 @@
       "type": "openai",
       "api_base": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
       "file": "providers/alibaba_token_plan_cn.json",
-      "model_count": 26
+      "model_count": 25
     },
     "anthropic": {
       "id": "anthropic",
@@ -41,7 +41,7 @@
       "type": "anthropic",
       "api_base": "https://api.anthropic.com/v1",
       "file": "providers/anthropic.json",
-      "model_count": 16
+      "model_count": 14
     },
     "arcee": {
       "id": "arcee",
@@ -81,7 +81,7 @@
       "type": "openai",
       "api_base": "https://llm.chutes.ai/v1",
       "file": "providers/chutes.json",
-      "model_count": 20
+      "model_count": 28
     },
     "deepseek": {
       "id": "deepseek",
@@ -105,7 +105,7 @@
       "type": "openai",
       "api_base": "https://generativelanguage.googleapis.com/v1beta",
       "file": "providers/gemini.json",
-      "model_count": 25
+      "model_count": 24
     },
     "github_copilot": {
       "id": "github_copilot",
@@ -161,7 +161,7 @@
       "type": "anthropic",
       "api_base": "https://api.minimax.io/anthropic/v1",
       "file": "providers/minimax.json",
-      "model_count": 2
+      "model_count": 3
     },
     "minimax_cn": {
       "id": "minimax_cn",
@@ -169,7 +169,7 @@
       "type": "anthropic",
       "api_base": "https://api.minimaxi.com/anthropic/v1",
       "file": "providers/minimax_cn.json",
-      "model_count": 2
+      "model_count": 3
     },
     "mistral": {
       "id": "mistral",
@@ -177,7 +177,7 @@
       "type": "openai",
       "api_base": "https://api.mistral.ai/v1",
       "file": "providers/mistral.json",
-      "model_count": 21
+      "model_count": 17
     },
     "modelark": {
       "id": "modelark",
@@ -193,7 +193,7 @@
       "type": "openai",
       "api_base": "https://api.moonshot.cn/v1",
       "file": "providers/moonshot.json",
-      "model_count": 6
+      "model_count": 3
     },
     "nanogpt": {
       "id": "nanogpt",
@@ -225,7 +225,7 @@
       "type": "openai",
       "api_base": "https://integrate.api.nvidia.com/v1",
       "file": "providers/nvidia.json",
-      "model_count": 37
+      "model_count": 31
     },
     "ollama": {
       "id": "ollama",
@@ -241,7 +241,7 @@
       "type": "openai",
       "api_base": "https://ollama.com/v1",
       "file": "providers/ollama_cloud.json",
-      "model_count": 28
+      "model_count": 30
     },
     "openai": {
       "id": "openai",
@@ -249,7 +249,7 @@
       "type": "openai",
       "api_base": "https://api.openai.com/v1",
       "file": "providers/openai.json",
-      "model_count": 24
+      "model_count": 25
     },
     "opencode": {
       "id": "opencode",
@@ -281,7 +281,7 @@
       "type": "openai",
       "api_base": "https://api.perplexity.ai/v1",
       "file": "providers/perplexity.json",
-      "model_count": 36
+      "model_count": 48
     },
     "qwen_portal": {
       "id": "qwen_portal",
@@ -313,7 +313,7 @@
       "type": "openai",
       "api_base": "https://api.stepfun.ai/step_plan/v1",
       "file": "providers/stepfun.json",
-      "model_count": 4
+      "model_count": 5
     },
     "tencent_tokenhub": {
       "id": "tencent_tokenhub",
@@ -321,7 +321,7 @@
       "type": "openai",
       "api_base": "https://tokenhub.tencentmaas.com/v1",
       "file": "providers/tencent_tokenhub.json",
-      "model_count": 4
+      "model_count": 31
     },
     "together": {
       "id": "together",
@@ -329,7 +329,7 @@
       "type": "openai",
       "api_base": "https://api.together.xyz/v1",
       "file": "providers/together.json",
-      "model_count": 22
+      "model_count": 23
     },
     "vercel": {
       "id": "vercel",
@@ -369,7 +369,7 @@
       "type": "openai",
       "api_base": "https://api.z.ai/api/paas/v4",
       "file": "providers/zai.json",
-      "model_count": 18
+      "model_count": 21
     },
     "zai_coding_plan": {
       "id": "zai_coding_plan",
@@ -377,7 +377,7 @@
       "type": "openai",
       "api_base": "https://api.z.ai/api/coding/paas/v4",
       "file": "providers/zai_coding_plan.json",
-      "model_count": 4
+      "model_count": 3
     },
     "zhipu": {
       "id": "zhipu",
@@ -385,7 +385,7 @@
       "type": "openai",
       "api_base": "https://open.bigmodel.cn/api/paas/v4",
       "file": "providers/zhipu.json",
-      "model_count": 17
+      "model_count": 19
     }
   }
 }
