@@ -103,6 +103,19 @@
       "tool_call": true
     },
     {
+      "id": "orcarouter/Qwen3.8-27B-Uncensored-TEE",
+      "name": "Qwen3.8 27B Uncensored TEE",
+      "context_window": 262144,
+      "max_output": 65536,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "deepseek-ai/DeepSeek-V3.2-TEE",
       "name": "DeepSeek V3.2 TEE",
       "context_window": 131072,
@@ -129,6 +142,19 @@
       "tool_call": true
     },
     {
+      "id": "Qwen/Qwen4-35B-A3B-TEE",
+      "name": "Qwen4 35B A3B TEE",
+      "context_window": 1048576,
+      "max_output": 65536,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "Qwen/Qwen4-Max",
       "name": "Qwen4 Max",
       "context_window": 1000000,
@@ -143,10 +169,50 @@
       "tool_call": true
     },
     {
+      "id": "coder3101/gemma-4-31B-it-heretic-TEE",
+      "name": "Gemma 4 31B IT Heretic TEE",
+      "context_window": 131072,
+      "max_output": 65536,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+      "name": "DeepSeek V4.1 Flash 1017 UNCENSORED TEE",
+      "context_window": 1048576,
+      "max_output": 393216,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
       "name": "DeepSeek V4.1 Flash 1017",
       "context_window": 1000000,
       "max_output": 393216,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "google/gemma-4-26B-A4B-it-TEE",
+      "name": "Gemma 4 26B A4B IT TEE",
+      "context_window": 262144,
+      "max_output": 65536,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -185,14 +251,39 @@
       "tool_call": true
     },
     {
-      "id": "tencent/Hy4",
-      "name": "Hy4",
-      "context_window": 1048576,
+      "id": "thinkingmachines/Inkling-2-Mini-TEE",
+      "name": "Inkling 2 Mini TEE",
+      "context_window": 262144,
       "max_output": 65536,
       "vision": true,
       "thinking_levels": [
         "low",
         "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "Amazon-FMR/Ergo-TEE",
+      "name": "Ergo TEE",
+      "context_window": 1048576,
+      "max_output": 131072,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+      "name": "GLM 5.3 Flash UNCENSORED TEE",
+      "context_window": 1048576,
+      "max_output": 131072,
+      "thinking_levels": [
+        "low",
         "high"
       ],
       "reasoning": true,
@@ -218,7 +309,6 @@
       "max_output": 393216,
       "thinking_levels": [
         "low",
-        "medium",
         "high"
       ],
       "reasoning": true,
@@ -253,6 +343,19 @@
     {
       "id": "zai-org/GLM-5.2-TEE",
       "name": "GLM 5.2 TEE",
+      "context_window": 1048576,
+      "max_output": 65535,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "zai-org/GLM-5.2-W4AFP8-TEE",
+      "name": "GLM 5.2 W4AFP8 TEE",
       "context_window": 1048576,
       "max_output": 65535,
       "thinking_levels": [

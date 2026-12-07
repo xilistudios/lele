@@ -33,60 +33,6 @@
       "tool_call": true
     },
     {
-      "id": "openai/gpt-5",
-      "name": "GPT-5",
-      "context_window": 400000,
-      "max_output": 128000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "openai/gpt-5-mini",
-      "name": "GPT-5 Mini",
-      "context_window": 400000,
-      "max_output": 128000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "openai/gpt-5-nano",
-      "name": "GPT-5 Nano",
-      "context_window": 400000,
-      "max_output": 128000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "openai/gpt-5-pro",
-      "name": "GPT-5 Pro",
-      "context_window": 400000,
-      "max_output": 128000,
-      "vision": true,
-      "thinking_levels": [
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "openai/gpt-5.1",
       "name": "GPT-5.1",
       "context_window": 400000,
@@ -465,7 +411,7 @@
       "id": "x-ai/grok-4.3",
       "name": "Grok 4.3",
       "context_window": 1000000,
-      "max_output": 900000,
+      "max_output": 30000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -479,7 +425,7 @@
       "id": "x-ai/grok-4.5",
       "name": "Grok 4.5",
       "context_window": 500000,
-      "max_output": 450000,
+      "max_output": 500000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -493,7 +439,7 @@
       "id": "x-ai/grok-4.6",
       "name": "Grok 4.6",
       "context_window": 500000,
-      "max_output": 450000,
+      "max_output": 500000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -507,7 +453,7 @@
       "id": "x-ai/grok-4.7",
       "name": "Grok 4.7",
       "context_window": 500000,
-      "max_output": 450000,
+      "max_output": 500000,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -521,7 +467,7 @@
       "id": "moonshotai/kimi-k2.5",
       "name": "Kimi K2.5",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 262144,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -535,7 +481,7 @@
       "id": "moonshotai/kimi-k2.6",
       "name": "Kimi K2.6",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 262144,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -549,7 +495,45 @@
       "id": "moonshotai/kimi-k2.7-code",
       "name": "Kimi K2.7 Code",
       "context_window": 262144,
-      "max_output": 235929,
+      "max_output": 262144,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-4.1",
+      "name": "GPT-4.1",
+      "context_window": 1047576,
+      "max_output": 32768,
+      "vision": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-4.1-mini",
+      "name": "GPT-4.1 mini",
+      "context_window": 1047576,
+      "max_output": 32768,
+      "vision": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-4.1-nano",
+      "name": "GPT-4.1 nano",
+      "context_window": 1047576,
+      "max_output": 32768,
+      "vision": true,
+      "tool_call": true
+    },
+    {
+      "id": "qwen/qwen3.5-122b-a10b",
+      "name": "Qwen3.5 122B-A10B",
+      "context_window": 262144,
+      "max_output": 65536,
       "vision": true,
       "thinking_levels": [
         "low",

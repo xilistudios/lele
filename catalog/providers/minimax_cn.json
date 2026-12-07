@@ -31,6 +31,20 @@
       ],
       "reasoning": true,
       "tool_call": true
+    },
+    {
+      "id": "MiniMax-M4",
+      "name": "MiniMax-M4",
+      "context_window": 1000000,
+      "max_output": 262144,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
     }
   ]
 }
