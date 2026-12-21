@@ -61,36 +61,8 @@
       "tool_call": true
     },
     {
-      "id": "openai/gpt-5-fast",
-      "name": "GPT-5 (Fast)",
-      "context_window": 400000,
-      "max_output": 128000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "openai/gpt-5-mini",
       "name": "GPT-5 Mini",
-      "context_window": 400000,
-      "max_output": 128000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "openai/gpt-5-mini-fast",
-      "name": "GPT-5 mini (Fast)",
       "context_window": 400000,
       "max_output": 128000,
       "vision": true,
@@ -111,18 +83,6 @@
       "thinking_levels": [
         "low",
         "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "openai/gpt-5-pro",
-      "name": "GPT-5 pro",
-      "context_window": 400000,
-      "max_output": 272000,
-      "vision": true,
-      "thinking_levels": [
         "high"
       ],
       "reasoning": true,
@@ -408,6 +368,48 @@
     {
       "id": "openai/gpt-5.6-luna",
       "name": "GPT 5.6 Luna",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-5.6-luna-fast",
+      "name": "GPT 5.6 Luna (Fast)",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-5.6-sol",
+      "name": "GPT 5.6 Sol",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "openai/gpt-5.6-sol-fast",
+      "name": "GPT 5.6 Sol (Fast)",
       "context_window": 1050000,
       "max_output": 128000,
       "vision": true,
