@@ -19,6 +19,18 @@
       "tool_call": true
     },
     {
+      "id": "gemini-2.5-flash-preview-tts",
+      "name": "Gemini 2.5 Flash Preview TTS",
+      "context_window": 8192,
+      "max_output": 16384
+    },
+    {
+      "id": "gemini-2.5-pro-preview-tts",
+      "name": "Gemini 2.5 Pro Preview TTS",
+      "context_window": 8192,
+      "max_output": 16384
+    },
+    {
       "id": "deep-research-max-preview-04-2026",
       "name": "Deep Research Max Preview (Apr-21-2026)",
       "context_window": 1048576,
@@ -61,12 +73,14 @@
       "tool_call": true
     },
     {
-      "id": "gemini-3.1-flash-lite-image",
-      "name": "Nano Banana 2 Lite",
-      "context_window": 65536,
-      "max_output": 4096,
+      "id": "gemini-3.1-flash-lite",
+      "name": "Gemini 3.1 Flash Lite",
+      "context_window": 1048576,
+      "max_output": 65536,
       "vision": true,
       "thinking_levels": [
+        "low",
+        "medium",
         "high"
       ],
       "reasoning": true,
@@ -157,20 +171,6 @@
       "tool_call": true
     },
     {
-      "id": "gemini-4-argon",
-      "name": "Gemini 4 Argon",
-      "context_window": 1048576,
-      "max_output": 32768,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "gemini-4-carbon",
       "name": "Gemini 4 Carbon",
       "context_window": 1048576,
@@ -241,6 +241,20 @@
       "tool_call": true
     },
     {
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
+      "context_window": 1048576,
+      "max_output": 65536,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "gemini-pro-latest",
       "name": "Gemini Pro Latest",
       "context_window": 1048576,
@@ -295,6 +309,17 @@
       "reasoning": true
     },
     {
+      "id": "gemini-3.1-flash-lite-image",
+      "name": "Nano Banana 2 Lite",
+      "context_window": 65536,
+      "max_output": 4096,
+      "vision": true,
+      "thinking_levels": [
+        "high"
+      ],
+      "reasoning": true
+    },
+    {
       "id": "gemini-3.5-live-translate-preview",
       "name": "Gemini 3.5 Live Translate Preview",
       "context_window": 16384,
@@ -311,16 +336,28 @@
     {
       "id": "lyria-3-clip-preview",
       "name": "Lyria 3 Clip Preview",
-      "context_window": 1048576,
+      "context_window": 131072,
       "max_output": 65536,
       "vision": true
     },
     {
       "id": "lyria-3-pro-preview",
       "name": "Lyria 3 Pro Preview",
-      "context_window": 1048576,
+      "context_window": 131072,
       "max_output": 65536,
       "vision": true
+    },
+    {
+      "id": "gemini-3.1-flash-tts-preview",
+      "name": "Gemini 3.1 Flash TTS Preview",
+      "context_window": 8192,
+      "max_output": 16384
+    },
+    {
+      "id": "gemini-embedding-001",
+      "name": "Gemini Embedding 001",
+      "context_window": 2048,
+      "max_output": 1
     }
   ]
 }

@@ -19,8 +19,8 @@
       "tool_call": true
     },
     {
-      "id": "step-5-preview",
-      "name": "Step 5 Preview",
+      "id": "step-5",
+      "name": "Step 5",
       "context_window": 1000000,
       "max_output": 65536,
       "vision": true,

@@ -19,55 +19,13 @@
       "tool_call": true
     },
     {
-      "id": "deepseek-ai/deepseek-v4.1-flash",
-      "name": "DeepSeek V4.1 Flash",
-      "context_window": 1000000,
-      "max_output": 384000,
+      "id": "moonshotai/kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro",
+      "context_window": 1048576,
+      "max_output": 65536,
       "vision": true,
       "thinking_levels": [
         "low",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "google/diffusiongemma-26b-a4b-it",
-      "name": "DiffusionGemma 26B A4B IT",
-      "context_window": 250000,
-      "max_output": 32768,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "google/gemma-4-31b-it",
-      "name": "Gemma-4-31B-IT",
-      "context_window": 256000,
-      "max_output": 16384,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "meta/muse-glimmer-30b",
-      "name": "Muse Glimmer 30B",
-      "context_window": 131072,
-      "max_output": 131072,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
         "high"
       ],
       "reasoning": true,
@@ -91,7 +49,20 @@
       "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
       "name": "Nemotron 3.5 Super VL 120B A12B",
       "context_window": 1048576,
-      "max_output": 8192,
+      "max_output": 131072,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "context_window": 1048576,
+      "max_output": 1048576,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -106,6 +77,20 @@
       "name": "Step 5 Preview",
       "context_window": 1048576,
       "max_output": 1048576,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "thinkingmachines/inkling-2-small",
+      "name": "Inkling 2 Small",
+      "context_window": 1048576,
+      "max_output": 131072,
       "vision": true,
       "thinking_levels": [
         "low",
@@ -141,10 +126,10 @@
       "tool_call": true
     },
     {
-      "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
-      "name": "Nemotron 3.5 Lightning 30B A3B",
-      "context_window": 262144,
-      "max_output": 262144,
+      "id": "nvidia/nemotron-3.5-bolt-e4b",
+      "name": "Nemotron 3.5 Bolt E4B",
+      "context_window": 65536,
+      "max_output": 65536,
       "thinking_levels": [
         "low",
         "medium",
@@ -154,10 +139,10 @@
       "tool_call": true
     },
     {
-      "id": "openai/gpt-oss-20b",
-      "name": "GPT OSS 20B",
-      "context_window": 131072,
-      "max_output": 131072,
+      "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "name": "Nemotron 3.5 Lightning 30B A3B",
+      "context_window": 1048576,
+      "max_output": 1048576,
       "thinking_levels": [
         "low",
         "medium",
@@ -180,108 +165,36 @@
       "tool_call": true
     },
     {
-      "id": "meta/llama-3.2-11b-vision-instruct",
-      "name": "Llama 3.2 11b Vision Instruct",
-      "context_window": 128000,
-      "max_output": 4096,
-      "vision": true,
-      "tool_call": true
-    },
-    {
-      "id": "meta/llama-3.2-90b-vision-instruct",
-      "name": "Llama-3.2-90B-Vision-Instruct",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true,
-      "tool_call": true
-    },
-    {
-      "id": "nvidia/nemotron-voicechat",
-      "name": "nemotron-voicechat",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true,
-      "tool_call": true
-    },
-    {
-      "id": "nvidia/nemotron-3.5-content-safety",
-      "name": "Nemotron 3.5 Content Safety",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true,
+      "id": "thinkingmachines/inkling-2-mini",
+      "name": "Inkling 2 Mini",
+      "context_window": 1048576,
+      "max_output": 65536,
       "thinking_levels": [
         "low",
         "medium",
         "high"
       ],
-      "reasoning": true
+      "reasoning": true,
+      "tool_call": true
     },
     {
-      "id": "google/google-paligemma",
-      "name": "paligemma",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true
-    },
-    {
-      "id": "meta/llama-guard-4-12b",
-      "name": "Llama Guard 4 12B",
-      "context_window": 163840,
-      "max_output": 16384,
-      "vision": true
-    },
-    {
-      "id": "nvidia/bevformer",
-      "name": "bevformer",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true
-    },
-    {
-      "id": "nvidia/llama-nemotron-embed-vl-1b-v2",
-      "name": "llama-nemotron-embed-vl-1b-v2",
-      "context_window": 8192,
-      "max_output": 2048,
-      "vision": true
-    },
-    {
-      "id": "nvidia/llama-nemotron-rerank-vl-1b-v2",
-      "name": "llama-nemotron-rerank-vl-1b-v2",
-      "context_window": 10240,
-      "max_output": 4096,
-      "vision": true
-    },
-    {
-      "id": "nvidia/sparsedrive",
-      "name": "sparsedrive",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true
-    },
-    {
-      "id": "nvidia/streampetr",
-      "name": "streampetr",
-      "context_window": 128000,
-      "max_output": 8192,
-      "vision": true
-    },
-    {
-      "id": "openai/whisper-large-v3",
-      "name": "Whisper Large v3",
-      "context_window": 448,
-      "max_output": 448,
+      "id": "nvidia/ising-calibration-1.5-31b",
+      "name": "Ising Calibration 1.5 31B",
+      "context_window": 131072,
+      "max_output": 32768,
       "vision": true
     },
     {
       "id": "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
       "name": "llama-3.1-nemotron-safety-guard-8b-v3",
-      "context_window": 128000,
+      "context_window": 8192,
       "max_output": 4096
     },
     {
-      "id": "black-forest-labs/flux_1-kontext-dev",
-      "name": "FLUX.1-Kontext-dev",
-      "vision": true
+      "id": "nvidia/riva-translate-4b-instruct-v2",
+      "name": "Riva Translate 4B Instruct v2",
+      "context_window": 8192,
+      "max_output": 4096
     },
     {
       "id": "black-forest-labs/flux_2-klein-4b",
@@ -291,12 +204,6 @@
     {
       "id": "nvidia/active-speaker-detection",
       "name": "Active Speaker Detection",
-      "max_output": 4096,
-      "vision": true
-    },
-    {
-      "id": "nvidia/cosmos-transfer2_5-2b",
-      "name": "cosmos-transfer2.5-2b",
       "max_output": 4096,
       "vision": true
     },
@@ -321,14 +228,6 @@
       "id": "qwen/qwen-image-edit",
       "name": "Qwen Image Edit",
       "vision": true
-    },
-    {
-      "id": "black-forest-labs/flux.1-dev",
-      "name": "FLUX.1-dev"
-    },
-    {
-      "id": "black-forest-labs/flux_1-schnell",
-      "name": "FLUX.1-schnell"
     },
     {
       "id": "qwen/qwen-image",
