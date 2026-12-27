@@ -113,6 +113,8 @@ func main() {
 		modelsCmd()
 	case "mcp":
 		mcpCmd()
+	case "secrets":
+		secretsCmd()
 	case "update":
 		updateCmd()
 	case "tui":
