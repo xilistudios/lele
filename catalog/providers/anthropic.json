@@ -19,34 +19,6 @@
       "tool_call": true
     },
     {
-      "id": "claude-opus-4-5",
-      "name": "Claude Opus 4.5 (latest)",
-      "context_window": 200000,
-      "max_output": 64000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "claude-opus-4-5-20251101",
-      "name": "Claude Opus 4.5",
-      "context_window": 200000,
-      "max_output": 64000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "claude-opus-4-6",
       "name": "Claude Opus 4.6",
       "context_window": 1000000,
@@ -201,6 +173,20 @@
       "tool_call": true
     },
     {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
+      "context_window": 1000000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "claude-sonnet-5",
       "name": "Claude Sonnet 5",
       "context_window": 1000000,
@@ -217,6 +203,20 @@
     {
       "id": "claude-sonnet-5-5",
       "name": "Claude Sonnet 5.5",
+      "context_window": 1000000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
       "context_window": 1000000,
       "max_output": 128000,
       "vision": true,

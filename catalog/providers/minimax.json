@@ -31,6 +31,47 @@
       ],
       "reasoning": true,
       "tool_call": true
+    },
+    {
+      "id": "MiniMax-M4",
+      "name": "MiniMax-M4",
+      "context_window": 1000000,
+      "max_output": 262144,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "MiniMax-M4-Highspeed",
+      "name": "MiniMax-M4-Highspeed",
+      "context_window": 1000000,
+      "max_output": 262144,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "DeepSeek-Flash",
+      "name": "DeepSeek V4.1 Flash 1214",
+      "context_window": 1000000,
+      "max_output": 393216,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
     }
   ]
 }

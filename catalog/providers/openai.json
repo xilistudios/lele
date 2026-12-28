@@ -170,8 +170,36 @@
       "tool_call": true
     },
     {
+      "id": "gpt-6-astra-healthcare",
+      "name": "GPT-6 Astra Healthcare",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "gpt-6-luna",
       "name": "GPT-6 Luna",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "gpt-6-luna-healthcare",
+      "name": "GPT-6 Luna Healthcare",
       "context_window": 1050000,
       "max_output": 128000,
       "vision": true,
@@ -212,8 +240,36 @@
       "tool_call": true
     },
     {
+      "id": "gpt-6.1-sol-healthcare",
+      "name": "GPT-6.1 Sol Healthcare",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "gpt-6.1-terra",
       "name": "GPT-6.1 Terra",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "gpt-6.1-terra-healthcare",
+      "name": "GPT-6.1 Terra Healthcare",
       "context_window": 1050000,
       "max_output": 128000,
       "vision": true,
@@ -240,6 +296,20 @@
       "tool_call": true
     },
     {
+      "id": "gpt-6.2-astra-healthcare",
+      "name": "GPT-6.2 Astra Healthcare",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "gpt-6.2-sol",
       "name": "GPT-6.2 Sol",
       "context_window": 1050000,
@@ -254,8 +324,8 @@
       "tool_call": true
     },
     {
-      "id": "gpt-daybreak-blue-latest",
-      "name": "Daybreak Blue",
+      "id": "gpt-6.2-sol-healthcare",
+      "name": "GPT-6.2 Sol Healthcare",
       "context_window": 1050000,
       "max_output": 128000,
       "vision": true,
@@ -268,9 +338,9 @@
       "tool_call": true
     },
     {
-      "id": "gpt-daybreak-red-latest",
-      "name": "Daybreak Red",
-      "context_window": 400000,
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "context_window": 1050000,
       "max_output": 128000,
       "vision": true,
       "thinking_levels": [
@@ -282,10 +352,10 @@
       "tool_call": true
     },
     {
-      "id": "gpt-realtime-2.1",
-      "name": "GPT-Realtime-2.1",
-      "context_window": 128000,
-      "max_output": 32000,
+      "id": "gpt-6.3-astra-healthcare",
+      "name": "GPT-6.3 Astra Healthcare",
+      "context_window": 1050000,
+      "max_output": 128000,
       "vision": true,
       "thinking_levels": [
         "low",
