@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -197,5 +198,115 @@ func TestCloneWithout_FlattensLayers(t *testing.T) {
 	layer.Unregister("mcp_fs_read")
 	if _, ok := clone.Get("mcp_fs_read"); !ok {
 		t.Error("the flattened clone must not follow later layer changes")
+	}
+}
+
+func TestWithout_HidesNamedToolWithoutMutatingBase(t *testing.T) {
+	base := NewToolRegistry()
+	base.Register(&scopedTestTool{name: "send_file", desc: "send a file"})
+	base.Register(&scopedTestTool{name: "exec", desc: "run a command"})
+
+	view := base.Without("send_file")
+
+	if _, ok := view.Get("send_file"); ok {
+		t.Error("the view must hide the named tool")
+	}
+	if _, ok := view.Get("exec"); !ok {
+		t.Error("the view must keep the other tools")
+	}
+	if _, ok := base.Get("send_file"); !ok {
+		t.Error("Without must not mutate the base registry")
+	}
+	if got, want := view.Count(), base.Count()-1; got != want {
+		t.Errorf("view Count() = %d, want %d", got, want)
+	}
+	if names := view.List(); containsName(names, "send_file") {
+		t.Errorf("view List() = %v, must not contain the hidden tool", names)
+	}
+	if names := scopedTestNames(t, view.GetDefinitions()); containsName(names, "send_file") {
+		t.Errorf("view GetDefinitions() = %v, must not contain the hidden tool", names)
+	}
+	for _, def := range view.ToProviderDefs() {
+		if def.Function.Name == "send_file" {
+			t.Errorf("view ToProviderDefs() offers the hidden tool")
+		}
+	}
+	for _, summary := range view.GetSummaries() {
+		if strings.Contains(summary, "send_file") {
+			t.Errorf("view GetSummaries() = %q, must not mention the hidden tool", summary)
+		}
+	}
+	if names := base.List(); !containsName(names, "send_file") {
+		t.Errorf("base List() = %v, must still contain the tool", names)
+	}
+	if names := scopedTestNames(t, base.GetDefinitions()); !containsName(names, "send_file") {
+		t.Errorf("base GetDefinitions() = %v, must still contain the tool", names)
+	}
+}
+
+func TestWithout_IsALiveView(t *testing.T) {
+	base := NewToolRegistry()
+	view := base.Without("send_file")
+
+	base.Register(&scopedTestTool{name: "send_file", desc: "send a file"})
+	base.Register(&scopedTestTool{name: "exec", desc: "run a command"})
+
+	if _, ok := view.Get("send_file"); ok {
+		t.Error("a tool registered after Without must stay hidden")
+	}
+	if _, ok := view.Get("exec"); !ok {
+		t.Error("a tool registered after Without must be visible through the view")
+	}
+
+	layer := NewScopedRegistry(base)
+	scopedView := layer.Without("send_file")
+	layer.Register(&scopedTestTool{name: "mcp_x", desc: "remote"})
+
+	if _, ok := scopedView.Get("mcp_x"); !ok {
+		t.Error("a tool registered into the scoped parent after Without must be visible")
+	}
+	if _, ok := scopedView.Get("send_file"); ok {
+		t.Error("the hidden tool must stay hidden after a parent registration")
+	}
+	if names := scopedView.List(); !containsName(names, "mcp_x") {
+		t.Errorf("scoped view List() = %v, must contain the late parent registration", names)
+	}
+}
+
+func TestWithout_HiddenToolCannotBeExecuted(t *testing.T) {
+	base := NewToolRegistry()
+	base.Register(&scopedTestTool{name: "send_file", desc: "send a file"})
+	view := base.Without("send_file")
+
+	res := view.Execute(context.Background(), "send_file", nil)
+	if !res.IsError {
+		t.Errorf("executing a hidden tool = %+v, want an error", res)
+	}
+
+	base.Register(&scopedTestTool{name: "exec", desc: "run a command"})
+	res = view.Execute(context.Background(), "exec", nil)
+	if res.IsError || res.ForLLM != "ran exec" {
+		t.Errorf("executing a visible tool through the view = %+v, want ran exec", res)
+	}
+}
+
+func TestWithout_NestedViewsCompose(t *testing.T) {
+	base := NewToolRegistry()
+	base.Register(&scopedTestTool{name: "a", desc: "a"})
+	base.Register(&scopedTestTool{name: "b", desc: "b"})
+	base.Register(&scopedTestTool{name: "c", desc: "c"})
+
+	view := base.Without("a").Without("b")
+
+	for _, name := range []string{"a", "b"} {
+		if _, ok := view.Get(name); ok {
+			t.Errorf("nested view must hide %q", name)
+		}
+		if names := view.List(); containsName(names, name) {
+			t.Errorf("nested view List() = %v, must not contain %q", names, name)
+		}
+	}
+	if _, ok := view.Get("c"); !ok {
+		t.Error("nested view must keep the remaining tools")
 	}
 }
