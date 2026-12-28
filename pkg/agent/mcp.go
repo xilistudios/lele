@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/xilistudios/lele/pkg/config"
@@ -316,6 +317,14 @@ func mcpDiscoveryAllowed(cfg *config.AgentConfig) (list, get bool) {
 }
 
 func (tc *toolCoordinatorImpl) sessionTools(agent *AgentInstance, sessionKey string) *tools.ToolRegistry {
+	registry := tc.baseSessionTools(agent, sessionKey)
+	if registry != nil && strings.HasPrefix(sessionKey, "tui:") {
+		return registry.Without("send_file")
+	}
+	return registry
+}
+
+func (tc *toolCoordinatorImpl) baseSessionTools(agent *AgentInstance, sessionKey string) *tools.ToolRegistry {
 	if agent == nil || agent.Tools == nil {
 		return nil
 	}

@@ -13,6 +13,7 @@ import (
 
 type ToolRegistry struct {
 	tools  map[string]Tool
+	hidden map[string]struct{}
 	mu     sync.RWMutex
 	parent *ToolRegistry
 }
@@ -46,10 +47,25 @@ func (r *ToolRegistry) Unregister(name string) {
 	delete(r.tools, name)
 }
 
+func (r *ToolRegistry) Without(names ...string) *ToolRegistry {
+	view := NewScopedRegistry(r)
+	for _, name := range names {
+		if view.hidden == nil {
+			view.hidden = make(map[string]struct{})
+		}
+		view.hidden[name] = struct{}{}
+	}
+	return view
+}
+
 func (r *ToolRegistry) Get(name string) (Tool, bool) {
 	r.mu.RLock()
+	_, hidden := r.hidden[name]
 	tool, ok := r.tools[name]
 	r.mu.RUnlock()
+	if hidden {
+		return nil, false
+	}
 	if ok || r.parent == nil {
 		return tool, ok
 	}
@@ -62,8 +78,14 @@ func (r *ToolRegistry) collectNames(seen map[string]struct{}, out *[]string) {
 		if _, dup := seen[name]; dup {
 			continue
 		}
+		if _, hidden := r.hidden[name]; hidden {
+			continue
+		}
 		seen[name] = struct{}{}
 		*out = append(*out, name)
+	}
+	for name := range r.hidden {
+		seen[name] = struct{}{}
 	}
 	r.mu.RUnlock()
 	if r.parent != nil {
