@@ -88,7 +88,7 @@ func providerRegistry() []providerInfo {
 }
 
 func maskAPIKey(key string) string {
-	if len(key) < 8 {
+	if len(key) < 12 {
 		return "***"
 	}
 	return key[:4] + "..." + key[len(key)-4:]

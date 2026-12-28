@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"reflect"
 	"testing"
@@ -66,6 +67,36 @@ func TestParseSessionFlag(t *testing.T) {
 			args:          []string{"-s"},
 			wantSessionID: "",
 			wantRemaining: []string{"-s"},
+		},
+		{
+			name:          "session-like value of a secrets flag survives",
+			args:          []string{"secrets", "set", "token", "--value", "-s", "--description", "note"},
+			wantSessionID: "",
+			wantRemaining: []string{"secrets", "set", "token", "--value", "-s", "--description", "note"},
+		},
+		{
+			name:          "secret name after end of flags survives",
+			args:          []string{"secrets", "get", "--", "--session=example"},
+			wantSessionID: "",
+			wantRemaining: []string{"secrets", "get", "--", "--session=example"},
+		},
+		{
+			name:          "session flag of a non-session command survives",
+			args:          []string{"status", "--session=example"},
+			wantSessionID: "",
+			wantRemaining: []string{"status", "--session=example"},
+		},
+		{
+			name:          "agent flag value after end of flags survives",
+			args:          []string{"agent", "--", "--session=example"},
+			wantSessionID: "",
+			wantRemaining: []string{"agent", "--", "--session=example"},
+		},
+		{
+			name:          "agent message value that looks like a session flag survives",
+			args:          []string{"agent", "-m", "--session=example"},
+			wantSessionID: "",
+			wantRemaining: []string{"agent", "-m", "--session=example"},
 		},
 	}
 
@@ -166,6 +197,29 @@ func TestParseConfigDirFlag(t *testing.T) {
 				t.Errorf("remaining = %v, want %v", gotRemaining, tt.wantRemaining)
 			}
 		})
+	}
+}
+
+func TestMainKeepsSecretArgumentsIntact(t *testing.T) {
+	newSecretsTestEnv(t)
+
+	originalArgs, originalSecretsCmd := os.Args, secretsCmd
+	t.Cleanup(func() {
+		os.Args, secretsCmd = originalArgs, originalSecretsCmd
+	})
+
+	var out bytes.Buffer
+	codes := []int{}
+	secretsCmd = func() { codes = append(codes, runSecrets(&out, os.Args[2:])) }
+
+	os.Args = []string{"lele", "secrets", "set", "token", "--value", "-s", "--description", "note"}
+	main()
+
+	if len(codes) != 1 || codes[0] != 0 {
+		t.Fatalf("secrets dispatch codes = %v, want one 0; output: %s", codes, out.String())
+	}
+	if got, code := runSecretsTest(t, "get", "token"); code != 0 || got != "-s\n" {
+		t.Errorf("stored value = %q (code %d), want %q", got, code, "-s\n")
 	}
 }
 

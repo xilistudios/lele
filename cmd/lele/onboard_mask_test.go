@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMaskAPIKey(t *testing.T) {
 	tests := []struct {
@@ -9,13 +12,15 @@ func TestMaskAPIKey(t *testing.T) {
 		expected string
 	}{
 		{"Long key", "sk-abc123def456ghi789", "sk-a...i789"},
-		{"Short key (5 chars)", "abcde", "***"},
-		{"Short key (4 chars)", "ab", "***"},
-		{"Short key (1 char)", "a", "***"},
-		{"Exact 8 chars", "abcdefgh", "abcd...efgh"},
 		{"Empty key", "", "***"},
-		{"9 chars", "abcdefghi", "abcd...fghi"},
-		{"10 chars", "abcdefghij", "abcd...ghij"},
+		{"Short key (1 char)", "a", "***"},
+		{"Short key (2 chars)", "ab", "***"},
+		{"Short key (5 chars)", "abcde", "***"},
+		{"Eight chars", "abcdefgh", "***"},
+		{"Nine chars", "abcdefghi", "***"},
+		{"Ten chars", "abcdefghij", "***"},
+		{"Eleven chars", "abcdefghijk", "***"},
+		{"Twelve chars", "abcdefghijkl", "abcd...ijkl"},
 	}
 
 	for _, tc := range tests {
@@ -28,43 +33,16 @@ func TestMaskAPIKey(t *testing.T) {
 	}
 }
 
-func TestMaskAPIKey_EdgeCases(t *testing.T) {
-	result := maskAPIKey("abcd")
-	if result != "***" {
-		t.Errorf("maskAPIKey('abcd') = %q, want '***'", result)
-	}
+func TestMaskAPIKey_EightByteSecretExposesNoByte(t *testing.T) {
+	key := "aB3dE6gH"
+	masked := maskAPIKey(key)
 
-	result = maskAPIKey("abcde")
-	if result != "***" {
-		t.Errorf("maskAPIKey('abcde') = %q, want '***'", result)
+	if strings.Contains(masked, key) {
+		t.Fatalf("maskAPIKey(%q) = %q exposes the whole secret", key, masked)
 	}
-
-	result = maskAPIKey("abcdefg")
-	if result != "***" {
-		t.Errorf("maskAPIKey('abcdefg') = %q, want '***'", result)
-	}
-
-	result = maskAPIKey("abcdefgh")
-	if result != "abcd...efgh" {
-		t.Errorf("maskAPIKey('abcdefgh') = %q, want 'abcd...efgh'", result)
-	}
-
-	result = maskAPIKey("abcdefghi")
-	if result != "abcd...fghi" {
-		t.Errorf("maskAPIKey('abcdefghi') = %q, want 'abcd...fghi'", result)
-	}
-}
-
-func TestMaskAPIKey_Boundary(t *testing.T) {
-	if maskAPIKey("abcd") != "***" {
-		t.Error("maskAPIKey('abcd') should be '***'")
-	}
-
-	if maskAPIKey("abcde") != "***" {
-		t.Error("maskAPIKey('abcde') should be '***'")
-	}
-
-	if maskAPIKey("abcdefg") != "***" {
-		t.Error("maskAPIKey('abcdefg') should be '***'")
+	for _, half := range []string{key[:4], key[4:]} {
+		if strings.Contains(masked, half) {
+			t.Errorf("maskAPIKey(%q) = %q exposes %q", key, masked, half)
+		}
 	}
 }

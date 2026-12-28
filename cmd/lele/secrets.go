@@ -27,7 +27,7 @@ var secretsUsage = map[string]string{
 	"show":   "lele secrets show <name> [--json]",
 	"get":    "lele secrets get <name>",
 	"set":    "lele secrets set <name> [--value <v> | --stdin] [--description <d>] [--tag <t>]… [--scope <agent-id>]…",
-	"update": "lele secrets update <name> [--value <v> | --stdin] [--description <d>] [--tag <t>]… [--scope <agent-id>]…",
+	"update": "lele secrets update <name> [--value <v> | --stdin] [--description <d>] [--tag <t>]… [--scope <agent-id>]…  (flags you omit are cleared)",
 	"remove": "lele secrets remove <name>",
 	"status": "lele secrets status",
 }
@@ -64,7 +64,7 @@ type secretsWriteArgs struct {
 	scope       []string
 }
 
-func secretsCmd() {
+var secretsCmd = func() {
 	logger.SetQuiet(true)
 	if code := runSecrets(os.Stdout, os.Args[2:]); code != 0 {
 		os.Exit(code)
@@ -524,14 +524,22 @@ func runSecretsStatus(w io.Writer, args []string) int {
 		fmt.Fprintf(w, "✗ %v\n", err)
 		return 1
 	}
+	return secretsStatus(w, svc)
+}
+
+func secretsStatus(w io.Writer, svc *keyring.Service) int {
 	if err := svc.EnsureOpen(); err != nil {
 		fmt.Fprintf(w, "✗ %v\n", err)
 		return 1
 	}
-	status := svc.Status()
-	fmt.Fprintf(w, "enabled: %v\n", status["enabled"])
-	fmt.Fprintf(w, "backend: %v\n", status["backend"])
-	fmt.Fprintf(w, "secrets: %v\n", status["count"])
+	metas, err := svc.ListAll()
+	if err != nil {
+		fmt.Fprintf(w, "✗ %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(w, "enabled: %v\n", svc.Enabled())
+	fmt.Fprintf(w, "backend: %v\n", svc.Backend())
+	fmt.Fprintf(w, "secrets: %d\n", len(metas))
 	return 0
 }
 
@@ -551,7 +559,7 @@ Subcommands:
   show <name>             Metadata plus the masked value
   get <name>              Print the raw value (pipe friendly)
   set <name>              Create or replace a secret
-  update <name>           Change an existing secret; no value flag keeps the value
+  update <name>           Replace an existing secret's fields; no value flag keeps the value
   remove <name>           Delete a secret (aliases: rm, delete)
   status                  Keyring state: enabled, backend, secret count
 
@@ -568,6 +576,8 @@ set/update flags:
 
 On a terminal, set without --value or --stdin prompts for the value with echo
 disabled. update never prompts: with neither flag the stored value is kept.
+update replaces the fields you pass and clears the ones you omit, so an update
+without --scope makes the secret readable by every agent.
 
 Examples:
   lele secrets list
@@ -586,6 +596,7 @@ Security:
   your shell history and is visible in the process list.
   scope restricts which agents can read a secret through the secret tool; an
   empty scope means every agent can read it.
+  status opens the vault, so it initializes the master key on first use.
   The vault lives at <lele dir>/keyring.enc; the master key sits in the OS
   keychain or, with the file backend, at <lele dir>/keyring.key.
 `

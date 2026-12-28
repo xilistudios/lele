@@ -88,6 +88,24 @@ func withSecretsStdin(t *testing.T, content string) {
 	})
 }
 
+func assertSecretMasked(t *testing.T, output, value string) {
+	t.Helper()
+	if strings.Contains(output, value) {
+		t.Fatalf("output exposes the whole secret value: %q", output)
+	}
+	if len(value) <= 8 {
+		for _, visible := range []string{value[:4], value[len(value)-4:]} {
+			if strings.Contains(output, visible) {
+				t.Fatalf("output exposes %q of a %d-byte secret: %q", visible, len(value), output)
+			}
+		}
+		return
+	}
+	if hidden := value[4 : len(value)-4]; hidden != "" && strings.Contains(output, hidden) {
+		t.Fatalf("output exposes the hidden interior %q of the secret: %q", hidden, output)
+	}
+}
+
 func TestSecretsSetListShowGet_RoundTrip(t *testing.T) {
 	newSecretsTestEnv(t)
 	value := "sk-test-1234567890abcdef"
@@ -108,12 +126,7 @@ func TestSecretsSetListShowGet_RoundTrip(t *testing.T) {
 	if !strings.Contains(show, "OpenAI API key") {
 		t.Errorf("show output = %q, want the description", show)
 	}
-	if !strings.Contains(show, maskAPIKey(value)) {
-		t.Errorf("show output = %q, want the masked value %q", show, maskAPIKey(value))
-	}
-	if strings.Contains(show, value) {
-		t.Errorf("show leaks the secret value: %q", show)
-	}
+	assertSecretMasked(t, show, value)
 
 	if got := mustRunSecrets(t, "get", "openai.api_key"); got != value+"\n" {
 		t.Errorf("get output = %q, want %q", got, value+"\n")
@@ -131,6 +144,26 @@ func TestSecretsShow_ShortValueIsFullyMasked(t *testing.T) {
 	if strings.Contains(show, "abc") {
 		t.Errorf("show leaks a short secret value: %q", show)
 	}
+}
+
+func TestSecretsShow_EightByteValueIsNotExposed(t *testing.T) {
+	newSecretsTestEnv(t)
+	value := "aB3dE6gH"
+	mustRunSecrets(t, "set", "boundary", "--value", value)
+
+	show := mustRunSecrets(t, "show", "boundary")
+	assertSecretMasked(t, show, value)
+
+	out := mustRunSecrets(t, "show", "boundary", "--json")
+	var doc map[string]interface{}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("show --json is not a JSON object: %v\n%s", err, out)
+	}
+	masked, ok := doc["value_masked"].(string)
+	if !ok {
+		t.Fatalf("show --json value_masked = %v, want a string", doc["value_masked"])
+	}
+	assertSecretMasked(t, masked, value)
 }
 
 func TestSecretsSet_ReadsValueFromStdin(t *testing.T) {
@@ -342,9 +375,11 @@ func TestSecretsShowJSON_CarriesMaskedValueOnly(t *testing.T) {
 	if doc["name"] != "api.token" {
 		t.Errorf("show --json name = %v, want %q", doc["name"], "api.token")
 	}
-	if doc["value_masked"] != maskAPIKey(value) {
-		t.Errorf("show --json value_masked = %v, want %q", doc["value_masked"], maskAPIKey(value))
+	masked, ok := doc["value_masked"].(string)
+	if !ok || masked == "" {
+		t.Fatalf("show --json value_masked = %v, want a non-empty mask", doc["value_masked"])
 	}
+	assertSecretMasked(t, masked, value)
 	if _, ok := doc["value"]; ok {
 		t.Errorf("show --json exposes a raw value field: %v", doc)
 	}
@@ -477,6 +512,36 @@ func TestSecretsStatus(t *testing.T) {
 	}
 	if !strings.Contains(out, "secrets: 2") {
 		t.Errorf("status output = %q, want the secret count", out)
+	}
+}
+
+func TestSecretsStatus_ReportsUnreadableVault(t *testing.T) {
+	leleDir := newSecretsTestEnv(t)
+	mustRunSecrets(t, "set", "one", "--value", "first-value-0001")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	svc := newKeyringService(cfg)
+	if svc == nil {
+		t.Fatal("keyring service is nil")
+	}
+	if err := svc.EnsureOpen(); err != nil {
+		t.Fatalf("EnsureOpen: %v", err)
+	}
+
+	vaultPath := filepath.Join(leleDir, "keyring.enc")
+	if err := os.WriteFile(vaultPath, []byte(strings.Repeat("x", 512)), 0o600); err != nil {
+		t.Fatalf("corrupt vault: %v", err)
+	}
+
+	var buf bytes.Buffer
+	if code := secretsStatus(&buf, svc); code != 1 {
+		t.Fatalf("secretsStatus on an unreadable vault code = %d, want 1; output: %s", code, buf.String())
+	}
+	if strings.Contains(buf.String(), "secrets: 0") {
+		t.Errorf("secretsStatus reported a zero count for an unreadable vault: %s", buf.String())
 	}
 }
 
