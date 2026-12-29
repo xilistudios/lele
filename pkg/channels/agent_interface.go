@@ -51,6 +51,10 @@ type AgentProvidable interface {
 	SetThinkLevel(sessionKey string, level string) bool
 	GetSubagents() string
 	GetSessionSubagents(sessionKey string) []SubagentTaskInfo
+	SendSessionFeedback(sessionKey, content string) (string, error)
+	SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error)
+	StopSubagentTask(taskID string) bool
+	ActiveSessions() []ActiveSessionInfo
 	ClearSession(sessionKey string) string
 	GetName(sessionKey string) string
 	GetSessionSummary(sessionKey string) string
@@ -118,6 +122,16 @@ type SubagentTaskInfo struct {
 	Created    int64
 	Updated    int64
 	Iterations int
+}
+
+type ActiveSessionInfo struct {
+	SessionKey string             `json:"session_key"`
+	Name       string             `json:"name"`
+	AgentID    string             `json:"agent_id"`
+	Model      string             `json:"model"`
+	Processing bool               `json:"processing"`
+	Updated    time.Time          `json:"updated"`
+	Subagents  []SubagentTaskInfo `json:"subagents"`
 }
 
 type BackgroundExecInfo struct {

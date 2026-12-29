@@ -721,6 +721,22 @@ func (ap *agentProvidableImpl) GetSessionSubagents(sessionKey string) []channels
 	return result
 }
 
+func (ap *agentProvidableImpl) SendSessionFeedback(sessionKey, content string) (string, error) {
+	return ap.al.SendFeedback(sessionKey, content)
+}
+
+func (ap *agentProvidableImpl) SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error) {
+	return ap.al.SendSubagentFeedback(ctx, sessionKey, taskID, content)
+}
+
+func (ap *agentProvidableImpl) StopSubagentTask(taskID string) bool {
+	return ap.al.StopSubagentTask(taskID)
+}
+
+func (ap *agentProvidableImpl) ActiveSessions() []channels.ActiveSessionInfo {
+	return ap.al.ActiveSessions()
+}
+
 func (ap *agentProvidableImpl) ClearSession(sessionKey string) string {
 	baseSessionKey := strings.TrimSpace(sessionKey)
 	sessionKey = ap.al.ResolveSessionKey(sessionKey)

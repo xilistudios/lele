@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/xilistudios/lele/pkg/notices"
@@ -8,18 +9,49 @@ import (
 
 const (
 	midTurnNoticeSender    = "subagent"
+	midTurnFeedbackSender  = "feedback"
 	midTurnNoticeSeparator = "\n\n"
 )
 
 var midTurnNoticePrefix = notices.SystemNotice(midTurnNoticeSender, "")
 
 type midTurnNotice struct {
+	sender  string
 	content string
 	taskID  string
 }
 
 func (n midTurnNotice) messageContent() string {
-	return midTurnNoticePrefix + n.content
+	return notices.SystemNotice(n.sender, n.content)
+}
+
+func midTurnNoticesContent(items []midTurnNotice) string {
+	if len(items) == 0 {
+		return ""
+	}
+
+	sender := items[0].sender
+	uniform := true
+	for _, n := range items[1:] {
+		if n.sender != sender {
+			uniform = false
+			break
+		}
+	}
+
+	if uniform {
+		bodies := make([]string, 0, len(items))
+		for _, n := range items {
+			bodies = append(bodies, n.content)
+		}
+		return notices.SystemNotice(sender, strings.Join(bodies, midTurnNoticeSeparator))
+	}
+
+	parts := make([]string, 0, len(items))
+	for _, n := range items {
+		parts = append(parts, n.messageContent())
+	}
+	return strings.Join(parts, midTurnNoticeSeparator)
 }
 
 type midTurnNoticeQueue struct {
@@ -61,8 +93,23 @@ func (al *AgentLoop) activateMidTurnNotices(sessionKey string) *midTurnNoticeQue
 }
 
 func (al *AgentLoop) enqueueMidTurnNotice(sessionKey, content, taskID string) bool {
+	return al.enqueueMidTurn(sessionKey, midTurnNotice{
+		sender:  midTurnNoticeSender,
+		content: content,
+		taskID:  taskID,
+	})
+}
+
+func (al *AgentLoop) enqueueMidTurnFeedback(sessionKey, content string) bool {
+	return al.enqueueMidTurn(sessionKey, midTurnNotice{
+		sender:  midTurnFeedbackSender,
+		content: content,
+	})
+}
+
+func (al *AgentLoop) enqueueMidTurn(sessionKey string, notice midTurnNotice) bool {
 	queue := al.midTurnNoticeQueueFor(sessionKey)
-	if queue == nil || content == "" {
+	if queue == nil || notice.content == "" {
 		return false
 	}
 	queue.mu.Lock()
@@ -70,7 +117,7 @@ func (al *AgentLoop) enqueueMidTurnNotice(sessionKey, content, taskID string) bo
 	if !queue.active {
 		return false
 	}
-	queue.items = append(queue.items, midTurnNotice{content: content, taskID: taskID})
+	queue.items = append(queue.items, notice)
 	return true
 }
 

@@ -324,6 +324,10 @@ func (m *llmRunnerMockToolCoordinator) getSubagentTask(taskID string) (*tools.Su
 
 func (m *llmRunnerMockToolCoordinator) stopSubagentTask(taskID string) bool { return false }
 
+func (m *llmRunnerMockToolCoordinator) queueSubagentFeedback(taskID, content string) (string, error) {
+	return "", fmt.Errorf("subagent task not found: %s", taskID)
+}
+
 func (m *llmRunnerMockToolCoordinator) continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
 	return "", nil
 }

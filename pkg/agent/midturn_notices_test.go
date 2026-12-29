@@ -156,12 +156,68 @@ func TestMidTurnNotices_RejectsEmptyInput(t *testing.T) {
 }
 
 func TestMidTurnNotice_MessageContent(t *testing.T) {
-	notice := midTurnNotice{content: "the subagent result", taskID: "subagent-1"}
-	if got, want := midTurnNoticePrefix+notice.content, "[System: subagent] the subagent result"; got != want {
+	notice := midTurnNotice{sender: midTurnNoticeSender, content: "the subagent result", taskID: "subagent-1"}
+	if got, want := notice.messageContent(), "[System: subagent] the subagent result"; got != want {
 		t.Errorf("rendered notice = %q, want %q", got, want)
 	}
 	if got, want := midTurnNoticePrefix, "[System: "+midTurnNoticeSender+"] "; got != want {
 		t.Errorf("prefix = %q, want %q", got, want)
+	}
+	feedback := midTurnNotice{sender: midTurnFeedbackSender, content: "steer the task"}
+	if got, want := feedback.messageContent(), "[System: feedback] steer the task"; got != want {
+		t.Errorf("rendered feedback = %q, want %q", got, want)
+	}
+}
+
+func TestMidTurnNotices_ContentFormats(t *testing.T) {
+	subagentBatch := []midTurnNotice{
+		{sender: midTurnNoticeSender, content: "first", taskID: "subagent-1"},
+		{sender: midTurnNoticeSender, content: "second", taskID: "subagent-2"},
+	}
+	wantBatch := "[System: subagent] first" + midTurnNoticeSeparator + "second"
+	if got := midTurnNoticesContent(subagentBatch); got != wantBatch {
+		t.Errorf("subagent batch = %q, want the shared-prefix %q", got, wantBatch)
+	}
+
+	mixedBatch := []midTurnNotice{
+		{sender: midTurnNoticeSender, content: "first", taskID: "subagent-1"},
+		{sender: midTurnFeedbackSender, content: "operator guidance"},
+	}
+	wantMixed := "[System: subagent] first" + midTurnNoticeSeparator + "[System: feedback] operator guidance"
+	if got := midTurnNoticesContent(mixedBatch); got != wantMixed {
+		t.Errorf("mixed batch = %q, want %q", got, wantMixed)
+	}
+
+	if got := midTurnNoticesContent(nil); got != "" {
+		t.Errorf("empty batch = %q, want an empty string", got)
+	}
+}
+
+func TestMidTurnNotices_EnqueueFeedback(t *testing.T) {
+	al := newMidTurnQueueTestLoop()
+	const key = "session-feedback-queue"
+
+	if al.enqueueMidTurnFeedback(key, "operator guidance") {
+		t.Fatal("enqueueMidTurnFeedback on an inactive queue returned true")
+	}
+
+	queue := al.activateMidTurnNotices(key)
+	if al.enqueueMidTurnFeedback(key, "") {
+		t.Fatal("enqueueMidTurnFeedback accepted empty content")
+	}
+	if !al.enqueueMidTurnFeedback(key, "operator guidance") {
+		t.Fatal("enqueueMidTurnFeedback on an active queue returned false")
+	}
+
+	notices := queue.drain()
+	if len(notices) != 1 {
+		t.Fatalf("drained %d notices, want 1", len(notices))
+	}
+	if notices[0].sender != midTurnFeedbackSender || notices[0].taskID != "" {
+		t.Errorf("drained notice = %+v, want sender %q and no task id", notices[0], midTurnFeedbackSender)
+	}
+	if got, want := midTurnNoticesContent(notices), "[System: feedback] operator guidance"; got != want {
+		t.Errorf("rendered feedback = %q, want %q", got, want)
 	}
 }
 func TestMidTurnNotices_StressNoNoticeLost(t *testing.T) {

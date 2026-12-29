@@ -1081,6 +1081,10 @@ func (m *commandHandlerSubagentCoordinatorStub) getSubagentTask(taskID string) (
 
 func (m *commandHandlerSubagentCoordinatorStub) stopSubagentTask(taskID string) bool { return false }
 
+func (m *commandHandlerSubagentCoordinatorStub) queueSubagentFeedback(taskID, content string) (string, error) {
+	return "", fmt.Errorf("subagent task not found: %s", taskID)
+}
+
 func (m *commandHandlerSubagentCoordinatorStub) continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
 	m.lastSessionKey = sessionKey
 	m.lastTaskID = taskID

@@ -249,6 +249,72 @@ func TestRunLLMIteration_FinalExitCheckDeliversInsideSameTurn(t *testing.T) {
 	}
 }
 
+func TestRunLLMIteration_MixedBatchKeepsBothSenders(t *testing.T) {
+	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	defer os.RemoveAll(tmpDir)
+
+	runner := newLLMRunner(al)
+	agent := createLLMRunnerTestAgentInstance(t, tmpDir)
+	agent.Tools.Register(&llmRunnerMockCustomTool{
+		name: "read_file",
+		executeFunc: func(ctx context.Context, args map[string]interface{}) *tools.ToolResult {
+			return tools.SilentResult("File contents: test data")
+		},
+	})
+
+	log := &midTurnRequestLog{}
+	agent.Provider = &llmRunnerMockLLMProvider{
+		onChatCalled: func(ctx context.Context, messages []providers.Message, tools []providers.ToolDefinition, model string, opts map[string]interface{}) (*providers.LLMResponse, error) {
+			log.record(messages)
+			if len(log.requests) == 1 {
+				return &providers.LLMResponse{
+					ToolCalls: []providers.ToolCall{midTurnTestToolCall("read_file", "call_1")},
+				}, nil
+			}
+			return &providers.LLMResponse{Content: "done", ToolCalls: []providers.ToolCall{}}, nil
+		},
+	}
+
+	opts := withMidTurnQueue(al, processOptions{
+		SessionKey:   "test-midturn-mixed",
+		Channel:      "test-channel",
+		ChatID:       "test-chat-id",
+		SendResponse: false,
+	})
+
+	if !al.enqueueMidTurnNotice(opts.SessionKey, "the subagent result", "subagent-1") {
+		t.Fatal("enqueue of the subagent notice returned false")
+	}
+	if !al.enqueueMidTurnFeedback(opts.SessionKey, "steer the work") {
+		t.Fatal("enqueueMidTurnFeedback returned false")
+	}
+
+	messages := []providers.Message{
+		{Role: "system", Content: "System prompt"},
+		{Role: "user", Content: "Read the file"},
+	}
+	if _, _, err := runner.runLLMIteration(context.Background(), agent, messages, opts); err != nil {
+		t.Fatalf("runLLMIteration returned error: %v", err)
+	}
+
+	want := "[System: subagent] the subagent result" + midTurnNoticeSeparator + "[System: feedback] steer the work"
+	notices := log.userNotices()
+	if len(notices) != 1 {
+		t.Fatalf("the second request carries %d notice messages, want exactly 1:\n%s", len(notices), log.lastText())
+	}
+	if notices[0] != want {
+		t.Errorf("merged notice = %q, want %q", notices[0], want)
+	}
+
+	persisted := persistedNoticeMessages(agent, opts.SessionKey)
+	if len(persisted) != 1 {
+		t.Fatalf("persisted notices = %d, want 1 (the batch is one message)", len(persisted))
+	}
+	if persisted[0].Content != want {
+		t.Errorf("persisted notice = %q, want %q", persisted[0].Content, want)
+	}
+}
+
 func TestRunLLMIteration_BatchBecomesOneUserMessage(t *testing.T) {
 	al, tmpDir := createLLMRunnerTestAgentLoop(t)
 	defer os.RemoveAll(tmpDir)

@@ -32,6 +32,7 @@ type toolCoordinator interface {
 	getSubagentTask(taskID string) (*tools.SubagentTask, bool)
 	claimSubagentResultForInjection(taskID string) bool
 	stopSubagentTask(taskID string) bool
+	queueSubagentFeedback(taskID, content string) (string, error)
 	continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error)
 	renderSubagentLedgerDigest(agentID, sessionKey string) string
 	GetStartupInfo() map[string]interface{}
@@ -291,6 +292,15 @@ func (tc *toolCoordinatorImpl) stopSubagentTask(taskID string) bool {
 		}
 	}
 	return false
+}
+
+func (tc *toolCoordinatorImpl) queueSubagentFeedback(taskID, content string) (string, error) {
+	for _, manager := range tc.subagentManagers() {
+		if _, ok := manager.GetTask(taskID); ok {
+			return manager.QueueFeedback(taskID, content)
+		}
+	}
+	return "", fmt.Errorf("subagent task not found: %s", taskID)
 }
 
 func (tc *toolCoordinatorImpl) continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
