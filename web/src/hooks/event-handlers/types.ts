@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import type { ChatMessage, GroupInfo, ToolStatus } from '../../lib/types'
+import type { ChatMessage, GroupInfo, LLMRetryStatus, ToolStatus } from '../../lib/types'
 import type { StreamMetrics } from '../useStreamMetrics'
 
 export type ClientEvent = { event: string; data: unknown }
@@ -19,6 +19,7 @@ export type MessageEventContext = {
   setStreamingMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>
   streamingMessagesRef: React.MutableRefObject<ChatMessage[]>
   setToolStatus: React.Dispatch<React.SetStateAction<ToolStatus | null>>
+  setLLMRetryStatus: (status: LLMRetryStatus | null) => void
   setPendingAttachments: React.Dispatch<React.SetStateAction<string[]>>
   setError: (message: string) => void
   setApprovalRequest: (req: unknown) => void

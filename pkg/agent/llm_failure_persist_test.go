@@ -22,6 +22,7 @@ type scriptedTurnProvider struct {
 	failing  bool
 	once     sync.Once
 	onFail   func()
+	failure  error
 	requests [][]providers.Message
 	answer   string
 }
@@ -52,6 +53,9 @@ func (p *scriptedTurnProvider) Chat(_ context.Context, messages []providers.Mess
 			p.onFail()
 		}
 	})
+	if p.failure != nil {
+		return nil, p.failure
+	}
 	return nil, errors.New(llmFailureDetail)
 }
 

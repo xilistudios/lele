@@ -141,6 +141,7 @@
     "scrollToBottom": "Scroll to bottom",
     "failedToSend": "Failed to send",
     "retry": "Retry",
+    "llmRetry": "Retrying LLM request ({{attempt}}/{{max}}) in {{wait}}",
     "archivedFromContext": "Archived from context",
     "llmErrorTitle": "LLM request failed",
     "download": "Download",

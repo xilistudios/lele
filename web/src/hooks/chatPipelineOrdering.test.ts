@@ -41,6 +41,7 @@ function makeContext(
     debouncedSessionRefresh: () => {},
     setStreamingMessages,
     setToolStatus: () => {},
+    setLLMRetryStatus: () => {},
     setPendingAttachments: () => {},
     setApprovalRequest: () => {},
     showApprovalResult: () => {},

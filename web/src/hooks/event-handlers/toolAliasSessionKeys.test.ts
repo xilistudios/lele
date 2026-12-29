@@ -41,6 +41,7 @@ function makeCtx(initialStreaming: ChatMessage[], currentSessionKey: string | nu
     debouncedSessionRefresh: mock(() => {}),
     setStreamingMessages,
     setToolStatus: mock(() => {}),
+    setLLMRetryStatus: () => {},
     setPendingAttachments: mock(() => {}),
     setApprovalRequest: () => {},
     showApprovalResult: () => {},

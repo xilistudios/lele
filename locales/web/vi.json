@@ -135,6 +135,7 @@
     "scrollToBottom": "Cuộn xuống cuối",
     "failedToSend": "Gửi thất bại",
     "retry": "Thử lại",
+    "llmRetry": "Đang thử lại yêu cầu LLM ({{attempt}}/{{max}}) sau {{wait}}",
     "archivedFromContext": "Đã lưu trữ khỏi ngữ cảnh",
     "download": "Tải xuống",
     "queueSendNow": "Gửi ngay",

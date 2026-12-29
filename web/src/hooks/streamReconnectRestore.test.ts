@@ -67,6 +67,7 @@ function makeCtx(initialStreaming: ChatMessage[]) {
     debouncedSessionRefresh: noop,
     setStreamingMessages,
     setToolStatus: noop,
+    setLLMRetryStatus: noop,
     setPendingAttachments: noop,
     setApprovalRequest: noop,
     showApprovalResult: noop,

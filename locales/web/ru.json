@@ -135,6 +135,7 @@
     "scrollToBottom": "Прокрутить вниз",
     "failedToSend": "Не удалось отправить",
     "retry": "Повторить",
+    "llmRetry": "Повторная попытка запроса к LLM ({{attempt}}/{{max}}) через {{wait}}",
     "archivedFromContext": "Архивировано из контекста",
     "download": "Скачать",
     "queueSendNow": "Отправить сейчас",

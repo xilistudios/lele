@@ -40,6 +40,7 @@
   "tui.noSubagents": "Nessun sottoagente per questa sessione",
   "tui.systemNotice": "Avviso di sistema",
   "tui.llmErrorTitle": "Richiesta LLM non riuscita",
+  "tui.llmRetry": "Nuovo tentativo di richiesta LLM",
   "tui.pressEscAgain": "Premi ESC di nuovo per annullare",
   "tui.processing": "Elaborazione... (ESC per annullare)",
   "tui.doneIn": "● Completato in %.1f s",

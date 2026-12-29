@@ -135,6 +135,7 @@
     "scrollToBottom": "滚动到底部",
     "failedToSend": "发送失败",
     "retry": "重试",
+    "llmRetry": "正在重试 LLM 请求 ({{attempt}}/{{max}}) · {{wait}}",
     "archivedFromContext": "已从上下文归档",
     "download": "下载",
     "queueSendNow": "立即发送",

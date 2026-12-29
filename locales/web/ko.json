@@ -135,6 +135,7 @@
     "scrollToBottom": "맨 아래로 스크롤",
     "failedToSend": "보내지 못했습니다",
     "retry": "다시 시도",
+    "llmRetry": "LLM 요청 재시도 중 ({{attempt}}/{{max}}) · {{wait}}",
     "archivedFromContext": "컨텍스트에서 보관됨",
     "download": "다운로드",
     "queueSendNow": "지금 보내기",

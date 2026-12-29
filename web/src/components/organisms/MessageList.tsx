@@ -9,6 +9,7 @@ import { isHiddenFromChat } from '../../lib/chatMessageBuilder'
 import { getModeTheme } from '../../lib/modeTheme'
 import { collapseThinkingRuns } from '../../lib/thinkingRows'
 import type { ChatMessage, GroupInfo, GroupToolCall, GroupTurn } from '../../lib/types'
+import { LLMRetryNotice } from '../molecules/LLMRetryNotice'
 import { MarkdownText } from '../molecules/MarkdownText'
 import { ToolCallDisplay } from '../molecules/ToolCallDisplay'
 import { MessageBubble } from './MessageBubble'
@@ -57,7 +58,7 @@ export function MessageList() {
     chatMode,
     groups,
   } = useAppLogicContext()
-  const { messages, typingIndicator } = useAppStreamingContext()
+  const { messages, typingIndicator, llmRetryStatus } = useAppStreamingContext()
 
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const [firstItemIndex, setFirstItemIndex] = useState(START_INDEX)
@@ -406,6 +407,7 @@ export function MessageList() {
                   <span className="ml-1 text-xs">{t('groups.executing')}</span>
                 </div>
               )}
+              {isProcessing && llmRetryStatus && <LLMRetryNotice status={llmRetryStatus} />}
               {isProcessing && !hasActiveGroup && !messages.some((m) => m.streaming) && (
                 <div className="flex items-center gap-2 py-3 text-text-tertiary text-sm">
                   <span className="inline-block h-2 w-2 rounded-full bg-text-tertiary animate-pulse" />

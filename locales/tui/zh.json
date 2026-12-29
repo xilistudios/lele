@@ -40,6 +40,7 @@
   "tui.noSubagents": "此会话没有子智能体",
   "tui.systemNotice": "系统通知",
   "tui.llmErrorTitle": "LLM 请求失败",
+  "tui.llmRetry": "正在重试 LLM 请求",
   "tui.pressEscAgain": "再次按 ESC 取消",
   "tui.processing": "处理中...（ESC 取消）",
   "tui.doneIn": "● %.1fs 完成",

@@ -135,6 +135,7 @@
     "scrollToBottom": "Scorri in basso",
     "failedToSend": "Impossibile inviare",
     "retry": "Riprova",
+    "llmRetry": "Nuovo tentativo di richiesta LLM ({{attempt}}/{{max}}) tra {{wait}}",
     "archivedFromContext": "Archiviato dal contesto",
     "download": "Scarica",
     "queueSendNow": "Invia ora",

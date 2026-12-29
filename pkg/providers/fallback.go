@@ -391,6 +391,16 @@ func (fc *FallbackChain) executeWithRetry(
 			logger.InfoCF("fallback", "backoff: retry attempt", logFields)
 		}
 
+		notifyRetry(ctx, RetryNotice{
+			Provider: provider,
+			Model:    model,
+			Attempt:  attempts,
+			Max:      fc.maxRetries,
+			Wait:     wait,
+			Reason:   failErr.Reason,
+			Err:      lastErr,
+		})
+
 		if serr := fc.sleep(ctx, wait); serr != nil {
 			return nil, serr
 		}

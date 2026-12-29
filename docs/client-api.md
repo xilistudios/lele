@@ -1365,6 +1365,22 @@ Final assembled message payload (always emitted after streaming completes), incl
 }
 ```
 
+#### `llm.retry`
+
+Emitted while a failed model request is being retried, so the client can show the error and the attempt number instead of an idle spinner. Cleared by the next `message.stream`, `message.thinking`, `message.complete`, `tool.executing` or by the final error message.
+
+```json
+{
+  "session_key": "native:client-id:timestamp",
+  "attempt": 2,
+  "max_attempts": 10,
+  "wait_ms": 8000,
+  "error": "429 Too Many Requests",
+  "provider": "nanogpt",
+  "model": "moonshotai/kimi-k2"
+}
+```
+
 #### `tool.executing`
 
 Emitted when a tool starts. Includes tool name, action, arguments, and optional `subagent_session_key` / `tool_call_id`.

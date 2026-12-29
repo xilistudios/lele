@@ -51,6 +51,7 @@ function createMockContext(
     setToolStatus: (updater) => {
       state.toolStatus = typeof updater === 'function' ? updater(state.toolStatus) : updater
     },
+    setLLMRetryStatus: () => {},
     setPendingAttachments: (updater) => {
       if (typeof updater === 'function') {
         state.pendingAttachments = updater(state.pendingAttachments)

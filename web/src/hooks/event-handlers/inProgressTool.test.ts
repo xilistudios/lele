@@ -44,6 +44,7 @@ function makeCtx(initialStreaming: ChatMessage[] = []) {
     setToolStatus: (status: unknown) => {
       toolStatuses.push(status as Record<string, unknown> | null)
     },
+    setLLMRetryStatus: noop,
     setPendingAttachments: noop,
     setApprovalRequest: noop,
     showApprovalResult: noop,

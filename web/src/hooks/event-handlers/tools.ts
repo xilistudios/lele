@@ -21,6 +21,7 @@ export function handleToolExecuting(ctx: MessageEventContext, data: Record<strin
 
   const sessionKey = effectiveSessionKey(ctx, eventSessionKey)
 
+  ctx.setLLMRetryStatus(null)
   ctx.setToolStatus(data as unknown as ToolStatus)
 
   if ((data.tool as string) === 'spawn') {
