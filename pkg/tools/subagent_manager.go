@@ -16,9 +16,15 @@ import (
 	"github.com/xilistudios/lele/pkg/providers"
 )
 
+type attemptCancel struct {
+	cancel  context.CancelFunc
+	attempt uint64
+}
+
 type SubagentManager struct {
 	tasks                      map[string]*SubagentTask
-	cancels                    map[string]context.CancelFunc
+	cancels                    map[string]attemptCancel
+	attempts                   map[string]uint64
 	mu                         sync.RWMutex
 	provider                   providers.LLMProvider
 	defaultModel               string
@@ -73,7 +79,8 @@ type SpawnOptions struct {
 func NewSubagentManager(provider providers.LLMProvider, defaultModel, workspace string, bus *bus.MessageBus, maxIterations int) *SubagentManager {
 	return &SubagentManager{
 		tasks:           make(map[string]*SubagentTask),
-		cancels:         make(map[string]context.CancelFunc),
+		cancels:         make(map[string]attemptCancel),
+		attempts:        make(map[string]uint64),
 		provider:        provider,
 		defaultModel:    defaultModel,
 		bus:             bus,
@@ -82,6 +89,54 @@ func NewSubagentManager(provider providers.LLMProvider, defaultModel, workspace 
 		maxIterations:   maxIterations,
 		nextID:          1,
 		retentionPeriod: 5 * time.Minute,
+	}
+}
+
+func (sm *SubagentManager) installAttemptLocked(task *SubagentTask, cancel context.CancelFunc) {
+	sm.attempts[task.ID]++
+	sm.cancels[task.ID] = attemptCancel{cancel: cancel, attempt: sm.attempts[task.ID]}
+}
+
+func (sm *SubagentManager) currentAttempt(taskID string) uint64 {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.attempts[taskID]
+}
+
+func (sm *SubagentManager) attemptSupersededLocked(taskID string, attempt uint64) bool {
+	return sm.attempts[taskID] != attempt
+}
+
+func (sm *SubagentManager) cancelAttempt(taskID string, attempt uint64) {
+	sm.mu.Lock()
+	entry, ok := sm.cancels[taskID]
+	sm.mu.Unlock()
+	if !ok || entry.attempt != attempt || entry.cancel == nil {
+		return
+	}
+	entry.cancel()
+}
+
+func (sm *SubagentManager) signalAttemptDone(task *SubagentTask, attempt uint64) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if sm.attemptSupersededLocked(task.ID, attempt) {
+		return
+	}
+	task.SignalDone()
+}
+
+func (sm *SubagentManager) releaseAttempt(taskID string, attempt uint64) {
+	sm.mu.Lock()
+	entry, ok := sm.cancels[taskID]
+	if !ok || entry.attempt != attempt {
+		sm.mu.Unlock()
+		return
+	}
+	delete(sm.cancels, taskID)
+	sm.mu.Unlock()
+	if entry.cancel != nil {
+		entry.cancel()
 	}
 }
 
@@ -426,7 +481,8 @@ func BuildOriginSessionKey(channel, chatID string) string {
 
 func (sm *SubagentManager) safeGoroutine(task *SubagentTask, fn func()) {
 	go func() {
-		defer task.SignalDone()
+		attempt := sm.currentAttempt(task.ID)
+		defer sm.signalAttemptDone(task, attempt)
 		defer func() {
 			if r := recover(); r != nil {
 				stack := debug.Stack()
@@ -510,7 +566,7 @@ func (sm *SubagentManager) SpawnWithOptions(ctx context.Context, task, label, ag
 	sm.tasks[taskID] = subagentTask
 
 	taskCtx, cancel := context.WithCancel(context.Background())
-	sm.cancels[taskID] = cancel
+	sm.installAttemptLocked(subagentTask, cancel)
 
 	if initialStatus == SubagentStatusPending {
 		sm.safeGoroutine(subagentTask, func() {
@@ -599,7 +655,7 @@ func (sm *SubagentManager) ContinueTask(ctx context.Context, taskID, guidance st
 	task.resultWaiters = 0
 	task.mu.Unlock()
 	taskCtx, cancel := context.WithCancel(context.Background())
-	sm.cancels[taskID] = cancel
+	sm.installAttemptLocked(task, cancel)
 	sm.mu.Unlock()
 
 	sm.safeGoroutine(task, func() {
@@ -829,9 +885,12 @@ func (sm *SubagentManager) CleanupTerminalTasks() int {
 		if now-task.Updated > thresholdMs {
 			toEvict = append(toEvict, task.OriginSessionKey+":"+taskID)
 			delete(sm.tasks, taskID)
-			if cancel, ok := sm.cancels[taskID]; ok && cancel != nil {
+			delete(sm.attempts, taskID)
+			if entry, ok := sm.cancels[taskID]; ok {
 				delete(sm.cancels, taskID)
-				toCancel = append(toCancel, cancel)
+				if entry.cancel != nil {
+					toCancel = append(toCancel, entry.cancel)
+				}
 			}
 			removed++
 		}
@@ -869,7 +928,7 @@ func (sm *SubagentManager) ListTasks() []*SubagentTask {
 func (sm *SubagentManager) StopTask(taskID string) bool {
 	sm.mu.Lock()
 	task, taskExists := sm.tasks[taskID]
-	cancel, ok := sm.cancels[taskID]
+	entry, ok := sm.cancels[taskID]
 	canStop := taskExists && task != nil && (task.Status == SubagentStatusRunning || task.Status == SubagentStatusNeedsContext || task.Status == SubagentStatusPending)
 	if ok {
 		delete(sm.cancels, taskID)
@@ -883,8 +942,8 @@ func (sm *SubagentManager) StopTask(taskID string) bool {
 		task.SignalDone()
 	}
 	sm.mu.Unlock()
-	if ok && cancel != nil {
-		cancel()
+	if ok && entry.cancel != nil {
+		entry.cancel()
 	}
 	if canStop {
 		sm.reportTerminalStatus(task)
@@ -899,9 +958,9 @@ func (sm *SubagentManager) StopAll() int {
 	cancelled := make([]*SubagentTask, 0, len(sm.cancels))
 	handled := make(map[string]struct{}, len(sm.cancels))
 	pendingCancels := make([]context.CancelFunc, 0, len(sm.cancels))
-	for taskID, cancel := range sm.cancels {
-		if cancel != nil {
-			pendingCancels = append(pendingCancels, cancel)
+	for taskID, entry := range sm.cancels {
+		if entry.cancel != nil {
+			pendingCancels = append(pendingCancels, entry.cancel)
 			stoppedCount++
 		}
 		handled[taskID] = struct{}{}
@@ -984,6 +1043,6 @@ func (sm *SubagentManager) AddTaskForTest(task *SubagentTask, cancel context.Can
 	task.InitDoneChannel()
 	sm.tasks[task.ID] = task
 	if cancel != nil {
-		sm.cancels[task.ID] = cancel
+		sm.installAttemptLocked(task, cancel)
 	}
 }

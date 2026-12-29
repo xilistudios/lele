@@ -164,25 +164,19 @@ func retryPendingLocked(task *SubagentTask) bool {
 }
 
 func (sm *SubagentManager) runTask(ctx context.Context, task *SubagentTask, callback AsyncCallback) {
-	defer func() {
-		sm.mu.Lock()
-		if c, ok := sm.cancels[task.ID]; ok {
-			delete(sm.cancels, task.ID)
-			sm.mu.Unlock()
-			c()
-		} else {
-			sm.mu.Unlock()
-		}
-	}()
+	attempt := sm.currentAttempt(task.ID)
+	defer sm.releaseAttempt(task.ID, attempt)
 
 	for {
-		sm.runTaskImpl(ctx, task, callback)
+		sm.runTaskImpl(ctx, task, callback, attempt)
 
 		sm.mu.Lock()
-		if task.Status != SubagentStatusFailed || task.MaxRetries <= 0 ||
-			task.RetryCount >= task.MaxRetries || !isTransientFailure(task.lastErr) {
+		superseded := sm.attemptSupersededLocked(task.ID, attempt)
+		if superseded || !retryPendingLocked(task) {
 			sm.mu.Unlock()
-			sm.reportTerminalStatus(task)
+			if !superseded {
+				sm.reportTerminalStatus(task)
+			}
 			return
 		}
 
@@ -223,7 +217,7 @@ func (sm *SubagentManager) runTask(ctx context.Context, task *SubagentTask, call
 	}
 }
 
-func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, callback AsyncCallback) {
+func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, callback AsyncCallback, attempt uint64) {
 	startTime := time.Now()
 
 	sm.mu.Lock()
@@ -291,8 +285,8 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 			task.Result = msg
 			task.Updated = time.Now().UnixMilli()
 			var cancel context.CancelFunc
-			if c, ok := sm.cancels[task.ID]; ok {
-				cancel = c
+			if entry, ok := sm.cancels[task.ID]; ok && entry.attempt == attempt {
+				cancel = entry.cancel
 				delete(sm.cancels, task.ID)
 			}
 			sm.mu.Unlock()
@@ -370,12 +364,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 
 	if registerCancel != nil {
 		cleanup := registerCancel(sessionKey, func() {
-			sm.mu.Lock()
-			cancelFn, ok := sm.cancels[task.ID]
-			sm.mu.Unlock()
-			if ok && cancelFn != nil {
-				cancelFn()
-			}
+			sm.cancelAttempt(task.ID, attempt)
 		})
 		defer cleanup()
 	}
@@ -449,10 +438,11 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 	var result *ToolResult
 	defer func() {
 		retryPending := retryPendingLocked(task)
+		superseded := sm.attemptSupersededLocked(task.ID, attempt)
 		var cancel context.CancelFunc
-		if !retryPending {
-			if c, ok := sm.cancels[task.ID]; ok {
-				cancel = c
+		if !retryPending && !superseded {
+			if entry, ok := sm.cancels[task.ID]; ok && entry.attempt == attempt {
+				cancel = entry.cancel
 				delete(sm.cancels, task.ID)
 			}
 		}
@@ -460,7 +450,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		if cancel != nil {
 			cancel()
 		}
-		if callback != nil && result != nil && !retryPending {
+		if callback != nil && result != nil && !retryPending && !superseded {
 			callback(ctx, result)
 		}
 	}()

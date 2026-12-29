@@ -218,6 +218,38 @@ func TestQueueFeedback_RunningTaskReachesProviderOnLaterCall(t *testing.T) {
 	}
 }
 
+func TestQueueFeedback_QueuedDuringLastPermittedToolCallReachesProvider(t *testing.T) {
+	provider := &scriptedProvider{responses: []*providers.LLMResponse{
+		{ToolCalls: []providers.ToolCall{{ID: "call-1", Name: "feedbackprobe", Arguments: map[string]interface{}{}}}},
+		{Content: "STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted"},
+	}}
+	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 1)
+	probe := &feedbackProbeTool{sm: sm, content: "keep the diff small"}
+	sm.RegisterTool(probe)
+
+	result, err := sm.SpawnWithOptions(context.Background(), "do the thing", "label", "main", "native", "chat-1", nil, SpawnOptions{})
+	if err != nil {
+		t.Fatalf("SpawnWithOptions: %v", err)
+	}
+	taskID := spawnTaskID(t, result)
+
+	task := awaitTaskDone(t, sm, taskID)
+	if task.Status != SubagentStatusCompleted {
+		t.Fatalf("task status = %q, want %q (result=%q)", task.Status, SubagentStatusCompleted, task.Result)
+	}
+	if _, status, queueErr := probe.outcome(); queueErr != nil || status != "queued" {
+		t.Fatalf("QueueFeedback from the last permitted tool call = (%q, %v), want (queued, nil)", status, queueErr)
+	}
+
+	calls := provider.msgs
+	if len(calls) != 2 {
+		t.Fatalf("provider calls = %d, want 2 (the feedback left pending at the iteration limit must force another request)", len(calls))
+	}
+	if got := countFeedbackMessages(calls[1], "keep the diff small"); got != 1 {
+		t.Fatalf("the request after the limit carried %d feedback notices, want exactly 1: %+v", got, calls[1])
+	}
+}
+
 func TestQueueFeedback_EachItemDeliveredOnceInOrder(t *testing.T) {
 	provider := &scriptedProvider{responses: []*providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{{ID: "call-1", Name: "feedbackscript", Arguments: map[string]interface{}{}}}},
@@ -278,18 +310,24 @@ func TestQueueFeedback_EachItemDeliveredOnceInOrder(t *testing.T) {
 }
 
 type feedbackGateProvider struct {
-	mu      sync.Mutex
-	calls   int
-	msgs    [][]providers.Message
-	reached chan struct{}
-	gate    chan struct{}
+	mu          sync.Mutex
+	calls       int
+	msgs        [][]providers.Message
+	reached     chan struct{}
+	gate        chan struct{}
+	reachedOnce sync.Once
+	gateOnce    sync.Once
 }
 
 func newFeedbackGateProvider() *feedbackGateProvider {
 	return &feedbackGateProvider{reached: make(chan struct{}), gate: make(chan struct{})}
 }
 
-func (p *feedbackGateProvider) Chat(_ context.Context, messages []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
+func (p *feedbackGateProvider) release() {
+	p.gateOnce.Do(func() { close(p.gate) })
+}
+
+func (p *feedbackGateProvider) Chat(ctx context.Context, messages []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
 	p.mu.Lock()
 	p.calls++
 	call := p.calls
@@ -306,8 +344,12 @@ func (p *feedbackGateProvider) Chat(_ context.Context, messages []providers.Mess
 			Arguments: map[string]interface{}{},
 		}}}, nil
 	case 2:
-		close(p.reached)
-		<-p.gate
+		p.reachedOnce.Do(func() { close(p.reached) })
+		select {
+		case <-p.gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return &providers.LLMResponse{Content: "STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted"}, nil
 }
@@ -324,6 +366,7 @@ func (p *feedbackGateProvider) captured() [][]providers.Message {
 
 func TestQueueFeedback_DeliveredWhenFinalRequestIsInFlight(t *testing.T) {
 	provider := newFeedbackGateProvider()
+	t.Cleanup(provider.release)
 	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 5)
 	sm.RegisterTool(mockTool{})
 
@@ -344,7 +387,7 @@ func TestQueueFeedback_DeliveredWhenFinalRequestIsInFlight(t *testing.T) {
 		t.Fatalf("QueueFeedback = (%q, %v), want (queued, nil)", status, err)
 	}
 
-	close(provider.gate)
+	provider.release()
 
 	task := awaitTaskDone(t, sm, taskID)
 	if task.Status != SubagentStatusCompleted {

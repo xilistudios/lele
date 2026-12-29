@@ -672,7 +672,9 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 			recordMessage(config, guidanceMsg)
 		}
 
-		messages, _ = appendFeedback(messages, config)
+		if maxIterations < 0 || iteration < maxIterations {
+			messages, _ = appendFeedback(messages, config)
+		}
 
 		if reduced, evicted := EnforceImageBudget(messages); evicted > 0 {
 			messages = reduced
