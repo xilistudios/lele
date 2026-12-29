@@ -296,11 +296,12 @@ Even so, avoid placing secrets in prompts, memory files, or user-facing session 
 ### Redaction of tool output (the log redactor)
 
 Tool output is passed through a redactor before it is handed to the model: every *known* keyring value
-longer than 8 characters is replaced by its `{{SECRET:<name>}}` placeholder (longest value first). It is a
+of 8 characters or more is replaced by its `{{SECRET:<name>}}` placeholder (longest value first). It is a
 mitigation, not a guarantee — know its limits:
 
-- **8-character floor.** A shorter value is never redacted, because a 1–7 character string matches ordinary
-  text far more often than it identifies a secret. Store secrets of 8+ characters.
+- **8-character floor.** A value shorter than 8 characters is never redacted, because a 1–7 character
+  string matches ordinary text far more often than it identifies a secret. Store secrets of 8+
+  characters.
 - **Exact substring matching, nothing else.** The comparison is a literal `strings.ReplaceAll` per value.
   A secret that reaches the output encoded (base64, URL-escaped, JSON-escaped), split across lines, chunked
   into pieces, hashed, or with any character changed is **not** redacted. So is a secret lele does not carry

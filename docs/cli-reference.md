@@ -2,21 +2,39 @@
 
 This page summarizes the current top-level CLI commands and their main subcommands.
 
+## Usage
+
+```bash
+lele [-c|--config-dir <path>] <command>
+```
+
+Running `lele` with no command prints the help and exits 1.
+
+| Global flag | Description |
+| --- | --- |
+| `-c, --config-dir <path>` | Run against another config dir (`LELE_CONFIG_DIR`). Also accepted as `-c=<path>` / `--config-dir=<path>`. The path must exist and be a directory. |
+| `-s, --session <key>` | Session to resume, for `agent` and `tui`. Also accepted as `-s=<key>` / `--session=<key>`. `lele -s <key>` with no command opens the TUI in that session. |
+
 ## Top-Level Commands
 
 | Command | Description |
 | --- | --- |
 | `lele onboard` | Initialize config and workspace |
 | `lele agent` | Interact with the agent directly |
+| `lele tui` | Interact with the agent via TUI |
 | `lele auth` | Manage provider authentication |
 | `lele gateway` | Start the gateway runtime |
 | `lele web` | Manage the web server |
 | `lele status` | Show runtime/config status |
 | `lele cron` | Manage scheduled jobs |
 | `lele migrate` | Migrate from OpenClaw |
+| `lele migrate-storage` | Migrate legacy JSON storage to SQLite |
 | `lele skills` | Manage skills |
 | `lele client` | Manage native channel clients |
+| `lele models` | Model catalog (refresh, list, providers) |
 | `lele mcp` | Manage MCP servers (see `docs/mcp.md`) |
+| `lele secrets` | Manage keyring secrets (list, show, get, set, update, remove, status) |
+| `lele update` | Update lele to the latest release |
 | `lele version` | Show version information |
 
 ## `lele agent`
@@ -26,6 +44,18 @@ Common usage:
 ```bash
 lele agent
 lele agent -m "What changed in this repo?"
+lele agent -s <key>
+```
+
+## `lele tui`
+
+Interactive terminal UI client. `-s <key>` resumes a session; `lele -s <key>` with
+no command opens the TUI in that session:
+
+```bash
+lele tui
+lele tui -s <key>
+lele -s <key>
 ```
 
 ## `lele auth`
@@ -195,6 +225,70 @@ lele mcp logout issues
 
 Full reference: `docs/mcp.md` ("Managing servers from the CLI", "OAuth 2.1").
 
+## `lele models`
+
+Model catalog commands. They work on a local cache of the catalog and need no
+running gateway.
+
+Subcommands:
+
+- `refresh` — download/update the catalog cache from GitHub (120 s timeout). If
+  the download fails but a cached catalog exists, the cached copy is used
+  instead of exiting.
+- `providers` — list catalog providers (id, name, model count, API base), sorted
+  by id.
+- `list [provider]` — list models for every provider, or only for `provider`.
+  Lines carry `ctx=<n>`, `vision` and `thinking` markers when the catalog knows
+  them.
+
+```bash
+lele models refresh
+lele models providers
+lele models list
+lele models list openrouter
+```
+
+- Cache: `~/.lele/cache/catalog/`
+- Remote base: `https://raw.githubusercontent.com/xilistudios/lele/main/catalog`
+- `LELE_CATALOG_BASE_URL` overrides the remote base.
+
+## `lele secrets`
+
+Manage keyring secrets. Works on the local vault — no gateway is required.
+
+```text
+lele secrets list [query] [--json]
+lele secrets show <name> [--json]
+lele secrets get <name>
+lele secrets set <name> [--value <v> | --stdin] [--description <d>] [--tag <t>]… [--scope <agent-id>]…
+lele secrets update <name> [--value <v> | --stdin] [--description <d>] [--tag <t>]… [--scope <agent-id>]…
+lele secrets remove <name>
+lele secrets status
+```
+
+- `list [query] [--json]` — list stored secrets (names, description, tags, scope,
+  last update). Never prints values.
+- `show <name> [--json]` — metadata plus the masked value.
+- `get <name>` — print the raw value (pipe friendly).
+- `set <name>` — create or replace a secret. On a terminal, `set` without
+  `--value`/`--stdin` prompts with echo disabled. `--value` and `--stdin` are
+  mutually exclusive.
+- `update <name>` — replace an existing secret's fields. Flags you omit are
+  cleared, so an `update` without `--scope` makes the secret readable by every
+  agent; with neither value flag the stored value is kept.
+- `remove <name>` — delete a secret (aliases `rm`, `delete`).
+- `status` — keyring state: `enabled`, `backend` and the secret count.
+
+```bash
+lele secrets list
+lele secrets show openai.api_key
+lele secrets get openai.api_key | pbcopy
+lele secrets set openai.api_key --description "OpenAI API key" --tag llm
+lele secrets update openai.api_key --description "rotated 2026-11"
+lele secrets remove old.token
+lele secrets status
+```
+
 ## `lele update`
 
 Self-update from GitHub Releases (stable channel only).
@@ -245,6 +339,27 @@ lele migrate
 lele migrate --dry-run
 lele migrate --refresh
 lele migrate --force
+```
+
+## `lele migrate-storage`
+
+Migrate legacy JSON storage to SQLite.
+
+Options:
+
+- `--dry-run` — show what would be migrated without writing to the database
+- `--rollback` — restore the JSON files from the backup and keep the SQLite
+  store aside (`lele.db.before-rollback-<timestamp>`; nothing is deleted)
+- `-y, --yes` — confirm the rollback of a store that holds data written since the
+  migration (that data is not restored by the JSON backup)
+- `--help` — show this help
+
+Examples:
+
+```bash
+lele migrate-storage
+lele migrate-storage --dry-run
+lele migrate-storage --rollback --yes
 ```
 
 ## Related Docs

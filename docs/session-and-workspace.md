@@ -111,6 +111,13 @@ Session behavior is configured under:
 
 When enabled, an idle conversation can automatically start fresh after the configured threshold.
 
+> **Default nuance**: the built-in defaults (`DefaultConfig()`, used when no
+> config file exists) set `session.ephemeral` to `true`, but `LoadConfig`
+> forces it to `false` whenever a `config.json` **exists and omits the key**
+> (`SessionEphemeralFileDefault` in `pkg/config/config.go`; the Web UI's
+> editable document uses the same `false` default). Set `"ephemeral": true`
+> explicitly in `config.json` to get ephemeral sessions.
+
 ## Named-Agent Workspaces
 
 Named agents can use different workspaces. This is useful when you want:

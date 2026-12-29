@@ -2,7 +2,9 @@
 
 lele releases are signed with a single **ed25519** key. One detached signature is
 published per release, over the SHA-256 checksums file, and every verification
-path in the project checks that signature **before** it trusts any checksum.
+path in the project (`lele update`, `install.sh`) checks that signature **before**
+it trusts any checksum. The Windows installer `install.ps1` is the one exception —
+it verifies the checksum but not the signature (see `install.ps1` below).
 
 ## Why
 
@@ -124,8 +126,10 @@ best-effort on authenticity:
 - **No signature published** (releases published before this scheme) → warning,
   install proceeds. This is what makes the transition below work.
 
-`install.ps1` (Windows) is out of scope of this change: it verifies nothing today
-and is tracked separately.
+`install.ps1` (Windows) verifies the SHA-256 checksum of the archive against the
+release `checksums.txt`, but it does not verify the ed25519 signature: it never
+fetches the `.sig` file, so the checksums it trusts are unsigned. Adding the
+signature check there is tracked separately.
 
 ## Transition semantics
 
