@@ -114,15 +114,15 @@ type AgentToolInfo struct {
 }
 
 type SubagentTaskInfo struct {
-	TaskID     string
-	SessionKey string
-	Label      string
-	AgentID    string
-	Status     string
-	Summary    string
-	Created    int64
-	Updated    int64
-	Iterations int
+	TaskID     string `json:"task_id"`
+	SessionKey string `json:"session_key"`
+	Label      string `json:"label"`
+	AgentID    string `json:"agent_id"`
+	Status     string `json:"status"`
+	Summary    string `json:"summary"`
+	Created    int64  `json:"created"`
+	Updated    int64  `json:"updated"`
+	Iterations int    `json:"iterations"`
 }
 
 type ActiveSessionInfo struct {

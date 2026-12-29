@@ -35,6 +35,8 @@ var ErrPairingUnavailable = errors.New("pairing unavailable")
 
 const DesktopClientID = "desktop-local"
 
+const LocalCLIClientID = "cli-local"
+
 func NewAuthManager(cfg *config.NativeConfig, leleDir string) (*AuthManager, error) {
 	secret, err := generateSecret()
 	if err != nil {
@@ -794,6 +796,53 @@ func (am *AuthManager) RegisterDesktopClient(token, refreshToken string) error {
 	}
 
 	return nil
+}
+
+func (am *AuthManager) RegisterLocalCLIClient() (string, error) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+
+	if am.store == nil {
+		return "", fmt.Errorf("client store not initialized")
+	}
+
+	token, err := generateToken()
+	if err != nil {
+		return "", err
+	}
+	refreshToken, err := generateToken()
+	if err != nil {
+		return "", err
+	}
+
+	now := time.Now()
+	client := &ClientInfo{
+		ClientID:    LocalCLIClientID,
+		TokenHash:   hashToken(token),
+		RefreshHash: hashToken(refreshToken),
+		DeviceName:  "Lele CLI",
+		Created:     now,
+		LastSeen:    now,
+		Expires:     now.AddDate(10, 0, 0),
+		SessionKeys: []string{LocalCLIClientID},
+	}
+
+	previous, hadPrevious := am.store.Clients[LocalCLIClientID]
+	am.store.Clients[LocalCLIClientID] = client
+
+	if err := am.persistClientLocked(LocalCLIClientID); err != nil {
+		if hadPrevious {
+			am.store.Clients[LocalCLIClientID] = previous
+		} else {
+			delete(am.store.Clients, LocalCLIClientID)
+		}
+		logger.ErrorCF("native", "Failed to save store after registering local CLI client", map[string]interface{}{
+			"error": err.Error(),
+		})
+		return "", err
+	}
+
+	return token, nil
 }
 
 func (am *AuthManager) ValidateToken(token string) (*ClientInfo, bool) {

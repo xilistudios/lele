@@ -626,6 +626,12 @@ func RegisterNativeRoutes(mux *http.ServeMux, resolve func() *NativeChannel) {
 	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/summary", rt.authed((*NativeChannel).handleSessionSummary))
 	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/compact", rt.authed((*NativeChannel).handleSessionCompact))
 	mux.HandleFunc("GET /api/v1/chat/sessions/{sessionKey}/subagents", rt.authed((*NativeChannel).handleSessionSubagents))
+	mux.HandleFunc("GET /api/v1/chat/active", rt.authed((*NativeChannel).handleChatActive))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/stop", rt.authedBody((*NativeChannel).handleSessionStop))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/feedback", rt.authedBody((*NativeChannel).handleSessionFeedback))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/ask", rt.authedBody((*NativeChannel).handleSessionAsk))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/subagents/{taskID}/stop", rt.authedBody((*NativeChannel).handleSubagentStop))
+	mux.HandleFunc("POST /api/v1/chat/sessions/{sessionKey}/subagents/{taskID}/feedback", rt.authedBody((*NativeChannel).handleSubagentFeedback))
 
 	mux.HandleFunc("GET /api/v1/agents", rt.authed((*NativeChannel).handleAgents))
 	mux.HandleFunc("GET /api/v1/agents/{agentID}", rt.authed((*NativeChannel).handleAgentInfo))
@@ -1480,6 +1486,9 @@ func (n *NativeChannel) validateSessionOwnership(clientID, sessionKey string) bo
 	client, ok := n.auth.GetClient(clientID)
 	if !ok {
 		return false
+	}
+	if client.ClientID == LocalCLIClientID {
+		return true
 	}
 	if n.clientOwnsKey(client, sessionKey) {
 		return true
