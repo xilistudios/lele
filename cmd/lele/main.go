@@ -113,6 +113,8 @@ func main() {
 		modelsCmd()
 	case "mcp":
 		mcpCmd()
+	case "secrets":
+		secretsCmd()
 	case "update":
 		updateCmd()
 	case "tui":
@@ -126,31 +128,60 @@ func main() {
 	}
 }
 
+var sessionValueFlags = map[string]bool{
+	"-m":        true,
+	"--message": true,
+}
+
 func parseSessionFlag(args []string) (sessionID string, remaining []string) {
+	if !sessionFlagAllowed(args) {
+		return "", args
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			return "", args
+		}
 		if strings.HasPrefix(arg, "--session=") {
-			sessionID = strings.TrimPrefix(arg, "--session=")
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return sessionID, remaining
+			return strings.TrimPrefix(arg, "--session="), dropArgs(args, i, 1)
 		}
 		if strings.HasPrefix(arg, "-s=") {
-			sessionID = strings.TrimPrefix(arg, "-s=")
-			remaining = append(remaining, args[:i]...)
-			remaining = append(remaining, args[i+1:]...)
-			return sessionID, remaining
+			return strings.TrimPrefix(arg, "-s="), dropArgs(args, i, 1)
 		}
 		if arg == "-s" || arg == "--session" {
 			if i+1 < len(args) {
-				sessionID = args[i+1]
-				remaining = append(remaining, args[:i]...)
-				remaining = append(remaining, args[i+2:]...)
-				return sessionID, remaining
+				return args[i+1], dropArgs(args, i, 2)
 			}
+			continue
+		}
+		if sessionValueFlags[arg] {
+			i++
 		}
 	}
 	return "", args
+}
+
+func sessionFlagAllowed(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return arg == "agent" || arg == "tui"
+		}
+		if arg == "-s" || arg == "--session" {
+			i++
+		}
+	}
+	return true
+}
+
+func dropArgs(args []string, at, width int) []string {
+	remaining := make([]string, 0, len(args)-width)
+	remaining = append(remaining, args[:at]...)
+	remaining = append(remaining, args[at+width:]...)
+	return remaining
 }
 
 func parseConfigDirFlag(args []string) (configDir string, remaining []string) {

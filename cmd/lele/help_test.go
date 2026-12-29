@@ -47,6 +47,7 @@ func TestPrintHelp_ContainsCommands(t *testing.T) {
 		"skills",
 		"client",
 		"mcp",
+		"secrets",
 		"update",
 		"version",
 	}
@@ -120,6 +121,26 @@ func TestSkillsHelp_ContainsCommands(t *testing.T) {
 	for _, cmd := range expectedCommands {
 		if !regexp.MustCompile(cmd).MatchString(output) {
 			t.Errorf("skillsHelp should contain command '%s'", cmd)
+		}
+	}
+}
+
+func TestSecretsHelp_ContainsCommands(t *testing.T) {
+	output := captureOutput(secretsHelp)
+
+	expectedCommands := []string{
+		"list",
+		"show",
+		"get",
+		"set",
+		"update",
+		"remove",
+		"status",
+	}
+
+	for _, cmd := range expectedCommands {
+		if !regexp.MustCompile(cmd).MatchString(output) {
+			t.Errorf("secretsHelp should contain command '%s'", cmd)
 		}
 	}
 }

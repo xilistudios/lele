@@ -172,6 +172,19 @@ func (s *Service) SetFromAgent(name, value, description string, tags, scope []st
 	return nil
 }
 
+func (s *Service) withVaultLock(fn func() error) error {
+	locker, ok := s.store.(vaultLocker)
+	if !ok {
+		return fn()
+	}
+	release, err := locker.LockVault()
+	if err != nil {
+		return fmt.Errorf("keyring: lock vault: %w", err)
+	}
+	defer release()
+	return fn()
+}
+
 func (s *Service) set(name, value, description string, tags, scope []string, source string, mustExist bool) error {
 	if err := s.EnsureOpen(); err != nil {
 		return err
@@ -181,46 +194,48 @@ func (s *Service) set(name, value, description string, tags, scope []string, sou
 		return errors.New("keyring: secret name is required")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.withVaultLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
-	now := time.Now()
-	existing, err := s.store.Get(name)
-	if err != nil {
-		return err
-	}
-	if mustExist && existing == nil {
-		return ErrNotFound
-	}
-
-	sec := &Secret{
-		Name:        name,
-		Description: description,
-		Value:       value,
-		Tags:        tags,
-		Scope:       scope,
-		UpdatedAt:   now,
-		CreatedBy:   source,
-	}
-	if existing != nil {
-		sec.CreatedAt = existing.CreatedAt
-		if sec.CreatedBy == "" {
-			sec.CreatedBy = existing.CreatedBy
+		now := time.Now()
+		existing, err := s.store.Get(name)
+		if err != nil {
+			return err
 		}
-		if mustExist {
-			sec.CreatedBy = existing.CreatedBy
-			if sec.Value == "" {
-				sec.Value = existing.Value
+		if mustExist && existing == nil {
+			return ErrNotFound
+		}
+
+		sec := &Secret{
+			Name:        name,
+			Description: description,
+			Value:       value,
+			Tags:        tags,
+			Scope:       scope,
+			UpdatedAt:   now,
+			CreatedBy:   source,
+		}
+		if existing != nil {
+			sec.CreatedAt = existing.CreatedAt
+			if sec.CreatedBy == "" {
+				sec.CreatedBy = existing.CreatedBy
 			}
+			if mustExist {
+				sec.CreatedBy = existing.CreatedBy
+				if sec.Value == "" {
+					sec.Value = existing.Value
+				}
+			}
+		} else {
+			sec.CreatedAt = now
 		}
-	} else {
-		sec.CreatedAt = now
-	}
 
-	if err := s.store.Set(sec); err != nil {
-		return err
-	}
-	return s.store.Flush()
+		if err := s.store.Set(sec); err != nil {
+			return err
+		}
+		return s.store.Flush()
+	})
 }
 
 func (s *Service) DeleteFromUI(name, source string) error {
@@ -244,16 +259,18 @@ func (s *Service) delete(name string) error {
 	if err := s.EnsureOpen(); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	deleted, err := s.store.Delete(name)
-	if err != nil {
-		return err
-	}
-	if !deleted {
-		return ErrNotFound
-	}
-	return s.store.Flush()
+	return s.withVaultLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		deleted, err := s.store.Delete(name)
+		if err != nil {
+			return err
+		}
+		if !deleted {
+			return ErrNotFound
+		}
+		return s.store.Flush()
+	})
 }
 
 func (s *Service) ListForAgent(agentID string) ([]SecretMeta, error) {
