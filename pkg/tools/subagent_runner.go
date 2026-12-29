@@ -446,12 +446,24 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 				delete(sm.cancels, task.ID)
 			}
 		}
+		deliver := callback != nil && result != nil && !retryPending && !superseded
+		var deliveryDone chan struct{}
+		if deliver {
+			deliveryDone = make(chan struct{})
+			task.delivering = true
+			task.deliveryDone = deliveryDone
+		}
 		sm.mu.Unlock()
 		if cancel != nil {
 			cancel()
 		}
-		if callback != nil && result != nil && !retryPending && !superseded {
+		if deliver {
 			callback(ctx, result)
+			sm.mu.Lock()
+			task.delivering = false
+			task.deliveryDone = nil
+			close(deliveryDone)
+			sm.mu.Unlock()
 		}
 	}()
 

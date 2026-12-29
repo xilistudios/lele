@@ -46,6 +46,8 @@ type SubagentTask struct {
 	resultWaiters        int
 	lastErr              error
 	mu                   *sync.Mutex
+	delivering           bool
+	deliveryDone         chan struct{}
 }
 
 func (task *SubagentTask) DoneChannel() <-chan struct{} {

@@ -630,39 +630,51 @@ func (sm *SubagentManager) ContinueTask(ctx context.Context, taskID, guidance st
 	}
 
 	sm.CleanupTerminalTasks()
-	sm.mu.Lock()
-	task, ok := sm.tasks[taskID]
-	if !ok {
+	for {
+		sm.mu.Lock()
+		task, ok := sm.tasks[taskID]
+		if !ok {
+			sm.mu.Unlock()
+			return "", fmt.Errorf("subagent task not found: %s", taskID)
+		}
+		if task.Status != SubagentStatusNeedsContext {
+			status := task.Status
+			sm.mu.Unlock()
+			return "", fmt.Errorf("subagent task %s is not waiting for context (status: %s)", taskID, status)
+		}
+		if task.delivering {
+			deliveryDone := task.deliveryDone
+			sm.mu.Unlock()
+			select {
+			case <-deliveryDone:
+				continue
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+
+		task.Guidance = append(task.Guidance, guidance)
+		task.Status = SubagentStatusRunning
+		task.lastErr = nil
+		task.Updated = time.Now().UnixMilli()
+		if task.mu == nil {
+			task.mu = &sync.Mutex{}
+		}
+		task.mu.Lock()
+		task.doneCh = make(chan struct{})
+		task.resultClaimed = false
+		task.resultWaiters = 0
+		task.mu.Unlock()
+		taskCtx, cancel := context.WithCancel(context.Background())
+		sm.installAttemptLocked(task, cancel)
 		sm.mu.Unlock()
-		return "", fmt.Errorf("subagent task not found: %s", taskID)
-	}
-	if task.Status != SubagentStatusNeedsContext {
-		status := task.Status
-		sm.mu.Unlock()
-		return "", fmt.Errorf("subagent task %s is not waiting for context (status: %s)", taskID, status)
-	}
 
-	task.Guidance = append(task.Guidance, guidance)
-	task.Status = SubagentStatusRunning
-	task.lastErr = nil
-	task.Updated = time.Now().UnixMilli()
-	if task.mu == nil {
-		task.mu = &sync.Mutex{}
+		sm.safeGoroutine(task, func() {
+			sm.runTask(taskCtx, task, callback)
+		})
+
+		return fmt.Sprintf("Continuing subagent task %s with new guidance.", taskID), nil
 	}
-	task.mu.Lock()
-	task.doneCh = make(chan struct{})
-	task.resultClaimed = false
-	task.resultWaiters = 0
-	task.mu.Unlock()
-	taskCtx, cancel := context.WithCancel(context.Background())
-	sm.installAttemptLocked(task, cancel)
-	sm.mu.Unlock()
-
-	sm.safeGoroutine(task, func() {
-		sm.runTask(taskCtx, task, callback)
-	})
-
-	return fmt.Sprintf("Continuing subagent task %s with new guidance.", taskID), nil
 }
 
 func (sm *SubagentManager) QueueFeedback(taskID, content string) (string, error) {
