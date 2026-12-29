@@ -444,3 +444,40 @@ func TestShellTool_WorkingDirTraversal(t *testing.T) {
 		t.Errorf("Expected traversal working_dir to be blocked")
 	}
 }
+
+func TestShellTool_WorkDirFromContext(t *testing.T) {
+	agentWorkspace := t.TempDir()
+	openedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(openedDir, "marker.txt"), []byte("from opened dir"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	tool := NewExecTool(agentWorkspace, false)
+	result := tool.Execute(WithWorkDir(context.Background(), openedDir), map[string]interface{}{
+		"command": "cat marker.txt",
+	})
+
+	if result.IsError {
+		t.Fatalf("expected success in the context work dir, got error: %s", result.ForLLM)
+	}
+	if !strings.Contains(result.ForUser, "from opened dir") {
+		t.Errorf("expected output from the context work dir, got: %s", result.ForUser)
+	}
+}
+
+func TestShellTool_WorkDirFromContextIsTheRestrictionRoot(t *testing.T) {
+	openedDir := t.TempDir()
+	outside := t.TempDir()
+	tool := NewExecTool(t.TempDir(), true)
+
+	ctx := WithWorkDir(context.Background(), openedDir)
+	allowed := tool.Execute(ctx, map[string]interface{}{"command": "pwd"})
+	if allowed.IsError {
+		t.Fatalf("expected the context work dir to be allowed, got: %s", allowed.ForLLM)
+	}
+
+	denied := tool.Execute(ctx, map[string]interface{}{"command": "pwd", "working_dir": outside})
+	if !denied.IsError || !strings.Contains(denied.ForLLM, "access denied") {
+		t.Fatalf("expected working_dir outside the context work dir to be blocked, got: %s", denied.ForLLM)
+	}
+}

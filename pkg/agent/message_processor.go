@@ -46,6 +46,10 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 		return mp.processSystemMessage(ctx, msg)
 	}
 
+	if workDir := strings.TrimSpace(msg.Metadata[bus.MetadataWorkDir]); workDir != "" {
+		ctx = tools.WithWorkDir(ctx, workDir)
+	}
+
 	if response, handled := mp.al.commandHandler.handleCommand(ctx, msg); handled {
 		return response, nil
 	}

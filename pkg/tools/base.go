@@ -15,7 +15,17 @@ const (
 	approvedCommandCtxKey contextKey = "exec_approved_command"
 
 	subagentScopeCtxKey contextKey = "tool_subagent_scope"
+	workDirCtxKey       contextKey = "tool_work_dir"
 )
+
+func WithWorkDir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, workDirCtxKey, dir)
+}
+
+func WorkDirFromCtx(ctx context.Context) string {
+	dir, _ := ctx.Value(workDirCtxKey).(string)
+	return dir
+}
 
 func WithSubagentScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, subagentScopeCtxKey, true)
