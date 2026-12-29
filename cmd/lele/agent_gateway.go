@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,17 +22,18 @@ import (
 const (
 	gatewayDefaultTimeout = 10 * time.Second
 	gatewayAskTimeout     = 120 * time.Second
+	gatewayReloadGrace    = 300 * time.Millisecond
 	cliTokenFileName      = "cli-token.json"
 )
 
 type gatewayClient struct {
-	baseURL     string
-	token       string
-	httpClient  *http.Client
-	cfg         *config.Config
-	leleDir     string
-	tokenPath   string
-	lastTimeout time.Duration
+	baseURL    string
+	token      string
+	httpClient *http.Client
+	cfg        *config.Config
+	leleDir    string
+	tokenPath  string
+	retryWait  func(time.Duration) <-chan time.Time
 }
 
 type cliTokenCache struct {
@@ -52,13 +54,18 @@ func (e *gatewayAPIError) Error() string {
 }
 
 func newGatewayClient(cfg *config.Config) (*gatewayClient, error) {
+	host, err := gatewayDialHost(cfg.EffectiveServerHost())
+	if err != nil {
+		return nil, err
+	}
 	leleDir := config.GetLeleDir()
 	client := &gatewayClient{
-		baseURL:    "http://" + cfg.EffectiveServerHost() + ":" + strconv.Itoa(cfg.EffectiveServerPort()),
+		baseURL:    "http://" + net.JoinHostPort(host, strconv.Itoa(cfg.EffectiveServerPort())),
 		httpClient: &http.Client{},
 		cfg:        cfg,
 		leleDir:    leleDir,
 		tokenPath:  filepath.Join(leleDir, cliTokenFileName),
+		retryWait:  time.After,
 	}
 
 	client.token = loadCLIToken(client.tokenPath)
@@ -69,6 +76,30 @@ func newGatewayClient(cfg *config.Config) (*gatewayClient, error) {
 		return nil, err
 	}
 	return client, nil
+}
+
+func gatewayDialHost(configured string) (string, error) {
+	host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(configured), "["), "]")
+	if host == "" || host == "*" {
+		return config.DefaultGatewayHost, nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() {
+			return config.DefaultGatewayHost, nil
+		}
+		if ip.IsLoopback() {
+			return host, nil
+		}
+		return "", gatewayLoopbackHostError(configured)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return "localhost", nil
+	}
+	return "", gatewayLoopbackHostError(configured)
+}
+
+func gatewayLoopbackHostError(host string) error {
+	return fmt.Errorf("the local CLI control client only connects to a loopback gateway (configured host %q); run 'lele gateway' on this machine", host)
 }
 
 func loadCLIToken(path string) string {
@@ -116,8 +147,6 @@ func (c *gatewayClient) mintToken() error {
 }
 
 func (c *gatewayClient) do(method, path string, body any, out any, timeout time.Duration) error {
-	c.lastTimeout = timeout
-
 	var payload []byte
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -136,6 +165,7 @@ func (c *gatewayClient) do(method, path string, body any, out any, timeout time.
 		if mintErr := c.mintToken(); mintErr != nil {
 			return fmt.Errorf("refreshing the local CLI token: %w", mintErr)
 		}
+		c.waitReloadGrace()
 		status, data, err = c.send(method, path, payload, timeout)
 		if err != nil {
 			return err
@@ -155,6 +185,14 @@ func (c *gatewayClient) do(method, path string, body any, out any, timeout time.
 		return fmt.Errorf("decoding the gateway response: %w", err)
 	}
 	return nil
+}
+
+func (c *gatewayClient) waitReloadGrace() {
+	wait := c.retryWait
+	if wait == nil {
+		wait = time.After
+	}
+	<-wait(gatewayReloadGrace)
 }
 
 func (c *gatewayClient) send(method, path string, payload []byte, timeout time.Duration) (int, []byte, error) {

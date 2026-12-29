@@ -453,6 +453,16 @@ func TestGatewayClientTokenCacheMintsOnceAndReuses(t *testing.T) {
 		t.Fatalf("cli-token.json = %q after the second client, want the first token %q", cached, firstToken)
 	}
 
+	if err := os.Chmod(tokenPath, 0o644); err != nil {
+		t.Fatalf("chmod %s: %v", tokenPath, err)
+	}
+	info, err = os.Stat(tokenPath)
+	if err != nil {
+		t.Fatalf("stat %s: %v", tokenPath, err)
+	}
+	if perm := info.Mode().Perm(); perm == 0o600 {
+		t.Fatalf("cli-token.json mode = %o, want a relaxed mode before the repair path", perm)
+	}
 	if err := os.WriteFile(tokenPath, []byte(`{"token":""}`), 0o644); err != nil {
 		t.Fatalf("write %s: %v", tokenPath, err)
 	}
@@ -500,8 +510,21 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 	if err := writeCLIToken(gatewayTokenPath(leleDir), staleToken); err != nil {
 		t.Fatalf("seeding the token cache: %v", err)
 	}
+
+	var mu sync.Mutex
+	attempts := 0
+	waits := []time.Duration{}
+	waitsBeforeRetry := -1
+
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer "+staleToken {
+		mu.Lock()
+		attempts++
+		attempt := attempts
+		if attempt > 1 {
+			waitsBeforeRetry = len(waits)
+		}
+		mu.Unlock()
+		if attempt == 1 {
 			writeGatewayFakeError(w, http.StatusUnauthorized, "invalid token", "unauthorized")
 			return
 		}
@@ -512,8 +535,16 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newGatewayClient: %v", err)
 	}
-	if client.token != staleToken {
-		t.Fatalf("client token = %q, want the cached token %q", client.token, staleToken)
+	if client.retryWait == nil {
+		t.Fatal("newGatewayClient left retryWait unset, want the grace wait injected by default")
+	}
+	client.retryWait = func(d time.Duration) <-chan time.Time {
+		mu.Lock()
+		waits = append(waits, d)
+		mu.Unlock()
+		released := make(chan time.Time)
+		close(released)
+		return released
 	}
 
 	resp, err := client.sessionFeedback("cli:default", "keep going")
@@ -535,9 +566,6 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 	if refreshed == "" || refreshed == staleToken {
 		t.Fatalf("cli-token.json = %q, want a freshly minted token", refreshed)
 	}
-	if client.token != refreshed {
-		t.Errorf("client token = %q, want the refreshed token %q", client.token, refreshed)
-	}
 	if reqs[1].Auth != "Bearer "+refreshed {
 		t.Errorf("retry Authorization = %q, want the refreshed token", reqs[1].Auth)
 	}
@@ -546,6 +574,20 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 	}
 	if !strings.Contains(reqs[1].Body, "keep going") {
 		t.Errorf("retry body = %q, want the feedback content", reqs[1].Body)
+	}
+
+	mu.Lock()
+	delays := append([]time.Duration(nil), waits...)
+	waited := waitsBeforeRetry
+	mu.Unlock()
+	if len(delays) != 1 {
+		t.Fatalf("the client waited %d times, want exactly one reload grace wait", len(delays))
+	}
+	if delays[0] <= 0 {
+		t.Errorf("reload grace wait = %v, want a positive wait", delays[0])
+	}
+	if waited != 1 {
+		t.Errorf("the gateway saw %d grace waits before the retry, want the wait to happen before the retry", waited)
 	}
 }
 
@@ -689,45 +731,204 @@ func TestGatewayClientEscapesSessionKeysAndTaskIDs(t *testing.T) {
 	}
 }
 
-func TestGatewayClientTimeouts(t *testing.T) {
-	if gatewayDefaultTimeout != 10*time.Second {
-		t.Fatalf("gatewayDefaultTimeout = %v, want 10s", gatewayDefaultTimeout)
-	}
-	if gatewayAskTimeout != 120*time.Second {
-		t.Fatalf("gatewayAskTimeout = %v, want 120s", gatewayAskTimeout)
-	}
+type gatewayTransportCall struct {
+	Method      string
+	Auth        string
+	Deadline    time.Time
+	HasDeadline bool
+	CapturedAt  time.Time
+}
 
-	client, _, _ := newGatewayTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/ask") {
-			time.Sleep(100 * time.Millisecond)
-			writeGatewayFakeJSON(w, http.StatusOK, channels.SessionAskResponse{Answer: "slow answer", SessionKey: "cli:default"})
-			return
+type gatewayRecordingTransport struct {
+	started chan gatewayTransportCall
+	gate    chan struct{}
+}
+
+func newGatewayRecordingTransport() *gatewayRecordingTransport {
+	return &gatewayRecordingTransport{
+		started: make(chan gatewayTransportCall, 8),
+		gate:    make(chan struct{}),
+	}
+}
+
+func (rt *gatewayRecordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	deadline, hasDeadline := req.Context().Deadline()
+	call := gatewayTransportCall{
+		Method:      req.Method,
+		Auth:        req.Header.Get("Authorization"),
+		Deadline:    deadline,
+		HasDeadline: hasDeadline,
+		CapturedAt:  time.Now(),
+	}
+	rt.started <- call
+	<-rt.gate
+
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader("{}")),
+		Request:    req,
+	}, nil
+}
+
+func (rt *gatewayRecordingTransport) perform(t *testing.T, run func() error) gatewayTransportCall {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- run() }()
+
+	var call gatewayTransportCall
+	select {
+	case call = <-rt.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gateway client issued no request through the transport")
+	}
+	rt.gate <- struct{}{}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("request through the recording transport: %v", err)
 		}
-		writeGatewayFakeJSON(w, http.StatusOK, channels.ChatActiveResponse{})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gateway request did not complete after the transport released the response")
+	}
+	return call
+}
+
+func assertGatewayDeadlineBudget(t *testing.T, name string, call gatewayTransportCall, timeout time.Duration) {
+	t.Helper()
+	if !call.HasDeadline {
+		t.Fatalf("%s request carries no deadline", name)
+	}
+	if !call.Deadline.After(call.CapturedAt) {
+		t.Errorf("%s deadline = %v, want it after the request was issued (%v)", name, call.Deadline, call.CapturedAt)
+	}
+	budget := call.Deadline.Sub(call.CapturedAt)
+	if budget > timeout {
+		t.Errorf("%s deadline budget = %v, want no more than %v", name, budget, timeout)
+	}
+	if budget < timeout/2 {
+		t.Errorf("%s deadline budget = %v, want comfortably more than half of %v", name, budget, timeout)
+	}
+}
+
+func TestGatewayClientTimeouts(t *testing.T) {
+	if gatewayAskTimeout <= gatewayDefaultTimeout {
+		t.Fatalf("gatewayAskTimeout = %v, want more than gatewayDefaultTimeout = %v", gatewayAskTimeout, gatewayDefaultTimeout)
+	}
+
+	leleDir := newGatewayTestDir(t)
+	cfg := defaultTestConfig()
+	cfg.Server.Host = "127.0.0.1"
+	cfg.Server.Port = 18790
+	client, err := newGatewayClient(cfg)
+	if err != nil {
+		t.Fatalf("newGatewayClient: %v", err)
+	}
+	transport := newGatewayRecordingTransport()
+	client.httpClient.Transport = transport
+
+	list := transport.perform(t, func() error {
+		_, err := client.listActive()
+		return err
 	})
+	assertGatewayDeadlineBudget(t, "listActive", list, gatewayDefaultTimeout)
 
-	if _, err := client.listActive(); err != nil {
-		t.Fatalf("listActive: %v", err)
-	}
-	if client.lastTimeout != gatewayDefaultTimeout {
-		t.Errorf("listActive timeout = %v, want %v", client.lastTimeout, gatewayDefaultTimeout)
-	}
-
-	started := time.Now()
-	if _, err := client.askSession("cli:default", "why so slow?"); err != nil {
-		t.Fatalf("askSession: %v", err)
-	}
-	if client.lastTimeout != gatewayAskTimeout {
-		t.Errorf("askSession timeout = %v, want %v", client.lastTimeout, gatewayAskTimeout)
-	}
-	if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
-		t.Errorf("askSession returned in %v, want the slow gateway response to be awaited", elapsed)
+	ask := transport.perform(t, func() error {
+		_, err := client.askSession("cli:default", "why so slow?")
+		return err
+	})
+	assertGatewayDeadlineBudget(t, "askSession", ask, gatewayAskTimeout)
+	if !ask.Deadline.After(list.Deadline) {
+		t.Errorf("askSession deadline = %v, want it further out than the listActive deadline %v", ask.Deadline, list.Deadline)
 	}
 
-	if _, err := client.stopSession("cli:default", "session"); err != nil {
-		t.Fatalf("stopSession: %v", err)
+	stop := transport.perform(t, func() error {
+		_, err := client.stopSession("cli:default", "session")
+		return err
+	})
+	assertGatewayDeadlineBudget(t, "stopSession", stop, gatewayDefaultTimeout)
+
+	token := readGatewayTokenFile(t, gatewayTokenPath(leleDir))
+	if token == "" {
+		t.Fatal("cli-token.json holds an empty token")
 	}
-	if client.lastTimeout != gatewayDefaultTimeout {
-		t.Errorf("stopSession timeout = %v, want %v", client.lastTimeout, gatewayDefaultTimeout)
+	for _, call := range []gatewayTransportCall{list, ask, stop} {
+		if call.Auth != "Bearer "+token {
+			t.Errorf("%s Authorization = %q, want the cached token reused across calls", call.Method, call.Auth)
+		}
+	}
+}
+
+func TestGatewayClientLoopbackHostGuard(t *testing.T) {
+	const port = 18790
+
+	cases := []struct {
+		name       string
+		host       string
+		wantBase   string
+		wantReject bool
+	}{
+		{name: "unset host", host: "", wantBase: "http://127.0.0.1:18790"},
+		{name: "ipv4 loopback", host: "127.0.0.1", wantBase: "http://127.0.0.1:18790"},
+		{name: "ipv4 loopback range", host: "127.0.0.5", wantBase: "http://127.0.0.5:18790"},
+		{name: "ipv6 loopback", host: "::1", wantBase: "http://[::1]:18790"},
+		{name: "bracketed ipv6 loopback", host: "[::1]", wantBase: "http://[::1]:18790"},
+		{name: "localhost", host: "localhost", wantBase: "http://localhost:18790"},
+		{name: "localhost mixed case", host: "LocalHost", wantBase: "http://localhost:18790"},
+		{name: "ipv4 wildcard", host: "0.0.0.0", wantBase: "http://127.0.0.1:18790"},
+		{name: "ipv6 wildcard", host: "::", wantBase: "http://127.0.0.1:18790"},
+		{name: "bracketed ipv6 wildcard", host: "[::]", wantBase: "http://127.0.0.1:18790"},
+		{name: "lan ip", host: "192.168.1.5", wantReject: true},
+		{name: "lan ipv6", host: "fd00::7", wantReject: true},
+		{name: "public hostname", host: "gateway.example.com", wantReject: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			leleDir := newGatewayTestDir(t)
+			cfg := defaultTestConfig()
+			cfg.Server.Host = tc.host
+			cfg.Server.Port = port
+
+			client, err := newGatewayClient(cfg)
+
+			if !tc.wantReject {
+				if err != nil {
+					t.Fatalf("newGatewayClient(%q): %v", tc.host, err)
+				}
+				if client.baseURL != tc.wantBase {
+					t.Fatalf("baseURL = %q, want %q", client.baseURL, tc.wantBase)
+				}
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("newGatewayClient(%q) built baseURL %q, want a refusal to send the admin token off the loopback interface", tc.host, client.baseURL)
+			}
+			message := err.Error()
+			if !strings.Contains(message, "loopback gateway") {
+				t.Errorf("error = %q, want a loopback-only explanation", message)
+			}
+			if !strings.Contains(message, tc.host) {
+				t.Errorf("error = %q, want the configured host %q named", message, tc.host)
+			}
+			if !strings.Contains(message, "lele gateway") {
+				t.Errorf("error = %q, want the 'lele gateway' hint", message)
+			}
+
+			tokenPath := gatewayTokenPath(leleDir)
+			if _, statErr := os.Stat(tokenPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("stat %s = %v, want no CLI token minted for a non-loopback host", tokenPath, statErr)
+			}
+			authMgr, cleanup, err := newClientAuthManager(cfg, leleDir)
+			if err != nil {
+				t.Fatalf("newClientAuthManager: %v", err)
+			}
+			defer cleanup()
+			if clients := authMgr.ListClients(); len(clients) != 0 {
+				t.Errorf("client store holds %d clients, want none registered for a non-loopback host", len(clients))
+			}
+		})
 	}
 }
