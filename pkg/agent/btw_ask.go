@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/xilistudios/lele/pkg/bus"
+	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/providers"
 )
 
@@ -25,6 +27,8 @@ const (
 
 	btwAnswerMaxTokens   = 1024
 	btwAnswerTemperature = 0.3
+
+	btwObserverUnavailable = "ask is not available with CLI-subprocess providers; configure an API provider"
 
 	btwObserverPrompt = "You are a read-only observer of an AI agent session. " +
 		"Answer the operator's question about this session concisely and factually, " +
@@ -78,17 +82,29 @@ func btwAnswer(ctx context.Context, al *AgentLoop, agent *AgentInstance, session
 	}
 
 	provider := agent.Provider
+	apiModel := providers.StripProviderPrefix(model)
 	if ref := providers.ParseModelRef(model, ""); ref != nil && ref.Provider != "" {
 		agentRef := providers.ParseModelRef(agent.Model, "")
 		if agentRef == nil || agentRef.Provider != ref.Provider {
-			if newProvider, err := providers.CreateProviderForCandidate(al.cfg(), ref.Provider); err == nil {
-				provider = newProvider
-				defer providers.CloseProvider(newProvider)
+			selected, err := providers.CreateProviderForCandidate(al.cfg(), ref.Provider)
+			if err != nil {
+				return "", fmt.Errorf("btw provider for model %s: %w", model, err)
 			}
+			provider = selected
+			defer providers.CloseProvider(selected)
 		}
 	}
 
-	apiModel := providers.StripProviderPrefix(model)
+	if btwProviderCanRunCommands(provider) {
+		observer, observerModel, err := btwObserverAPIProvider(al.cfg())
+		if err != nil {
+			return "", err
+		}
+		provider = observer
+		apiModel = observerModel
+		defer providers.CloseProvider(observer)
+	}
+
 	opts := providers.WithWireSessionID(map[string]interface{}{
 		"max_tokens":  btwAnswerMaxTokens,
 		"temperature": btwAnswerTemperature,
@@ -107,6 +123,32 @@ func btwAnswer(ctx context.Context, al *AgentLoop, agent *AgentInstance, session
 	}
 
 	return strings.TrimSpace(resp.Content), nil
+}
+
+func btwProviderCanRunCommands(provider providers.LLMProvider) bool {
+	switch provider.(type) {
+	case *providers.CodexCliProvider:
+		return true
+	}
+	return false
+}
+
+func btwObserverAPIProvider(cfg *config.Config) (providers.LLMProvider, string, error) {
+	observer, err := providers.CreateProvider(cfg)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", btwObserverUnavailable, err)
+	}
+	if btwProviderCanRunCommands(observer) {
+		providers.CloseProvider(observer)
+		return nil, "", errors.New(btwObserverUnavailable)
+	}
+
+	defaults := cfg.Agents.Defaults
+	model := providers.StripProviderPrefix(cfg.Providers.ResolveModelAlias(defaults.Model, defaults.Provider))
+	if model == "" {
+		model = observer.GetDefaultModel()
+	}
+	return observer, model, nil
 }
 
 func (al *AgentLoop) publishBtwAnswer(sessionKey, question, answer string) {

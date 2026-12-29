@@ -2,7 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 	"github.com/xilistudios/lele/pkg/session"
 	"github.com/xilistudios/lele/pkg/store"
@@ -56,7 +63,7 @@ func newBtwRecordingProvider(response string) *btwRecordingProvider {
 	return &btwRecordingProvider{response: response, entered: make(chan struct{})}
 }
 
-func (p *btwRecordingProvider) Chat(_ context.Context, messages []providers.Message, tools []providers.ToolDefinition, model string, options map[string]interface{}) (*providers.LLMResponse, error) {
+func (p *btwRecordingProvider) Chat(ctx context.Context, messages []providers.Message, tools []providers.ToolDefinition, model string, options map[string]interface{}) (*providers.LLMResponse, error) {
 	copied := make(map[string]interface{}, len(options))
 	for k, v := range options {
 		copied[k] = v
@@ -75,7 +82,11 @@ func (p *btwRecordingProvider) Chat(_ context.Context, messages []providers.Mess
 	if call == 1 {
 		p.enteredOnce.Do(func() { close(p.entered) })
 		if p.blockFirst != nil {
-			<-p.blockFirst
+			select {
+			case <-p.blockFirst:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
 	}
 
@@ -346,17 +357,42 @@ func TestAskAboutSession_WorksWhileTurnIsProcessing(t *testing.T) {
 		t.Errorf("the live status does not report the running turn:\n%s", text)
 	}
 
-	queue := al.midTurnNoticeQueueFor(sessionKey)
-	queue.mu.Lock()
-	pending := len(queue.items)
-	queue.mu.Unlock()
-	if pending != 0 {
-		t.Errorf("the ask enqueued %d mid-turn notices, want none", pending)
-	}
 	assertNoInbound(t, msgBus, "btw ask mid-turn")
 
+	observerCall := provider.requestCount() - 1
 	close(provider.blockFirst)
 	drainUntil(t, msgBus, 10*time.Second, "observer answer")
+
+	btwAssertNoObserverTraffic(t, provider, observerCall, agent.Sessions.GetHistoryView(sessionKey), "what is happening?")
+}
+
+func btwAssertNoObserverTraffic(t *testing.T, provider *btwRecordingProvider, observerCall int, history []providers.Message, question string) {
+	t.Helper()
+
+	for call := 0; call < provider.requestCount(); call++ {
+		btwAssertMessagesCarryNoObserverTraffic(t, fmt.Sprintf("provider request %d", call),
+			provider.request(call).messages, question, call == observerCall)
+	}
+	btwAssertMessagesCarryNoObserverTraffic(t, "session history", history, question, false)
+}
+
+func btwAssertMessagesCarryNoObserverTraffic(t *testing.T, source string, messages []providers.Message, question string, allowQuestion bool) {
+	t.Helper()
+
+	noticeMarkers := []string{
+		midTurnNoticePrefix,
+		notices.SystemNotice(midTurnFeedbackSender, ""),
+	}
+	for _, msg := range messages {
+		for _, marker := range noticeMarkers {
+			if strings.Contains(msg.Content, marker) {
+				t.Errorf("%s carries an injected mid-turn notice (%q):\n%s", source, marker, msg.Content)
+			}
+		}
+		if !allowQuestion && strings.Contains(msg.Content, question) {
+			t.Errorf("%s carries the observer question:\n%s", source, msg.Content)
+		}
+	}
 }
 
 func TestAskAboutSession_EmptyQuestionErrors(t *testing.T) {
@@ -568,5 +604,306 @@ func TestAskAboutSession_ReportsActiveSubagents(t *testing.T) {
 	}
 	if strings.Contains(request, "subagent-43") {
 		t.Errorf("the live status reports the completed subagent:\n%s", request)
+	}
+}
+
+type btwAPIRequest struct {
+	model    string
+	tools    []json.RawMessage
+	messages []providers.Message
+}
+
+func (r btwAPIRequest) text() string {
+	var parts []string
+	for _, msg := range r.messages {
+		parts = append(parts, msg.Content)
+	}
+	return strings.Join(parts, "\n")
+}
+
+type btwAPIObserver struct {
+	answer string
+
+	mu       sync.Mutex
+	requests []btwAPIRequest
+
+	server *httptest.Server
+}
+
+func newBtwAPIObserver(t *testing.T, answer string) *btwAPIObserver {
+	t.Helper()
+
+	observer := &btwAPIObserver{answer: answer}
+	observer.server = httptest.NewServer(http.HandlerFunc(observer.serve))
+	t.Cleanup(observer.server.Close)
+	return observer
+}
+
+func (o *btwAPIObserver) serve(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	var payload struct {
+		Model    string              `json:"model"`
+		Stream   bool                `json:"stream"`
+		Messages []providers.Message `json:"messages"`
+		Tools    []json.RawMessage   `json:"tools"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+
+	o.mu.Lock()
+	o.requests = append(o.requests, btwAPIRequest{model: payload.Model, tools: payload.Tools, messages: payload.Messages})
+	o.mu.Unlock()
+
+	if payload.Stream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         map[string]any{"role": "assistant", "content": o.answer},
+				"finish_reason": "stop",
+			}},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":     "chatcmpl-btw-observer",
+		"object": "chat.completion",
+		"choices": []map[string]any{{
+			"index":         0,
+			"message":       map[string]any{"role": "assistant", "content": o.answer},
+			"finish_reason": "stop",
+		}},
+		"usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+	})
+}
+
+func (o *btwAPIObserver) requestCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.requests)
+}
+
+func (o *btwAPIObserver) request(i int) btwAPIRequest {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if i < 0 || i >= len(o.requests) {
+		return btwAPIRequest{}
+	}
+	return o.requests[i]
+}
+
+func btwConfigureAPIDefaultProvider(al *AgentLoop, baseURL string) {
+	cfg := al.cfg()
+	registerNamedProvider(cfg, "openai", "openai", baseURL+"/v1")
+	cfg.Agents.Defaults.Provider = "openai"
+	cfg.Agents.Defaults.Model = "gpt-5-mini"
+}
+
+func btwInstallFakeCodex(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "codex-invoked")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" + marker + "'\nprintf '{\"type\":\"turn.completed\"}\\n'\n"
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatalf("writing the fake codex binary: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return marker
+}
+
+func btwAssertNoCodexSpawn(t *testing.T, marker string) {
+	t.Helper()
+
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the observer request spawned the codex CLI (%s exists)", marker)
+	}
+}
+
+func btwAssertObserverUnavailable(t *testing.T, err error) {
+	t.Helper()
+
+	for _, want := range []string{"ask is not available", "API provider"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to mention %q", err.Error(), want)
+		}
+	}
+}
+
+func TestAskAboutSession_CodexCliSessionProviderFallsBackToAPIProvider(t *testing.T) {
+	observerAPI := newBtwAPIObserver(t, "the api observer answer")
+	codexMarker := btwInstallFakeCodex(t)
+
+	sessionProvider := newBtwRecordingProvider("must never be called")
+	al, _ := newDurableInboundTestLoop(t, sessionProvider)
+	btwConfigureAPIDefaultProvider(al, observerAPI.server.URL)
+	agent := al.registry.GetDefaultAgent()
+	agent.Provider = providers.NewCodexCliProvider(al.cfg().WorkspacePath())
+	const sessionKey = "session-btw-codex-fallback"
+
+	seedBtwSessionHistory(t, agent, sessionKey)
+
+	answer, err := al.AskAboutSession(context.Background(), sessionKey, "what is happening?")
+	if err != nil {
+		t.Fatalf("AskAboutSession returned error: %v", err)
+	}
+	if answer != "the api observer answer" {
+		t.Fatalf("answer = %q, want the API provider content", answer)
+	}
+
+	btwAssertNoCodexSpawn(t, codexMarker)
+	if sessionProvider.requestCount() != 0 {
+		t.Errorf("the session provider received %d requests, want none", sessionProvider.requestCount())
+	}
+	if observerAPI.requestCount() != 1 {
+		t.Fatalf("the API provider received %d requests, want 1", observerAPI.requestCount())
+	}
+
+	request := observerAPI.request(0)
+	if request.model != "gpt-5-mini" {
+		t.Errorf("model = %q, want the configured API default %q", request.model, "gpt-5-mini")
+	}
+	if len(request.tools) != 0 {
+		t.Errorf("the observer request carries %d tool definitions, want none", len(request.tools))
+	}
+	if text := request.text(); !strings.Contains(text, "read-only observer") || !strings.Contains(text, "what is happening?") {
+		t.Errorf("the API provider did not receive the observer request:\n%s", text)
+	}
+}
+
+func TestAskAboutSession_CodexCliSessionProviderWithoutAPIProviderErrors(t *testing.T) {
+	codexMarker := btwInstallFakeCodex(t)
+
+	sessionProvider := newBtwRecordingProvider("must never be called")
+	al, msgBus := newDurableInboundTestLoop(t, sessionProvider)
+	agent := al.registry.GetDefaultAgent()
+	agent.Provider = providers.NewCodexCliProvider(al.cfg().WorkspacePath())
+	const sessionKey = "session-btw-codex-no-api"
+
+	seedBtwSessionHistory(t, agent, sessionKey)
+
+	answer, err := al.AskAboutSession(context.Background(), sessionKey, "what is happening?")
+	if err == nil {
+		t.Fatalf("AskAboutSession returned %q and no error", answer)
+	}
+	btwAssertObserverUnavailable(t, err)
+
+	btwAssertNoCodexSpawn(t, codexMarker)
+	if sessionProvider.requestCount() != 0 {
+		t.Errorf("the session provider received %d requests, want none", sessionProvider.requestCount())
+	}
+	assertNoOutbound(t, msgBus, 200*time.Millisecond)
+}
+
+func TestAskAboutSession_CodexCliDefaultProviderRejectsObserver(t *testing.T) {
+	codexMarker := btwInstallFakeCodex(t)
+
+	sessionProvider := newBtwRecordingProvider("must never be called")
+	al, _ := newDurableInboundTestLoop(t, sessionProvider)
+	cfg := al.cfg()
+	cfg.Agents.Defaults.Provider = "codex-cli"
+	cfg.Agents.Defaults.Model = "codex-cli:gpt-5-codex"
+	agent := al.registry.GetDefaultAgent()
+	agent.Provider = providers.NewCodexCliProvider(cfg.WorkspacePath())
+	const sessionKey = "session-btw-codex-default"
+
+	seedBtwSessionHistory(t, agent, sessionKey)
+
+	answer, err := al.AskAboutSession(context.Background(), sessionKey, "what is happening?")
+	if err == nil {
+		t.Fatalf("AskAboutSession returned %q and no error", answer)
+	}
+	btwAssertObserverUnavailable(t, err)
+
+	btwAssertNoCodexSpawn(t, codexMarker)
+	if sessionProvider.requestCount() != 0 {
+		t.Errorf("the session provider received %d requests, want none", sessionProvider.requestCount())
+	}
+}
+
+func TestAskAboutSession_CompactionModelCLIProviderFallsBackToAPIProvider(t *testing.T) {
+	observerAPI := newBtwAPIObserver(t, "the api observer answer")
+	codexMarker := btwInstallFakeCodex(t)
+
+	sessionProvider := newBtwRecordingProvider("must never be called")
+	al, _ := newDurableInboundTestLoop(t, sessionProvider)
+	btwConfigureAPIDefaultProvider(al, observerAPI.server.URL)
+	al.cfg().Session.CompactionModel = "codex-cli:gpt-5-codex"
+	agent := al.registry.GetDefaultAgent()
+	const sessionKey = "session-btw-compaction-codex"
+
+	seedBtwSessionHistory(t, agent, sessionKey)
+
+	answer, err := al.AskAboutSession(context.Background(), sessionKey, "what is happening?")
+	if err != nil {
+		t.Fatalf("AskAboutSession returned error: %v", err)
+	}
+	if answer != "the api observer answer" {
+		t.Fatalf("answer = %q, want the API provider content", answer)
+	}
+
+	btwAssertNoCodexSpawn(t, codexMarker)
+	if sessionProvider.requestCount() != 0 {
+		t.Errorf("the session provider received %d requests, want none", sessionProvider.requestCount())
+	}
+	if observerAPI.requestCount() != 1 {
+		t.Fatalf("the API provider received %d requests, want 1", observerAPI.requestCount())
+	}
+}
+
+func TestAskAboutSession_UnknownProviderModelErrorsWithoutCallingSessionProvider(t *testing.T) {
+	sessionProvider := newBtwRecordingProvider("must never be called")
+	al, msgBus := newDurableInboundTestLoop(t, sessionProvider)
+	al.cfg().Session.CompactionModel = "ghost:ghost-model"
+	agent := al.registry.GetDefaultAgent()
+	const sessionKey = "session-btw-unknown-provider"
+
+	seedBtwSessionHistory(t, agent, sessionKey)
+
+	answer, err := al.AskAboutSession(context.Background(), sessionKey, "what is happening?")
+	if err == nil {
+		t.Fatalf("AskAboutSession returned %q and no error", answer)
+	}
+	if !strings.Contains(err.Error(), "btw provider for model ghost:ghost-model") {
+		t.Errorf("error = %q, want it to name the model whose provider could not be built", err.Error())
+	}
+	if sessionProvider.requestCount() != 0 {
+		t.Errorf("the session provider received %d requests, want none", sessionProvider.requestCount())
+	}
+	assertNoOutbound(t, msgBus, 200*time.Millisecond)
+}
+
+func TestBtwRecordingProvider_ChatStopsOnContextCancel(t *testing.T) {
+	provider := newBtwRecordingProvider("observer answer")
+	provider.blockFirst = make(chan struct{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := provider.Chat(ctx, nil, nil, "model", nil)
+		result <- err
+	}()
+
+	select {
+	case <-provider.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the provider never entered Chat")
+	}
+	cancel()
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Chat error = %v, want the context cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Chat kept blocking after its context was cancelled")
 	}
 }
