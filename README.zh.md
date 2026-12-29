@@ -162,6 +162,8 @@ lele tui -s <id>      # 恢复会话
 | `lele client pin` / `lele client list` | 原生客户端配对 |
 | `lele version` | 版本信息 |
 
+**Agent 运行模式选项：**`--agent <id>` 使用已配置的 agent 运行会话；`--model <model>` 在首轮之前设置会话模型；`--path <dir>`（别名 `--cwd`）在 `<dir>` 中启动会话。取值的选项也接受 `--flag=value` 形式。完整 CLI 参考见 [docs/cli-reference.md](docs/cli-reference.md)。
+
 ## 开发
 
 需要 Go 1.25+、[Bun](https://bun.sh/)（Web UI）和 Make。

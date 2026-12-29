@@ -162,9 +162,12 @@ documented in `docs/client-api.md` under "Agent Control":
 | `POST` | `/api/v1/chat/sessions/{key}/subagents/{taskID}/stop` | Cancel one subagent task |
 | `POST` | `/api/v1/chat/sessions/{key}/subagents/{taskID}/feedback` | Queue feedback for a running/pending task (`queued`) or resume a `needs_context` one (`continued`) |
 
-Subagent feedback is delivered between iterations of the subagent tool loop; feedback that
-arrives after the subagent produced its final answer is not delivered. Terminal tasks are
-rejected with `409 subagent_not_active`.
+For the subagent routes, `{key}` must be the task's **parent session key**; a task id
+belonging to another session answers `404 subagent_not_found` without revealing its
+existence. Subagent feedback is delivered before the first provider request, between
+iterations and at the final-answer boundary — feedback accepted before the task
+completes always reaches the subagent, and drained feedback is retained in the task
+guidance for automatic retries. Terminal tasks are rejected with `409 subagent_not_active`.
 
 ## Backend Implementation
 

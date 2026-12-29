@@ -162,6 +162,8 @@ Principales secciones: `agents.defaults`, `session`, `channels`, `providers`, `t
 | `lele client pin` / `lele client list` | Emparejamiento de clientes nativos |
 | `lele version` | Información de versión |
 
+**Opciones del modo de ejecución del agente:** `--agent <id>` ejecuta la sesión con un agente configurado; `--model <model>` establece el modelo de la sesión antes del primer turno; `--path <dir>` (alias `--cwd`) inicia la sesión en `<dir>`. Las opciones que aceptan valor también admiten la forma `--flag=value`. Consulta [docs/cli-reference.md](docs/cli-reference.md) para la referencia completa de la CLI.
+
 ## Desarrollo
 
 Requiere Go 1.25+, [Bun](https://bun.sh/) (web UI) y Make.

@@ -36,13 +36,16 @@ Run mode drives an in-process agent loop; it never talks to the gateway.
 - `-s, --session <key>` — session key (default `cli:default`)
 - `-d, --debug` / `-v, --verbose` — raise the log level
 - `--agent <id>` — run the session with a configured agent; an unknown ID fails
-  with the list of available IDs
+  with the list of available IDs. The selection explicitly pins the session to
+  that agent, winning over channel route bindings even when it names the
+  default agent.
 - `--model <model>` — set the session model before the first turn; the resolved
   model is printed in debug/verbose mode
 - `--path <dir>` (alias `--cwd`) — change into `<dir>` before the session starts
   (`~` is expanded and the directory must exist)
 
-Every option also accepts the `--flag=value` form.
+Every value-taking option also accepts the `--flag=value` form; the boolean
+flags `--debug` and `--verbose` are bare switches and do not take a value.
 
 ```bash
 lele agent --agent coder --model anthropic:claude-sonnet-4-5 --path ~/src/lele -m "Fix the failing test"
@@ -58,8 +61,8 @@ name — `lele agent -m list` still runs the message `list` in-process.
 | Command | Description |
 | --- | --- |
 | `lele agent list [--json]` | List active sessions and their subagent tasks |
-| `lele agent stop <session\|task-id> [--turn]` | Stop a session tree, the current turn, or a subagent task |
-| `lele agent feedback <session\|task-id> <message>` | Send feedback to a running session or subagent |
+| `lele agent stop [-s <session>] <session\|task-id> [--turn]` | Stop a session tree, the current turn, or a subagent task |
+| `lele agent feedback [-s <session>] <session\|task-id> <message>` | Send feedback to a running session or subagent |
 | `lele agent ask [-s <session>] <question>` | Ask a read-only question about a session |
 
 #### `lele agent list`
@@ -81,23 +84,25 @@ active subagent task. `--json` prints the raw response
 lele agent stop native:client-1:1712339123
 lele agent stop cli:default --turn
 lele agent stop subagent-3
+lele agent stop -s native:abc subagent-1
 ```
 
 - `<session>` — stops the whole session tree: the current turn, every subagent,
   active group-chat turns and background execs of that session.
 - `--turn` — interrupts only the current turn; detached work keeps running.
-- `subagent-<n>` — cancels that subagent task (the session that owns the task is
-  resolved from `lele agent list`); `--turn` does not apply to a task id.
+- `subagent-<n>` — cancels that subagent task; `--turn` does not apply to a task
+  id. See [Subagent targeting](#subagent-targeting).
 
 #### `lele agent feedback`
 
 ```bash
 lele agent feedback cli:default "focus on the failing test first"
 lele agent feedback subagent-3 -m "return the diff, not the full file"
+lele agent feedback -s native:abc subagent-1 "skip step two"
 ```
 
 `<message>` may also be passed with `-m` / `--message`. The target is a session
-key or a `subagent-<n>` task id.
+key or a `subagent-<n>` task id (see [Subagent targeting](#subagent-targeting)).
 
 Delivery modes reported on success:
 
@@ -113,6 +118,35 @@ running tool loop; feedback that arrives after the subagent has already produced
 its final answer is not delivered.
 
 Terminal or unknown subagent tasks are rejected.
+
+#### Subagent targeting
+
+Subagent task ids are allocated per session (`subagent-1`, `subagent-2`, …), so
+the same id can be live in several sessions at once. `lele agent stop` and
+`lele agent feedback` therefore address a task through its **parent session
+key** — the `SESSION` column of `lele agent list` — never through the synthetic
+`<session>:<task-id>` key shown on the subagent line.
+
+With a bare `subagent-<n>` target the CLI looks the id up in `lele agent list`
+and takes the single parent session that owns it. If the id is active in more
+than one session the command fails without contacting the task endpoints and
+lists the candidate sessions:
+
+```
+Error: subagent task subagent-1 is active in multiple sessions (cli:default, native:abc); qualify the target with -s <session>
+```
+
+Pass `-s <session>` / `--session <session>` to pick the parent session yourself;
+the active-list lookup is skipped and the request goes straight to that
+session's subagent endpoint. The gateway still enforces the scope: a task id
+that does not belong to the session in the path is reported as not found.
+
+```bash
+lele agent stop -s native:abc subagent-1
+lele agent feedback --session=native:abc subagent-1 "return the diff only"
+```
+
+`-s` only qualifies a task id: using it with a session target is an error.
 
 #### `lele agent ask`
 
@@ -143,7 +177,14 @@ answers 404 `session_not_found`.
   a `401` the token is re-minted and the request retried once.
 - The `cli-local` client is trusted to act on any session of the local
   installation, so `tui:*` and `cli:*` sessions are controllable.
-- `list`, `stop` and `feedback` time out after 10s; `ask` allows up to 120s.
+- `list`, `stop` and `feedback` allow 10s per HTTP request attempt; `ask` allows
+  120s per attempt. These are per-attempt limits, not whole-command budgets: a
+  `401` re-mint retry gets a fresh deadline, and task-based `stop`/`feedback`
+  also perform a separate `list` request, so a command can take longer.
+- The local control client only connects to a loopback gateway (`127.0.0.1`,
+  `::1` or `localhost`; a wildcard bind host is dialed as `127.0.0.1`). A
+  configured non-loopback host is rejected before any token is sent, because
+  the admin token must not travel over plaintext network connections.
 
 ## `lele auth`
 

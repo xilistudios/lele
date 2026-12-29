@@ -503,6 +503,15 @@ appends to, saves or interrupts the session and does not take the session
 semaphore, so it works while the session is mid-turn. `session.compaction_model`
 answers the question when configured.
 
+The observer must never be able to execute commands. When the selected provider
+(the session provider, or the one resolved from `session.compaction_model`) is a
+CLI-subprocess provider (`codex-cli`), the ask falls back to the configured
+default **API** provider and its model; if no API provider is configured it
+fails with `502 ask_failed` and
+`ask is not available with CLI-subprocess providers; configure an API provider`.
+A provider-construction failure for the selected model also errors instead of
+silently answering through the session provider.
+
 Response (200 OK):
 
 ```json
@@ -523,6 +532,12 @@ Errors: `400 body_invalid`, `400 question_missing`, `403 session_forbidden`,
 POST /api/v1/chat/sessions/{sessionKey}/subagents/{taskID}/stop
 ```
 
+`sessionKey` is the **parent** session key the task was spawned from — the
+`session_key` of the entry in `GET /api/v1/chat/active`, never the synthetic
+`{parent}:{taskID}` key of the subagent line. Task ids are allocated per
+session, so the same `taskID` can be live in several sessions; the request only
+matches the task owned by `sessionKey`.
+
 Response (200 OK):
 
 ```json
@@ -531,7 +546,10 @@ Response (200 OK):
 
 Errors (checked in this order): `400 subagent_id_invalid` when `taskID` is longer
 than 64 characters or does not match `^subagent-\d+$`, `403 session_forbidden`,
-`404 subagent_not_found` (`subagent task not found: <id>`).
+`404 subagent_not_found` (`subagent task not found: <id>`). A task id that
+exists in another session — or in another agent's task manager — answers the
+same `404 subagent_not_found`, so the response never reveals whether the id
+exists elsewhere.
 
 ##### Subagent Feedback
 
@@ -542,16 +560,29 @@ Content-Type: application/json
 {"content": "return the diff, not the full file"}
 ```
 
+`sessionKey` is the **parent** session key, as for the stop endpoint. Requesting
+a task that belongs to another session returns `404 subagent_not_found` and
+leaves that task untouched, including a `needs_context` task that would
+otherwise have been resumed.
+
 Response (200 OK):
 
 ```json
 {"delivery": "queued"}
 ```
 
-- `queued` — the task is `running` or `pending`; the text is delivered between
-  iterations of the subagent tool loop (as a user message with a
-  `[System: feedback] ` prefix). Feedback that arrives after the subagent
-  produced its final answer is not delivered.
+- `queued` — the task is `running` or `pending`, and the text is always delivered.
+  - `running`: delivered as a user message with a `[System: feedback] ` prefix
+    between iterations, before the first provider request, and at the
+    final-answer boundary. Feedback accepted before the task completes always
+    reaches a provider request; the completion claim is serialized with
+    acceptance, so either the feedback is delivered and the task keeps running,
+    or a later `feedback` call is rejected with `409 subagent_not_active`.
+  - `pending`: appended to the task guidance and included in the initial
+    messages when the task starts, under the
+    `Additional guidance from the parent agent/user:` prefix.
+  Delivered feedback stays in the task guidance, so an automatic retry or a
+  `needs_context` continuation replays it.
 - `continued` — the task was in `needs_context` and is resumed with the text as
   new guidance.
 
