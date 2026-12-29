@@ -4,13 +4,22 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/xilistudios/lele/pkg/store"
 )
+
+func openLocalCLIAuth(t *testing.T, tmpDir, dbPath string) (*AuthManager, *store.Store) {
+	t.Helper()
+	auth, s := openCLIAuthManager(t, tmpDir, dbPath)
+	t.Cleanup(func() { s.Close() })
+	return auth, s
+}
 
 func TestRegisterLocalCLIClient_TokenValidatesFromSecondManager(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "lele.db")
 
-	auth, cliStore := openCLIAuthManager(t, tmpDir, dbPath)
+	auth, cliStore := openLocalCLIAuth(t, tmpDir, dbPath)
 
 	token, err := auth.RegisterLocalCLIClient()
 	if err != nil {
@@ -45,7 +54,7 @@ func TestRegisterLocalCLIClient_ReregistrationRotatesToken(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "lele.db")
 
-	auth, _ := openCLIAuthManager(t, tmpDir, dbPath)
+	auth, _ := openLocalCLIAuth(t, tmpDir, dbPath)
 
 	first, err := auth.RegisterLocalCLIClient()
 	if err != nil {
@@ -79,7 +88,7 @@ func TestRegisterLocalCLIClient_RotationPersistsAcrossProcesses(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "lele.db")
 
-	auth, cliStore := openCLIAuthManager(t, tmpDir, dbPath)
+	auth, cliStore := openLocalCLIAuth(t, tmpDir, dbPath)
 
 	first, err := auth.RegisterLocalCLIClient()
 	if err != nil {

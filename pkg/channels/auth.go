@@ -808,11 +808,11 @@ func (am *AuthManager) RegisterLocalCLIClient() (string, error) {
 
 	token, err := generateToken()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("generating access token: %w", err)
 	}
 	refreshToken, err := generateToken()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("generating refresh token: %w", err)
 	}
 
 	now := time.Now()
@@ -839,7 +839,7 @@ func (am *AuthManager) RegisterLocalCLIClient() (string, error) {
 		logger.ErrorCF("native", "Failed to save store after registering local CLI client", map[string]interface{}{
 			"error": err.Error(),
 		})
-		return "", err
+		return "", fmt.Errorf("persisting local CLI registration: %w", err)
 	}
 
 	return token, nil
@@ -850,18 +850,18 @@ func (am *AuthManager) ValidateToken(token string) (*ClientInfo, bool) {
 
 	am.mu.RLock()
 	client := am.findClientByTokenHash(tokenHash)
-	hasRepo := am.repo != nil
 	am.mu.RUnlock()
 
 	if client != nil {
 		return client, true
 	}
-	if !hasRepo {
-		return nil, false
-	}
 
 	am.mu.Lock()
 	defer am.mu.Unlock()
+
+	if client := am.findClientByTokenHash(tokenHash); client != nil {
+		return client, true
+	}
 
 	if !am.allowSlowReloadLocked(time.Now()) {
 		return nil, false
