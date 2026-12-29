@@ -467,15 +467,15 @@ func (n *NativeChannel) runAuthRevocationReconcile(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			dropped, err := n.auth.reconcileClientsWithStore()
+			revoked, err := n.auth.reconcileClientsWithStore()
 			if err != nil {
 				logger.WarnCF("native", "auth: client reconciliation failed", map[string]interface{}{
 					"error": err.Error(),
 				})
 				continue
 			}
-			if len(dropped) > 0 {
-				n.dropClientsForAuth(dropped)
+			if len(revoked) > 0 {
+				n.dropClientsForAuth(revoked)
 			}
 		}
 	}
