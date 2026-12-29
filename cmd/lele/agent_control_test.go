@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,7 +61,256 @@ func activeSessionFixture() channels.ChatActiveResponse {
 	}}
 }
 
-func TestAgentSubcommandDispatch(t *testing.T) {
+func controlTestNow() time.Time {
+	return time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+}
+
+func fixedClock(now time.Time) func() time.Time {
+	return func() time.Time { return now }
+}
+
+type capturedOutput struct {
+	stdout string
+	stderr string
+}
+
+func captureStdio(t *testing.T, run func()) capturedOutput {
+	t.Helper()
+
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe for stdout: %v", err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe for stderr: %v", err)
+	}
+
+	oldStdout, oldStderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outW, errW
+	restored := false
+	restore := func() {
+		if restored {
+			return
+		}
+		restored = true
+		os.Stdout, os.Stderr = oldStdout, oldStderr
+	}
+	t.Cleanup(restore)
+
+	run()
+	restore()
+	outW.Close()
+	errW.Close()
+
+	return capturedOutput{stdout: readCaptured(t, outR), stderr: readCaptured(t, errR)}
+}
+
+func readCaptured(t *testing.T, pipe *os.File) string {
+	t.Helper()
+	defer pipe.Close()
+
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, pipe); err != nil {
+		t.Fatalf("reading the captured output: %v", err)
+	}
+	return buf.String()
+}
+
+func rowFor(t *testing.T, output, key string) (string, string) {
+	t.Helper()
+
+	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("output has no table rows:\n%s", output)
+	}
+	for _, line := range lines[1:] {
+		if strings.HasPrefix(strings.TrimSpace(line), key) {
+			return lines[0], line
+		}
+	}
+	t.Fatalf("no row for %q in:\n%s", key, output)
+	return "", ""
+}
+
+func tableColumn(t *testing.T, header, row, column string) string {
+	t.Helper()
+
+	index := strings.Index(header, column)
+	if index < 0 {
+		t.Fatalf("header %q has no %s column", header, column)
+	}
+	if len(row) <= index {
+		return ""
+	}
+	return strings.TrimSpace(row[index:])
+}
+
+func ageUnitRank(age string) int {
+	switch {
+	case age == "just now":
+		return 0
+	case strings.HasSuffix(age, "m ago"):
+		return 1
+	case strings.HasSuffix(age, "h ago"):
+		return 2
+	case strings.HasSuffix(age, "d ago"):
+		return 3
+	}
+	return -1
+}
+
+func writeGatewayConfigForDir(t *testing.T, leleDir, serverURL string) {
+	t.Helper()
+
+	cfg := gatewayTestConfig(t, serverURL)
+	cfg.Keyring.Enabled = true
+	cfg.Keyring.Backend = "file"
+	if err := config.SaveConfig(filepath.Join(leleDir, "config.json"), cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+}
+
+func TestAgentCmdDispatchesControlSubcommands(t *testing.T) {
+	updated := controlTestNow().Add(-2 * time.Minute)
+	activeFixture := func(w http.ResponseWriter, r *http.Request) {
+		writeGatewayFakeJSON(w, http.StatusOK, channels.ChatActiveResponse{Sessions: []channels.ActiveSessionInfo{{
+			SessionKey: "cli:default",
+			AgentID:    "coder",
+			Model:      "anthropic:claude-sonnet",
+			Processing: true,
+			Updated:    updated,
+			Subagents: []channels.SubagentTaskInfo{{
+				TaskID:     "subagent-1",
+				SessionKey: "cli:default:subagent-1",
+				Status:     "running",
+			}},
+		}}})
+	}
+
+	cases := []struct {
+		name        string
+		args        []string
+		respond     func(http.ResponseWriter, *http.Request)
+		wantStdout  []string
+		wantJSON    bool
+		wantMethod  string
+		wantPath    string
+		wantBody    string
+		wantSession string
+	}{
+		{
+			name:       "list renders the active sessions table",
+			args:       []string{"list"},
+			respond:    activeFixture,
+			wantStdout: []string{"SESSION", "AGENT", "MODEL", "STATE", "UPDATED", "cli:default", "coder", "subagent-1", "running"},
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/v1/chat/active",
+		},
+		{
+			name:       "list --json forwards the flag to the gateway response",
+			args:       []string{"list", "--json"},
+			respond:    activeFixture,
+			wantStdout: []string{`"sessions"`, `"cli:default"`},
+			wantJSON:   true,
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/v1/chat/active",
+		},
+		{
+			name: "stop prints the gateway result",
+			args: []string{"stop", "cli:default"},
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				writeGatewayFakeJSON(w, http.StatusOK, channels.SessionStopResponse{Result: "stopped"})
+			},
+			wantStdout:  []string{"stopped"},
+			wantMethod:  http.MethodPost,
+			wantPath:    "/api/v1/chat/sessions/cli:default/stop",
+			wantBody:    `{"scope":"session"}`,
+			wantSession: "cli:default",
+		},
+		{
+			name: "stop --turn prints the interrupted result",
+			args: []string{"stop", "cli:default", "--turn"},
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				writeGatewayFakeJSON(w, http.StatusOK, channels.SessionStopResponse{Result: "interrupted"})
+			},
+			wantStdout:  []string{"interrupted"},
+			wantMethod:  http.MethodPost,
+			wantPath:    "/api/v1/chat/sessions/cli:default/stop",
+			wantBody:    `{"scope":"turn"}`,
+			wantSession: "cli:default",
+		},
+		{
+			name: "feedback prints the delivery",
+			args: []string{"feedback", "cli:default", "focus", "on", "tests"},
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				writeGatewayFakeJSON(w, http.StatusOK, channels.FeedbackResponse{Delivery: "injected"})
+			},
+			wantStdout:  []string{"Feedback injected for cli:default."},
+			wantMethod:  http.MethodPost,
+			wantPath:    "/api/v1/chat/sessions/cli:default/feedback",
+			wantBody:    `{"content":"focus on tests"}`,
+			wantSession: "cli:default",
+		},
+		{
+			name: "ask prints the answer",
+			args: []string{"ask", "-s", "cli:default", "what", "changed?"},
+			respond: func(w http.ResponseWriter, r *http.Request) {
+				writeGatewayFakeJSON(w, http.StatusOK, channels.SessionAskResponse{Answer: "two files changed", SessionKey: "cli:default"})
+			},
+			wantStdout:  []string{"two files changed"},
+			wantMethod:  http.MethodPost,
+			wantPath:    "/api/v1/chat/sessions/cli:default/ask",
+			wantBody:    `{"question":"what changed?"}`,
+			wantSession: "cli:default",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			leleDir := newGatewayTestDir(t)
+			g := newFakeGateway(t)
+			g.respondWith(tc.respond)
+			writeGatewayConfigForDir(t, leleDir, g.server.URL)
+
+			originalArgs := os.Args
+			t.Cleanup(func() { os.Args = originalArgs })
+			os.Args = append([]string{"lele", "agent"}, tc.args...)
+
+			captured := captureStdio(t, func() { agentCmd("") })
+
+			for _, want := range tc.wantStdout {
+				if !strings.Contains(captured.stdout, want) {
+					t.Errorf("stdout missing %q:\n%s", want, captured.stdout)
+				}
+			}
+			if captured.stderr != "" {
+				t.Errorf("stderr = %q, want no error output", captured.stderr)
+			}
+			if tc.wantJSON {
+				var decoded channels.ChatActiveResponse
+				if err := json.Unmarshal([]byte(captured.stdout), &decoded); err != nil {
+					t.Errorf("stdout is not JSON: %v (%q)", err, captured.stdout)
+				} else if len(decoded.Sessions) != 1 {
+					t.Errorf("decoded %d sessions, want 1", len(decoded.Sessions))
+				}
+			}
+
+			req := singleGatewayRequest(t, g)
+			if req.Method != tc.wantMethod || req.Path != tc.wantPath {
+				t.Errorf("request = %s %s, want %s %s", req.Method, req.Path, tc.wantMethod, tc.wantPath)
+			}
+			if req.Body != tc.wantBody {
+				t.Errorf("request body = %q, want %q", req.Body, tc.wantBody)
+			}
+			if req.SessionKey != tc.wantSession {
+				t.Errorf("request session = %q, want %q", req.SessionKey, tc.wantSession)
+			}
+		})
+	}
+}
+
+func TestAgentSubcommandClassifiesLeadingArgs(t *testing.T) {
 	tests := []struct {
 		name     string
 		args     []string
@@ -102,27 +353,83 @@ func TestAgentSubcommandDispatch(t *testing.T) {
 	}
 }
 
-func TestFormatRelativeAge(t *testing.T) {
-	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+func TestRunAgentListRendersUpdatedColumn(t *testing.T) {
+	now := controlTestNow()
 	cases := []struct {
 		name    string
 		updated time.Time
 		want    string
 	}{
-		{name: "zero", updated: time.Time{}, want: "never"},
+		{name: "zero timestamp", updated: time.Time{}, want: "never"},
 		{name: "seconds", updated: now.Add(-30 * time.Second), want: "just now"},
 		{name: "minutes", updated: now.Add(-2 * time.Minute), want: "2m ago"},
 		{name: "hours", updated: now.Add(-3 * time.Hour), want: "3h ago"},
 		{name: "days", updated: now.Add(-5 * 24 * time.Hour), want: "5d ago"},
-		{name: "future", updated: now.Add(5 * time.Minute), want: "just now"},
+		{name: "future timestamp", updated: now.Add(5 * time.Minute), want: "just now"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := formatRelativeAge(tc.updated, now); got != tc.want {
-				t.Errorf("formatRelativeAge = %q, want %q", got, tc.want)
+			newGatewayTestDir(t)
+			g := newFakeGateway(t)
+			g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+				writeGatewayFakeJSON(w, http.StatusOK, channels.ChatActiveResponse{Sessions: []channels.ActiveSessionInfo{{
+					SessionKey: "cli:default",
+					AgentID:    "coder",
+					Model:      "anthropic:claude-sonnet",
+					Updated:    tc.updated,
+				}}})
+			})
+
+			var out bytes.Buffer
+			if err := runAgentListWithClock(gatewayTestConfig(t, g.server.URL), nil, &out, fixedClock(now)); err != nil {
+				t.Fatalf("runAgentList: %v", err)
+			}
+
+			header, row := rowFor(t, out.String(), "cli:default")
+			if got := tableColumn(t, header, row, "UPDATED"); got != tc.want {
+				t.Errorf("UPDATED column = %q, want %q\n%s", got, tc.want, out.String())
 			}
 		})
+	}
+}
+
+func TestRunAgentListAgesOlderSessionsWithLargerUnits(t *testing.T) {
+	now := controlTestNow()
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+		writeGatewayFakeJSON(w, http.StatusOK, channels.ChatActiveResponse{Sessions: []channels.ActiveSessionInfo{
+			{SessionKey: "cli:seconds", AgentID: "coder", Updated: now.Add(-30 * time.Second)},
+			{SessionKey: "cli:minutes", AgentID: "coder", Updated: now.Add(-10 * time.Minute)},
+			{SessionKey: "cli:hours", AgentID: "coder", Updated: now.Add(-4 * time.Hour)},
+			{SessionKey: "cli:days", AgentID: "coder", Updated: now.Add(-3 * 24 * time.Hour)},
+		}})
+	})
+
+	var out bytes.Buffer
+	if err := runAgentListWithClock(gatewayTestConfig(t, g.server.URL), nil, &out, fixedClock(now)); err != nil {
+		t.Fatalf("runAgentList: %v", err)
+	}
+
+	ages := map[string]string{}
+	for _, key := range []string{"cli:seconds", "cli:minutes", "cli:hours", "cli:days"} {
+		header, row := rowFor(t, out.String(), key)
+		ages[key] = tableColumn(t, header, row, "UPDATED")
+	}
+
+	for _, pair := range [][2]string{
+		{"cli:seconds", "cli:minutes"},
+		{"cli:minutes", "cli:hours"},
+		{"cli:hours", "cli:days"},
+	} {
+		newer, older := ageUnitRank(ages[pair[0]]), ageUnitRank(ages[pair[1]])
+		if newer < 0 || older < 0 {
+			t.Fatalf("unrecognised age labels %q and %q", ages[pair[0]], ages[pair[1]])
+		}
+		if older <= newer {
+			t.Errorf("%s (%q) must report a larger unit than %s (%q)", pair[1], ages[pair[1]], pair[0], ages[pair[0]])
+		}
 	}
 }
 
@@ -169,11 +476,17 @@ func TestRunAgentListHumanTable(t *testing.T) {
 		if strings.Contains(line, "subagent-1") && !strings.HasPrefix(line, "  subagent-1") {
 			t.Errorf("subagent line %q is not indented", line)
 		}
-		if strings.Contains(line, "subagent-2") && !strings.HasPrefix(line, "  subagent-2") {
+		if !strings.Contains(line, "subagent-2") {
+			continue
+		}
+		if !strings.HasPrefix(line, "  subagent-2") {
 			t.Errorf("subagent line %q is not indented", line)
 		}
-		if strings.Contains(line, "subagent-2") && strings.HasSuffix(strings.TrimRight(line, " "), "needs_context ") {
+		if line != strings.TrimRight(line, " ") {
 			t.Errorf("subagent line %q has trailing padding", line)
+		}
+		if fields := strings.Fields(line); len(fields) != 2 || fields[0] != "subagent-2" || fields[1] != "needs_context" {
+			t.Errorf("subagent line %q = %v, want the task id and the needs_context status", line, fields)
 		}
 	}
 
@@ -183,6 +496,7 @@ func TestRunAgentListHumanTable(t *testing.T) {
 }
 
 func TestRunAgentListEmpty(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		writeGatewayFakeJSON(w, http.StatusOK, channels.ChatActiveResponse{})
@@ -198,6 +512,7 @@ func TestRunAgentListEmpty(t *testing.T) {
 }
 
 func TestRunAgentListJSON(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	fixture := activeSessionFixture()
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +543,7 @@ func TestRunAgentListJSON(t *testing.T) {
 }
 
 func TestRunAgentListRejectsUnknownArguments(t *testing.T) {
+	newGatewayTestDir(t)
 	for _, args := range [][]string{{"--bogus"}, {"extra"}} {
 		var out bytes.Buffer
 		err := runAgentList(gatewayTestConfig(t, newClosedGatewayURL(t)), args, &out)
@@ -241,6 +557,7 @@ func TestRunAgentListRejectsUnknownArguments(t *testing.T) {
 }
 
 func TestRunAgentStopSessionUsesSessionScope(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		writeGatewayFakeJSON(w, http.StatusOK, channels.SessionStopResponse{Result: "stopped"})
@@ -263,6 +580,7 @@ func TestRunAgentStopSessionUsesSessionScope(t *testing.T) {
 }
 
 func TestRunAgentStopTurnUsesTurnScope(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		writeGatewayFakeJSON(w, http.StatusOK, channels.SessionStopResponse{Result: "interrupted"})
@@ -282,6 +600,7 @@ func TestRunAgentStopTurnUsesTurnScope(t *testing.T) {
 }
 
 func TestRunAgentStopSubagentResolvesItsSession(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -309,12 +628,176 @@ func TestRunAgentStopSubagentResolvesItsSession(t *testing.T) {
 	if reqs[1].Method != http.MethodPost {
 		t.Errorf("second request method = %s, want POST", reqs[1].Method)
 	}
-	if reqs[1].SessionKey != "native:abc:subagent-2" || reqs[1].TaskID != "subagent-2" {
-		t.Errorf("second request sessionKey = %q taskID = %q, want native:abc:subagent-2 and subagent-2", reqs[1].SessionKey, reqs[1].TaskID)
+	if reqs[1].SessionKey != "native:abc" || reqs[1].TaskID != "subagent-2" {
+		t.Errorf("second request sessionKey = %q taskID = %q, want native:abc and subagent-2", reqs[1].SessionKey, reqs[1].TaskID)
+	}
+}
+
+func sharingSubagentFixture(taskID string) channels.ChatActiveResponse {
+	now := time.Now()
+	session := func(key string) channels.ActiveSessionInfo {
+		return channels.ActiveSessionInfo{
+			SessionKey: key,
+			AgentID:    "coder",
+			Processing: true,
+			Updated:    now,
+			Subagents: []channels.SubagentTaskInfo{{
+				TaskID:     taskID,
+				SessionKey: key + ":" + taskID,
+				Status:     "running",
+			}},
+		}
+	}
+	return channels.ChatActiveResponse{Sessions: []channels.ActiveSessionInfo{
+		session("native:a"),
+		session("cli:default"),
+	}}
+}
+
+func TestRunAgentStopSubagentTargetsTheParentSessionNotTheTaskSession(t *testing.T) {
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			writeGatewayFakeJSON(w, http.StatusOK, activeSessionFixture())
+			return
+		}
+		writeGatewayFakeJSON(w, http.StatusOK, channels.SubagentStopResponse{Stopped: true})
+	})
+
+	var out bytes.Buffer
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-2"}, &out); err != nil {
+		t.Fatalf("runAgentStop: %v", err)
+	}
+
+	reqs := g.recorded()
+	if len(reqs) != 2 {
+		t.Fatalf("gateway recorded %d requests, want the list and the stop", len(reqs))
+	}
+	if reqs[1].Path != "/api/v1/chat/sessions/native:abc/subagents/subagent-2/stop" {
+		t.Errorf("stop path = %q, want the parent session in the path", reqs[1].Path)
+	}
+}
+
+func TestRunAgentStopAmbiguousSubagentListsCandidateSessions(t *testing.T) {
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+		writeGatewayFakeJSON(w, http.StatusOK, sharingSubagentFixture("subagent-1"))
+	})
+
+	var out bytes.Buffer
+	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-1"}, &out)
+	if err == nil {
+		t.Fatal("runAgentStop(subagent-1) = nil, want an ambiguity error")
+	}
+	for _, want := range []string{"subagent-1", "native:a", "cli:default", "-s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to mention %q", err.Error(), want)
+		}
+	}
+	if out.Len() != 0 {
+		t.Errorf("output = %q, want no output", out.String())
+	}
+	reqs := g.recorded()
+	if len(reqs) != 1 || reqs[0].Method != http.MethodGet {
+		t.Fatalf("gateway requests = %+v, want only the active-list lookup", reqs)
+	}
+}
+
+func TestRunAgentStopQualifiedSubagentSkipsTheActiveList(t *testing.T) {
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+		writeGatewayFakeJSON(w, http.StatusOK, channels.SubagentStopResponse{Stopped: true})
+	})
+
+	var out bytes.Buffer
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"-s", "native:a", "subagent-1"}, &out); err != nil {
+		t.Fatalf("runAgentStop: %v", err)
+	}
+	if got, want := out.String(), "Stopped subagent subagent-1.\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+
+	reqs := g.recorded()
+	if len(reqs) != 1 {
+		t.Fatalf("gateway recorded %d requests, want a single stop request", len(reqs))
+	}
+	if reqs[0].Method != http.MethodPost || reqs[0].Path != "/api/v1/chat/sessions/native:a/subagents/subagent-1/stop" {
+		t.Errorf("request = %s %s, want POST on the qualified session", reqs[0].Method, reqs[0].Path)
+	}
+}
+
+func TestRunAgentStopRejectsSessionQualifierOnSessionTarget(t *testing.T) {
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+
+	var out bytes.Buffer
+	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"-s", "native:a", "cli:default"}, &out)
+	if err == nil {
+		t.Fatal("runAgentStop with a session qualifier on a session target = nil, want an error")
+	}
+	if len(g.recorded()) != 0 {
+		t.Errorf("gateway requests = %+v, want none", g.recorded())
+	}
+}
+
+func TestRunAgentFeedbackAmbiguousSubagentListsCandidateSessions(t *testing.T) {
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+		writeGatewayFakeJSON(w, http.StatusOK, sharingSubagentFixture("subagent-1"))
+	})
+
+	var out bytes.Buffer
+	err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"subagent-1", "keep going"}, &out)
+	if err == nil {
+		t.Fatal("runAgentFeedback(subagent-1) = nil, want an ambiguity error")
+	}
+	for _, want := range []string{"subagent-1", "native:a", "cli:default", "-s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to mention %q", err.Error(), want)
+		}
+	}
+	if out.Len() != 0 {
+		t.Errorf("output = %q, want no output", out.String())
+	}
+	reqs := g.recorded()
+	if len(reqs) != 1 || reqs[0].Method != http.MethodGet {
+		t.Fatalf("gateway requests = %+v, want only the active-list lookup", reqs)
+	}
+}
+
+func TestRunAgentFeedbackQualifiedSubagentSkipsTheActiveList(t *testing.T) {
+	newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
+		writeGatewayFakeJSON(w, http.StatusOK, channels.FeedbackResponse{Delivery: "queued"})
+	})
+
+	var out bytes.Buffer
+	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"--session=native:a", "subagent-1", "keep going"}, &out); err != nil {
+		t.Fatalf("runAgentFeedback: %v", err)
+	}
+	if got, want := out.String(), "Feedback queued for subagent-1.\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+
+	reqs := g.recorded()
+	if len(reqs) != 1 {
+		t.Fatalf("gateway recorded %d requests, want a single feedback request", len(reqs))
+	}
+	if reqs[0].Path != "/api/v1/chat/sessions/native:a/subagents/subagent-1/feedback" {
+		t.Errorf("path = %q, want the qualified session", reqs[0].Path)
+	}
+	if reqs[0].Body != `{"content":"keep going"}` {
+		t.Errorf("body = %q, want the feedback content", reqs[0].Body)
 	}
 }
 
 func TestRunAgentStopUnknownSubagent(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		writeGatewayFakeJSON(w, http.StatusOK, activeSessionFixture())
@@ -334,19 +817,21 @@ func TestRunAgentStopUnknownSubagent(t *testing.T) {
 }
 
 func TestRunAgentStopMissingTarget(t *testing.T) {
+	newGatewayTestDir(t)
 	for _, args := range [][]string{nil, {"--turn"}, {"a", "b"}} {
 		var out bytes.Buffer
 		err := runAgentStop(gatewayTestConfig(t, newClosedGatewayURL(t)), args, &out)
 		if err == nil {
 			t.Fatalf("runAgentStop(%v) = nil, want a usage error", args)
 		}
-		if got, want := err.Error(), "usage: lele agent stop <session|task-id> [--turn]"; got != want {
+		if got, want := err.Error(), "usage: lele agent stop [-s <session>] <session|task-id> [--turn]"; got != want {
 			t.Errorf("runAgentStop(%v) error = %q, want %q", args, got, want)
 		}
 	}
 }
 
 func TestRunAgentStopRejectsUnknownFlag(t *testing.T) {
+	newGatewayTestDir(t)
 	var out bytes.Buffer
 	err := runAgentStop(gatewayTestConfig(t, newClosedGatewayURL(t)), []string{"cli:default", "--bogus"}, &out)
 	if err == nil {
@@ -358,6 +843,7 @@ func TestRunAgentStopRejectsUnknownFlag(t *testing.T) {
 }
 
 func TestRunAgentFeedbackSessionFromPositionals(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		writeGatewayFakeJSON(w, http.StatusOK, channels.FeedbackResponse{Delivery: "injected"})
@@ -380,6 +866,7 @@ func TestRunAgentFeedbackSessionFromPositionals(t *testing.T) {
 }
 
 func TestRunAgentFeedbackSessionFromMessageFlag(t *testing.T) {
+	newGatewayTestDir(t)
 	for _, args := range [][]string{
 		{"cli:default", "-m", "keep going"},
 		{"cli:default", "--message=keep going"},
@@ -405,6 +892,7 @@ func TestRunAgentFeedbackSessionFromMessageFlag(t *testing.T) {
 }
 
 func TestRunAgentFeedbackSubagentResolvesItsSession(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -425,8 +913,8 @@ func TestRunAgentFeedbackSubagentResolvesItsSession(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("gateway recorded %d requests, want 2 (list then feedback)", len(reqs))
 	}
-	if reqs[1].SessionKey != "cli:default:subagent-1" || reqs[1].TaskID != "subagent-1" {
-		t.Errorf("feedback request sessionKey = %q taskID = %q, want the resolved task", reqs[1].SessionKey, reqs[1].TaskID)
+	if reqs[1].SessionKey != "cli:default" || reqs[1].TaskID != "subagent-1" {
+		t.Errorf("feedback request sessionKey = %q taskID = %q, want the parent session cli:default and subagent-1", reqs[1].SessionKey, reqs[1].TaskID)
 	}
 	if reqs[1].Body != `{"content":"skip step two"}` {
 		t.Errorf("body = %q, want the joined feedback", reqs[1].Body)
@@ -434,6 +922,7 @@ func TestRunAgentFeedbackSubagentResolvesItsSession(t *testing.T) {
 }
 
 func TestRunAgentFeedbackUsageErrors(t *testing.T) {
+	newGatewayTestDir(t)
 	cases := [][]string{
 		nil,
 		{"cli:default"},
@@ -446,13 +935,14 @@ func TestRunAgentFeedbackUsageErrors(t *testing.T) {
 		if err == nil {
 			t.Fatalf("runAgentFeedback(%v) = nil, want a usage error", args)
 		}
-		if got, want := err.Error(), "usage: lele agent feedback <session|task-id> <message>"; got != want {
+		if got, want := err.Error(), "usage: lele agent feedback [-s <session>] <session|task-id> <message>"; got != want {
 			t.Errorf("runAgentFeedback(%v) error = %q, want %q", args, got, want)
 		}
 	}
 }
 
 func TestRunAgentAskPrintsAnswerVerbatim(t *testing.T) {
+	newGatewayTestDir(t)
 	g := newFakeGateway(t)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		writeGatewayFakeJSON(w, http.StatusOK, channels.SessionAskResponse{
@@ -497,6 +987,7 @@ func TestRunAgentAskSessionPrecedence(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			newGatewayTestDir(t)
 			g := newFakeGateway(t)
 			g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 				writeGatewayFakeJSON(w, http.StatusOK, channels.SessionAskResponse{Answer: "because", SessionKey: tc.wantSession})
@@ -521,6 +1012,7 @@ func TestRunAgentAskSessionPrecedence(t *testing.T) {
 }
 
 func TestRunAgentAskUsageErrors(t *testing.T) {
+	newGatewayTestDir(t)
 	for _, args := range [][]string{nil, {"-s", "cli:default"}, {"what", "--bogus"}} {
 		var out bytes.Buffer
 		err := runAgentAsk(gatewayTestConfig(t, newClosedGatewayURL(t)), args, "", &out)
@@ -540,6 +1032,7 @@ func TestRunAgentAskUsageErrors(t *testing.T) {
 }
 
 func TestRunAgentSubcommandGatewayErrors(t *testing.T) {
+	newGatewayTestDir(t)
 	closed := newClosedGatewayURL(t)
 	cfg := gatewayTestConfig(t, closed)
 

@@ -162,7 +162,7 @@ func enterWorkingDir(path string) error {
 
 func applySessionHints(prov channels.AgentProvidable, sessionKey, agentID, model string, out io.Writer) error {
 	if agentID != "" {
-		prov.HintSessionAgent(sessionKey, agentID)
+		prov.PinSessionAgent(sessionKey, agentID)
 	}
 	if model == "" {
 		return nil
@@ -177,22 +177,47 @@ func applySessionHints(prov channels.AgentProvidable, sessionKey, agentID, model
 	return nil
 }
 
-var agentCmd = func(sessionID string) {
-	if name, rest, ok := agentSubcommand(os.Args[2:]); ok {
-		if code := agentControlMain(name, rest, sessionID, os.Stdout, os.Stderr); code != 0 {
-			os.Exit(code)
-		}
-		return
+const configDirEnv = "LELE_CONFIG_DIR"
+
+func anchorConfigDir() error {
+	raw := os.Getenv(configDirEnv)
+	if raw == "" {
+		return nil
 	}
+	abs, err := filepath.Abs(config.GetLeleDir())
+	if err != nil {
+		return fmt.Errorf("resolving config directory %s: %w", raw, err)
+	}
+	if err := os.Setenv(configDirEnv, abs); err != nil {
+		return fmt.Errorf("anchoring config directory %s: %w", abs, err)
+	}
+	return nil
+}
 
-	args := parseCLIArgs(os.Args[2:], sessionID)
+var agentCmd = func(sessionID string) {
+	if code := runAgentCommand(sessionID, os.Args[2:], os.Stdout, os.Stderr); code != 0 {
+		os.Exit(code)
+	}
+}
 
+func runAgentCommand(sessionID string, argv []string, out, errOut io.Writer) int {
+	if name, rest, ok := agentSubcommand(argv); ok {
+		return agentControlMain(name, rest, sessionID, out, errOut)
+	}
+	if err := anchorConfigDir(); err != nil {
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return 1
+	}
+	return runAgentSession(parseCLIArgs(argv, sessionID), out, errOut)
+}
+
+func runAgentSession(args cliRunArgs, out, errOut io.Writer) int {
 	logger.SetQuiet(true)
 
 	if args.debug {
 		logger.SetLevel(logger.DEBUG)
 		logger.SetQuiet(false)
-		fmt.Println("🔍 Debug mode enabled")
+		fmt.Fprintln(out, "🔍 Debug mode enabled")
 	} else if args.verbose {
 		logger.SetLevel(logger.INFO)
 		logger.SetQuiet(false)
@@ -200,21 +225,21 @@ var agentCmd = func(sessionID string) {
 
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Printf("Error loading config: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(out, "Error loading config: %v\n", err)
+		return 1
 	}
 
 	if args.path != "" {
 		if err := enterWorkingDir(args.path); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(errOut, "Error: %v\n", err)
+			return 1
 		}
 	}
 
 	if args.agentID != "" {
 		if err := validateAgentID(cfg, args.agentID); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(errOut, "Error: %v\n", err)
+			return 1
 		}
 	}
 
@@ -227,18 +252,16 @@ var agentCmd = func(sessionID string) {
 	if storeErr != nil {
 		log.Printf("Failed to open SQLite store at %s: %v — falling back to JSON storage", dbPath, storeErr)
 	}
-	if s == nil {
-		defer storeCleanup()
-	}
+	defer storeCleanup()
 	agentLoop := agent.NewAgentLoopWithStore(cfg, msgBus, s)
 
 	hintOut := io.Writer(nil)
 	if args.debug || args.verbose {
-		hintOut = os.Stderr
+		hintOut = errOut
 	}
 	if err := applySessionHints(agentLoop.GetProvidable(), args.sessionKey, args.agentID, args.model, hintOut); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return 1
 	}
 
 	startupInfo := agentLoop.GetStartupInfo()
@@ -261,14 +284,16 @@ var agentCmd = func(sessionID string) {
 		ctx := context.Background()
 		response, err := agentLoop.GetProvidable().ProcessDirect(ctx, args.message, args.sessionKey)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(out, "Error: %v\n", err)
+			return 1
 		}
-		fmt.Printf("\n%s\n", response)
-	} else {
-		fmt.Printf("Interactive mode (Ctrl+C to exit)\n\n")
-		interactiveMode(agentLoop, args.sessionKey)
+		fmt.Fprintf(out, "\n%s\n", response)
+		return 0
 	}
+
+	fmt.Fprintf(out, "Interactive mode (Ctrl+C to exit)\n\n")
+	interactiveMode(agentLoop, args.sessionKey)
+	return 0
 }
 
 func interactiveMode(agentLoop *agent.AgentLoop, sessionKey string) {

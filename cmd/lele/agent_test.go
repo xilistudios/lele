@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/xilistudios/lele/pkg/agent"
+	"github.com/xilistudios/lele/pkg/auth"
 	"github.com/xilistudios/lele/pkg/bus"
 	"github.com/xilistudios/lele/pkg/config"
+	"github.com/xilistudios/lele/pkg/mcp"
+	"github.com/xilistudios/lele/pkg/skills"
 )
 
 func TestParseCLIArgs_Default(t *testing.T) {
@@ -543,5 +547,217 @@ func TestApplySessionHints_ModelFailureIsReported(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "session-model") {
 		t.Errorf("error = %q, want the requested model", err.Error())
+	}
+}
+
+const agentRunTestConfig = `{
+  "agents": {
+    "defaults": {"provider": "test", "model": "main-model"},
+    "list": [
+      {"id": "main", "default": true},
+      {"id": "reviewer", "model": {"primary": "review-model"}}
+    ]
+  },
+  "bindings": [{"agent_id": "reviewer", "match": {"channel": "cli"}}],
+  "providers": {
+    "test": {
+      "api_key": "test-key",
+      "models": {
+        "main-model": {"model": "main-model"},
+        "review-model": {"model": "review-model"},
+        "custom-model": {"model": "custom-model"}
+      }
+    }
+  }
+}`
+
+func samePath(t *testing.T, a, b string) bool {
+	t.Helper()
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return os.SameFile(infoA, infoB)
+}
+
+func preserveWorkingDir(t *testing.T) {
+	t.Helper()
+	original, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("os.Getwd: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chdir(original)
+	})
+}
+
+func writeAgentRunTestConfig(t *testing.T, leleDir string) {
+	t.Helper()
+	if err := os.MkdirAll(leleDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", leleDir, err)
+	}
+	writeSecretsTestConfig(t, leleDir, agentRunTestConfig)
+}
+
+func resetGlobalStoreRepos(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		auth.UseStore(nil)
+		skills.SetUsageRepo(nil)
+		mcp.SetUsageRepo(nil)
+	})
+}
+
+func newAgentRunTestConfigDir(t *testing.T) string {
+	t.Helper()
+	leleDir := filepath.Join(t.TempDir(), "lele")
+	writeAgentRunTestConfig(t, leleDir)
+	t.Setenv("LELE_CONFIG_DIR", leleDir)
+	resetGlobalStoreRepos(t)
+	return leleDir
+}
+
+func runAgentCommandForTest(sessionID string, argv ...string) (stdout, stderr string, code int) {
+	var out, errOut bytes.Buffer
+	code = runAgentCommand(sessionID, argv, &out, &errOut)
+	return out.String(), errOut.String(), code
+}
+
+func TestRunAgentCommand_AppliesRunOptions(t *testing.T) {
+	tests := []struct {
+		name       string
+		argv       []string
+		wantCode   int
+		wantStdout []string
+		denyStdout []string
+		wantStderr []string
+	}{
+		{
+			name:       "the agent flag overrides the cli route binding",
+			argv:       []string{"--agent", "main", "-m", "/status"},
+			wantStdout: []string{"main-model"},
+			denyStdout: []string{"review-model"},
+		},
+		{
+			name:       "without the agent flag the route binding serves the session",
+			argv:       []string{"-m", "/status"},
+			wantStdout: []string{"review-model"},
+			denyStdout: []string{"main-model"},
+		},
+		{
+			name:       "the model flag resolves and applies the session model",
+			argv:       []string{"--model", "custom-model", "-v", "-m", "/status"},
+			wantStdout: []string{"custom-model"},
+			wantStderr: []string{"Model: test:custom-model"},
+		},
+		{
+			name:       "an unknown agent stops the run before any turn",
+			argv:       []string{"--agent", "ghost", "-m", "/status"},
+			wantCode:   1,
+			wantStderr: []string{`unknown agent "ghost"`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newAgentRunTestConfigDir(t)
+
+			stdout, stderr, code := runAgentCommandForTest("", tt.argv...)
+			if code != tt.wantCode {
+				t.Fatalf("exit code = %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.wantCode, stdout, stderr)
+			}
+			for _, want := range tt.wantStdout {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("stdout is missing %q\nstdout:\n%s", want, stdout)
+				}
+			}
+			for _, deny := range tt.denyStdout {
+				if strings.Contains(stdout, deny) {
+					t.Errorf("stdout mentions %q\nstdout:\n%s", deny, stdout)
+				}
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr is missing %q\nstderr:\n%s", want, stderr)
+				}
+			}
+		})
+	}
+}
+
+func TestRunAgentCommand_PathMovesTheWorkingDirectory(t *testing.T) {
+	preserveWorkingDir(t)
+	newAgentRunTestConfigDir(t)
+
+	target := t.TempDir()
+	stdout, stderr, code := runAgentCommandForTest("", "--path", target, "-m", "/status")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+
+	current, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("os.Getwd: %v", err)
+	}
+	currentInfo, err := os.Stat(current)
+	if err != nil {
+		t.Fatalf("stat %s: %v", current, err)
+	}
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("stat %s: %v", target, err)
+	}
+	if !os.SameFile(currentInfo, targetInfo) {
+		t.Errorf("working directory during the run = %q, want %q", current, target)
+	}
+
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	_, stderr, code = runAgentCommandForTest("", "--path", missing, "-m", "/status")
+	if code == 0 {
+		t.Fatal("exit code for a missing --path = 0, want a failure")
+	}
+	if !strings.Contains(stderr, "is not a directory") {
+		t.Errorf("stderr = %q, want a 'is not a directory' message", stderr)
+	}
+}
+
+func TestRunAgentCommand_AnchorsRelativeConfigDirBeforeChdir(t *testing.T) {
+	preserveWorkingDir(t)
+	resetGlobalStoreRepos(t)
+
+	root := t.TempDir()
+	if err := os.Chdir(root); err != nil {
+		t.Fatalf("os.Chdir(%s): %v", root, err)
+	}
+	configDir := filepath.Join(root, "cfg")
+	writeAgentRunTestConfig(t, configDir)
+	t.Setenv("LELE_CONFIG_DIR", "cfg")
+
+	target := filepath.Join(root, "elsewhere")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", target, err)
+	}
+
+	stdout, stderr, code := runAgentCommandForTest("", "--path", target, "--agent", "main", "-m", "/status")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+
+	if got := os.Getenv("LELE_CONFIG_DIR"); !filepath.IsAbs(got) {
+		t.Errorf("LELE_CONFIG_DIR after the run = %q, want an absolute path", got)
+	}
+	if got := config.GetLeleDir(); !samePath(t, got, configDir) {
+		t.Errorf("config.GetLeleDir() after the run = %q, want %q", got, configDir)
+	}
+	wantDB := filepath.Join(configDir, "lele.db")
+	if got := defaultDBPath(); !samePath(t, got, wantDB) {
+		t.Errorf("defaultDBPath() after the run = %q, want %q", got, wantDB)
+	}
+	if _, err := os.Stat(wantDB); err != nil {
+		t.Errorf("store database %s: %v", wantDB, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "lele.db")); err == nil {
+		t.Errorf("the store was created in the --path directory %s instead of the config directory", target)
 	}
 }

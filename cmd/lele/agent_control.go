@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -133,6 +134,10 @@ func runAgentSubcommand(cfg *config.Config, name string, args []string, globalSe
 }
 
 func runAgentList(cfg *config.Config, args []string, out io.Writer) error {
+	return runAgentListWithClock(cfg, args, out, time.Now)
+}
+
+func runAgentListWithClock(cfg *config.Config, args []string, out io.Writer, now func() time.Time) error {
 	parsed, err := parseControlArgs("list", args, "json")
 	if err != nil {
 		return err
@@ -157,7 +162,7 @@ func runAgentList(cfg *config.Config, args []string, out io.Writer) error {
 		fmt.Fprintln(out, string(data))
 		return nil
 	}
-	writeActiveSessions(out, resp.Sessions, time.Now())
+	writeActiveSessions(out, resp.Sessions, now())
 	return nil
 }
 
@@ -219,8 +224,8 @@ func formatRelativeAge(updated, now time.Time) string {
 }
 
 func runAgentStop(cfg *config.Config, args []string, out io.Writer) error {
-	usage := errors.New("usage: lele agent stop <session|task-id> [--turn]")
-	parsed, err := parseControlArgs("stop", args, "turn")
+	usage := errors.New("usage: lele agent stop [-s <session>] <session|task-id> [--turn]")
+	parsed, err := parseControlArgs("stop", args, "turn", "session")
 	if err != nil {
 		return err
 	}
@@ -228,21 +233,25 @@ func runAgentStop(cfg *config.Config, args []string, out io.Writer) error {
 		return usage
 	}
 	target := parsed.positionals[0]
+	qualifier := strings.TrimSpace(parsed.session)
 
 	client, err := newGatewayClient(cfg)
 	if err != nil {
 		return err
 	}
 	if subagentTaskIDPattern.MatchString(target) {
-		task, err := resolveActiveSubagent(client, target)
+		resolved, err := resolveSubagentTarget(client, target, qualifier)
 		if err != nil {
 			return err
 		}
-		if _, err := client.stopSubagent(task.SessionKey, task.TaskID); err != nil {
+		if _, err := client.stopSubagent(resolved.sessionKey, resolved.taskID); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Stopped subagent %s.\n", task.TaskID)
+		fmt.Fprintf(out, "Stopped subagent %s.\n", resolved.taskID)
 		return nil
+	}
+	if qualifier != "" {
+		return fmt.Errorf("lele agent stop: -s <session> only qualifies a subagent task id")
 	}
 
 	scope := "session"
@@ -258,8 +267,8 @@ func runAgentStop(cfg *config.Config, args []string, out io.Writer) error {
 }
 
 func runAgentFeedback(cfg *config.Config, args []string, out io.Writer) error {
-	usage := errors.New("usage: lele agent feedback <session|task-id> <message>")
-	parsed, err := parseControlArgs("feedback", args, "message")
+	usage := errors.New("usage: lele agent feedback [-s <session>] <session|task-id> <message>")
+	parsed, err := parseControlArgs("feedback", args, "message", "session")
 	if err != nil {
 		return err
 	}
@@ -267,6 +276,7 @@ func runAgentFeedback(cfg *config.Config, args []string, out io.Writer) error {
 		return usage
 	}
 	target := parsed.positionals[0]
+	qualifier := strings.TrimSpace(parsed.session)
 	message := parsed.message
 	if !parsed.hasMessage {
 		message = strings.Join(parsed.positionals[1:], " ")
@@ -281,16 +291,19 @@ func runAgentFeedback(cfg *config.Config, args []string, out io.Writer) error {
 		return err
 	}
 	if subagentTaskIDPattern.MatchString(target) {
-		task, err := resolveActiveSubagent(client, target)
+		resolved, err := resolveSubagentTarget(client, target, qualifier)
 		if err != nil {
 			return err
 		}
-		resp, err := client.subagentFeedback(task.SessionKey, task.TaskID, message)
+		resp, err := client.subagentFeedback(resolved.sessionKey, resolved.taskID, message)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Feedback %s for %s.\n", resp.Delivery, task.TaskID)
+		fmt.Fprintf(out, "Feedback %s for %s.\n", resp.Delivery, resolved.taskID)
 		return nil
+	}
+	if qualifier != "" {
+		return fmt.Errorf("lele agent feedback: -s <session> only qualifies a subagent task id")
 	}
 
 	resp, err := client.sessionFeedback(target, message)
@@ -342,17 +355,45 @@ func parseAgentAskArgs(args []string, globalSession string) (string, string, err
 	return sessionKey, question, nil
 }
 
-func resolveActiveSubagent(client *gatewayClient, taskID string) (channels.SubagentTaskInfo, error) {
+type subagentTarget struct {
+	taskID     string
+	sessionKey string
+}
+
+func resolveSubagentTarget(client *gatewayClient, taskID, sessionQualifier string) (subagentTarget, error) {
+	if sessionQualifier != "" {
+		return subagentTarget{taskID: taskID, sessionKey: sessionQualifier}, nil
+	}
+
 	resp, err := client.listActive()
 	if err != nil {
-		return channels.SubagentTaskInfo{}, err
+		return subagentTarget{}, err
 	}
+
+	var candidates []string
+	seen := make(map[string]bool)
 	for _, session := range resp.Sessions {
+		if seen[session.SessionKey] {
+			continue
+		}
 		for _, task := range session.Subagents {
-			if task.TaskID == taskID {
-				return task, nil
+			if task.TaskID != taskID {
+				continue
 			}
+			seen[session.SessionKey] = true
+			candidates = append(candidates, session.SessionKey)
+			break
 		}
 	}
-	return channels.SubagentTaskInfo{}, fmt.Errorf("subagent task %s not found among active sessions", taskID)
+
+	switch len(candidates) {
+	case 0:
+		return subagentTarget{}, fmt.Errorf("subagent task %s not found among active sessions", taskID)
+	case 1:
+		return subagentTarget{taskID: taskID, sessionKey: candidates[0]}, nil
+	default:
+		sort.Strings(candidates)
+		return subagentTarget{}, fmt.Errorf("subagent task %s is active in multiple sessions (%s); qualify the target with -s <session>",
+			taskID, strings.Join(candidates, ", "))
+	}
 }
