@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -175,6 +176,49 @@ func TestAuthHelp_ContainsCommands(t *testing.T) {
 	for _, cmd := range expectedCommands {
 		if !regexp.MustCompile(cmd).MatchString(output) {
 			t.Errorf("authHelp should contain command '%s'", cmd)
+		}
+	}
+}
+
+func TestPrintHelp_ContainsAgentControl(t *testing.T) {
+	output := captureOutput(printHelp)
+
+	expected := []string{
+		"agent list",
+		"agent stop",
+		"agent feedback",
+		"agent ask",
+		"--json",
+		"--turn",
+		"--agent <id>",
+		"--model <model>",
+		"--path <dir>",
+		"--cwd",
+	}
+
+	for _, want := range expected {
+		if !strings.Contains(output, want) {
+			t.Errorf("printHelp should contain %q", want)
+		}
+	}
+}
+
+func TestPrintHelp_DescribesAgentControlCommands(t *testing.T) {
+	output := captureOutput(printHelp)
+
+	descriptions := []string{
+		"List active sessions and their subagent tasks",
+		"Stop a session tree, the current turn, or a subagent task",
+		"Send feedback to a running session or subagent",
+		"Ask a read-only question about a session",
+		"Run the session with the given agent",
+		"Run the session with the given model",
+		"Change to <dir> before running",
+	}
+
+	for _, want := range descriptions {
+		if !strings.Contains(output, want) {
+			t.Errorf("printHelp should describe %q", want)
 		}
 	}
 }

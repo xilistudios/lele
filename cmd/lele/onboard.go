@@ -114,6 +114,17 @@ func printHelp() {
 	fmt.Printf("  %-11s %s\n", styleNumber.Render("secrets"), styleOption.Render("Manage keyring secrets (list, show, get, set, update, remove, status)"))
 	fmt.Printf("  %-11s %s\n", styleNumber.Render("update"), styleOption.Render("Update lele to the latest release"))
 	fmt.Printf("  %-11s %s\n", styleNumber.Render("version"), styleOption.Render("Show version information"))
+	fmt.Println()
+	fmt.Println(styleTitle.Render("Agent control (requires a running lele gateway):"))
+	fmt.Printf("  %-31s %s\n", styleNumber.Render("agent list [--json]"), styleOption.Render("List active sessions and their subagent tasks"))
+	fmt.Printf("  %-31s %s\n", styleNumber.Render("agent stop <session|task-id> [--turn]"), styleOption.Render("Stop a session tree, the current turn, or a subagent task"))
+	fmt.Printf("  %-31s %s\n", styleNumber.Render("agent feedback <session|task-id> <message>"), styleOption.Render("Send feedback to a running session or subagent"))
+	fmt.Printf("  %-31s %s\n", styleNumber.Render("agent ask [-s <session>] <question>"), styleOption.Render("Ask a read-only question about a session"))
+	fmt.Println()
+	fmt.Println(styleTitle.Render("Agent run options:"))
+	fmt.Printf("  %-31s %s\n", styleOption.Render("--agent <id>"), styleOption.Render("Run the session with the given agent"))
+	fmt.Printf("  %-31s %s\n", styleOption.Render("--model <model>"), styleOption.Render("Run the session with the given model"))
+	fmt.Printf("  %-31s %s\n", styleOption.Render("--path <dir>"), styleOption.Render("Change to <dir> before running (alias: --cwd)"))
 }
 
 func askYesNo(prompt string, defaultYes bool) bool {

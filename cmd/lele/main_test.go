@@ -325,9 +325,9 @@ func TestMainDispatchesSessionToCommandHandlers(t *testing.T) {
 			if len(os.Args) < 3 {
 				t.Fatalf("main() left os.Args = %v, want the agent arguments after the subcommand", os.Args)
 			}
-			_, sessionKey, _, _ := parseCLIArgs(os.Args[2:], capture.agentSessions[0])
-			if sessionKey != tt.wantAgentSessionKey {
-				t.Errorf("lele agent ran with session %q, want %q", sessionKey, tt.wantAgentSessionKey)
+			args := parseCLIArgs(os.Args[2:], capture.agentSessions[0])
+			if args.sessionKey != tt.wantAgentSessionKey {
+				t.Errorf("lele agent ran with session %q, want %q", args.sessionKey, tt.wantAgentSessionKey)
 			}
 		})
 	}
