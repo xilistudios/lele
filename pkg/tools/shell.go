@@ -604,7 +604,12 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]interface{}) *To
 	feedbackCallback := t.feedbackCallback
 	verboseLevel := t.verboseLevel
 
+	workspaceRoot := t.workingDir
 	cwd := t.workingDir
+	if ctxDir := WorkDirFromCtx(ctx); ctxDir != "" {
+		workspaceRoot = ctxDir
+		cwd = ctxDir
+	}
 	if wd, ok := args["working_dir"].(string); ok && wd != "" {
 		cwd = wd
 	}
@@ -623,7 +628,7 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]interface{}) *To
 		if err != nil {
 			return ErrorResult(fmt.Sprintf("invalid working_dir: %v", err))
 		}
-		absWorkspace, err := filepath.Abs(t.workingDir)
+		absWorkspace, err := filepath.Abs(workspaceRoot)
 		if err != nil {
 			return ErrorResult(fmt.Sprintf("invalid workspace: %v", err))
 		}

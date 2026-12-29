@@ -26,6 +26,8 @@ type InboundMessage struct {
 
 const MetadataSystemCommand = "system_command"
 
+const MetadataWorkDir = "work_dir"
+
 // IsTrustedSystemCommand reports whether the message was published by an internal
 // command producer that may trigger session commands. Content carried by any other
 // system message (subagent results, mid-turn notices) is plain content.

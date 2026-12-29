@@ -107,10 +107,18 @@ func (m *Model) publishUserMessage(content string) tea.Cmd {
 		ChatID:     m.currentKey,
 		Content:    content,
 		SessionKey: m.currentKey,
-		Metadata:   map[string]string{"message_id": m.currentMessageID},
+		Metadata:   m.inboundMetadata(m.currentMessageID),
 	})
 
 	return m.tickCmd()
+}
+
+func (m *Model) inboundMetadata(messageID string) map[string]string {
+	metadata := map[string]string{"message_id": messageID}
+	if m.workspacePath != "" {
+		metadata[bus.MetadataWorkDir] = m.workspacePath
+	}
+	return metadata
 }
 
 const customCommandsRefreshTTL = 30 * time.Second
@@ -270,7 +278,7 @@ func (m *Model) submitGroupStart(profileID, task string) tea.Cmd {
 		ChatID:     m.currentKey,
 		Content:    groupCmd,
 		SessionKey: m.currentKey,
-		Metadata:   map[string]string{"message_id": m.currentMessageID},
+		Metadata:   m.inboundMetadata(m.currentMessageID),
 	})
 
 	return m.tickCmd()
