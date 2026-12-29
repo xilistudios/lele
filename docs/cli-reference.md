@@ -28,6 +28,123 @@ lele agent
 lele agent -m "What changed in this repo?"
 ```
 
+### Run Mode Options
+
+Run mode drives an in-process agent loop; it never talks to the gateway.
+
+- `-m, --message <text>` — one-shot message; omit it to start interactive mode
+- `-s, --session <key>` — session key (default `cli:default`)
+- `-d, --debug` / `-v, --verbose` — raise the log level
+- `--agent <id>` — run the session with a configured agent; an unknown ID fails
+  with the list of available IDs
+- `--model <model>` — set the session model before the first turn; the resolved
+  model is printed in debug/verbose mode
+- `--path <dir>` (alias `--cwd`) — change into `<dir>` before the session starts
+  (`~` is expanded and the directory must exist)
+
+Every option also accepts the `--flag=value` form.
+
+```bash
+lele agent --agent coder --model anthropic:claude-sonnet-4-5 --path ~/src/lele -m "Fix the failing test"
+lele agent --cwd . -s cli:review -v
+```
+
+### Agent Control Commands
+
+The four gateway subcommands below drive a **running** `lele gateway` (or a TUI
+with the native server enabled). The first argument must be the subcommand
+name — `lele agent -m list` still runs the message `list` in-process.
+
+| Command | Description |
+| --- | --- |
+| `lele agent list [--json]` | List active sessions and their subagent tasks |
+| `lele agent stop <session\|task-id> [--turn]` | Stop a session tree, the current turn, or a subagent task |
+| `lele agent feedback <session\|task-id> <message>` | Send feedback to a running session or subagent |
+| `lele agent ask [-s <session>] <question>` | Ask a read-only question about a session |
+
+#### `lele agent list`
+
+```bash
+lele agent list
+lele agent list --json
+```
+
+Prints a `SESSION / AGENT / MODEL / STATE / UPDATED` table of sessions that are
+processing or that still have live subagents (`running`, `pending`,
+`needs_context`), with one indented `<task-id>  <status>  <label>` line per
+active subagent task. `--json` prints the raw response
+(`{"sessions":[...]}`) instead.
+
+#### `lele agent stop`
+
+```bash
+lele agent stop native:client-1:1712339123
+lele agent stop cli:default --turn
+lele agent stop subagent-3
+```
+
+- `<session>` — stops the whole session tree: the current turn, every subagent,
+  active group-chat turns and background execs of that session.
+- `--turn` — interrupts only the current turn; detached work keeps running.
+- `subagent-<n>` — cancels that subagent task (the session that owns the task is
+  resolved from `lele agent list`); `--turn` does not apply to a task id.
+
+#### `lele agent feedback`
+
+```bash
+lele agent feedback cli:default "focus on the failing test first"
+lele agent feedback subagent-3 -m "return the diff, not the full file"
+```
+
+`<message>` may also be passed with `-m` / `--message`. The target is a session
+key or a `subagent-<n>` task id.
+
+Delivery modes reported on success:
+
+- `injected` — the session was mid-turn and the feedback was injected into the
+  running turn as a `[System: feedback] ...` notice seen by the next LLM call.
+- `queued` — the session was idle, so the message is queued and processed on the
+  next turn.
+- `continued` — the target subagent was in `needs_context` and was resumed with
+  the message as new guidance.
+
+For subagents, queued feedback is delivered **between iterations** of the
+running tool loop; feedback that arrives after the subagent has already produced
+its final answer is not delivered.
+
+Terminal or unknown subagent tasks are rejected.
+
+#### `lele agent ask`
+
+```bash
+lele agent ask "what is this session working on?"
+lele agent ask -s native:client-1:1712339123 "where did the build fail?"
+```
+
+Read-only Q&A over the `btw` side channel: a transient, tool-less LLM call
+grounded in the last 40 history messages plus the live status (processing flag,
+agent, model, token counts, active subagents). It never appends to the session,
+never acquires the session semaphore (it works while the session is mid-turn)
+and never interrupts it. When `session.compaction_model` is configured, that
+model answers the question.
+
+Session precedence: `-s` on the command > the global `-s` / `--session` option >
+`cli:default`. The session must already have history, otherwise the gateway
+answers 404 `session_not_found`.
+
+#### Notes
+
+- All control commands require a running `lele gateway`; if it is not reachable
+  the CLI exits 1 with
+  `lele gateway is not reachable at http://<host>:<port> — start it with 'lele gateway'`.
+- Auth is automatic: the CLI registers a local admin client (`cli-local`,
+  device name `Lele CLI`, 10-year expiry) in the shared client store and caches
+  the token in `<lele-dir>/cli-token.json` with mode `0600`. On a missing file or
+  a `401` the token is re-minted and the request retried once.
+- The `cli-local` client is trusted to act on any session of the local
+  installation, so `tui:*` and `cli:*` sessions are controllable.
+- `list`, `stop` and `feedback` time out after 10s; `ask` allows up to 120s.
+
 ## `lele auth`
 
 Subcommands:
@@ -250,5 +367,6 @@ lele migrate --force
 ## Related Docs
 
 - `docs/mcp.md`
+- `docs/client-api.md` — REST endpoints behind the agent control commands
 - `docs/installation-and-onboarding.md`
 - `docs/channel-setup.md`

@@ -374,6 +374,215 @@ Session properties are accessed via sub-resource paths:
 | `GET` | `/api/v1/chat/sessions/{key}/summary` | Return session summary |
 | `POST` | `/api/v1/chat/sessions/{key}/compact` | Compact the session |
 
+#### Agent Control
+
+Operator endpoints backing `lele agent list|stop|feedback|ask`. All of them require
+`Authorization: Bearer <token>`, validate session ownership (`403 session_forbidden`
+for a foreign session) and answer with the shared error envelope
+`{"code": "...", "message": "...", "error": "..."}` (the human-readable text is
+repeated in `message` and `error`).
+
+##### List Active Sessions
+
+```http
+GET /api/v1/chat/active
+```
+
+Returns the sessions that are processing or that still have live subagent tasks
+(`running`, `pending`, `needs_context`), newest activity first. Sessions the
+caller cannot access are omitted from the list rather than rejected.
+
+Response (200 OK):
+
+```json
+{
+  "sessions": [
+    {
+      "session_key": "native:client-1:1712339123",
+      "name": "Refactor the tool loop",
+      "agent_id": "coder",
+      "model": "anthropic:claude-sonnet-4-5",
+      "processing": true,
+      "updated": "2026-11-22T10:14:03.512Z",
+      "subagents": [
+        {
+          "task_id": "subagent-3",
+          "session_key": "native:client-1:1712339123:subagent-3",
+          "label": "Audit pkg/agent",
+          "agent_id": "coder",
+          "status": "running",
+          "summary": "",
+          "created": 1716748800000,
+          "updated": 1716748810000,
+          "iterations": 2
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `sessions` | array | Active sessions; `[]` when none (or when no agent loop is attached) |
+| `sessions[].session_key` | string | Resolved session key |
+| `sessions[].name` | string | Session name (may be empty) |
+| `sessions[].agent_id` | string | Agent bound to the session |
+| `sessions[].model` | string | Session model override (empty = provider default) |
+| `sessions[].processing` | bool | `true` while a turn holds the session semaphore |
+| `sessions[].updated` | string | Last update time (RFC 3339) |
+| `sessions[].subagents` | array | Only `running`, `pending` and `needs_context` tasks |
+
+##### Stop A Session Or Turn
+
+```http
+POST /api/v1/chat/sessions/{sessionKey}/stop
+Content-Type: application/json
+
+{"scope": "session"}
+```
+
+The body is optional; an empty body (or an empty `scope`) defaults to `session`.
+
+- `session` — stops the whole tree: the running turn, every subagent task,
+  active group-chat turns and background execs of the session.
+- `turn` — interrupts only the current turn; detached work keeps running.
+
+Response (200 OK):
+
+```json
+{"result": "⏹️ Agente detenido."}
+```
+
+`result` is the human-readable text produced by the agent loop, so it varies
+with what was stopped (subagents, groups, background processes and a paused goal
+loop are appended). The handler also broadcasts a `cancel.ack` event on the
+session's WebSocket subscribers with `{"status": "cancelled", "session_key": "...", "scope": "..."}`.
+
+Errors: `400 body_invalid` (malformed JSON), `400 scope_invalid`
+(`invalid cancel scope: <value>`), `403 session_forbidden`.
+
+##### Session Feedback
+
+```http
+POST /api/v1/chat/sessions/{sessionKey}/feedback
+Content-Type: application/json
+
+{"content": "focus on the failing test first"}
+```
+
+Response (200 OK):
+
+```json
+{"delivery": "injected"}
+```
+
+- `injected` — the session was mid-turn; the text is queued into the running
+  turn and reaches the next LLM call as a user message carrying a
+  `[System: feedback] ` prefix.
+- `queued` — the session was idle; the text is published as an inbound `cli`
+  message and processed on the next turn.
+
+Errors: `400 body_invalid`, `400 content_missing` (`feedback content is required`),
+`500 feedback_failed`, `403 session_forbidden`.
+
+##### Ask About A Session
+
+```http
+POST /api/v1/chat/sessions/{sessionKey}/ask
+Content-Type: application/json
+
+{"question": "where did the build fail?"}
+```
+
+Read-only Q&A over the `btw` side channel: a transient, tool-less LLM call
+(`max_tokens: 1024`, `temperature: 0.3`) grounded in the last 40 history
+messages (user/assistant truncated to 1500 chars, tool to 500) and a live status
+block (processing flag, agent, model, token counts, active subagents). It never
+appends to, saves or interrupts the session and does not take the session
+semaphore, so it works while the session is mid-turn. `session.compaction_model`
+answers the question when configured.
+
+Response (200 OK):
+
+```json
+{"answer": "The build failed in pkg/agent because ...", "session_key": "native:client-1:1712339123"}
+```
+
+`session_key` echoes the requested key. The answer is also published,
+best-effort, on the message bus as channel `btw`, event `btw.answer`
+(`Metadata: {session_key, question}`).
+
+Errors: `400 body_invalid`, `400 question_missing`, `403 session_forbidden`,
+`404 session_not_found` (`session <key> not found or has no history`),
+`502 ask_failed` (provider error or empty answer).
+
+##### Stop A Subagent Task
+
+```http
+POST /api/v1/chat/sessions/{sessionKey}/subagents/{taskID}/stop
+```
+
+Response (200 OK):
+
+```json
+{"stopped": true}
+```
+
+Errors (checked in this order): `400 subagent_id_invalid` when `taskID` is longer
+than 64 characters or does not match `^subagent-\d+$`, `403 session_forbidden`,
+`404 subagent_not_found` (`subagent task not found: <id>`).
+
+##### Subagent Feedback
+
+```http
+POST /api/v1/chat/sessions/{sessionKey}/subagents/{taskID}/feedback
+Content-Type: application/json
+
+{"content": "return the diff, not the full file"}
+```
+
+Response (200 OK):
+
+```json
+{"delivery": "queued"}
+```
+
+- `queued` — the task is `running` or `pending`; the text is delivered between
+  iterations of the subagent tool loop (as a user message with a
+  `[System: feedback] ` prefix). Feedback that arrives after the subagent
+  produced its final answer is not delivered.
+- `continued` — the task was in `needs_context` and is resumed with the text as
+  new guidance.
+
+Errors: `400 subagent_id_invalid`, `403 session_forbidden`, `400 body_invalid`,
+`400 content_missing`, `404 subagent_not_found`, `409 subagent_not_active`
+(`subagent task <id> is not active (status: <status>)`),
+`500 feedback_failed`.
+
+#### Local CLI Admin Client (`cli-local`)
+
+`lele agent list|stop|feedback|ask` authenticates with the dedicated
+`cli-local` client instead of a paired device token:
+
+- Registration (`AuthManager.RegisterLocalCLIClient`) mints a fresh token and
+  refresh token and stores a client record with `client_id: "cli-local"`,
+  `device_name: "Lele CLI"`, a 10-year expiry and `session_keys: ["cli-local"]`.
+- It requires the shared SQLite client store (`SetStore`); without it
+  registration fails with `client store not initialized`.
+- Re-registering overwrites the existing record, so the previous `cli-local`
+  token stops validating immediately (rotation on every mint). If persisting the
+  store fails, the previous record is restored in memory.
+- Trust model: minting the token requires write access to the local data
+  directory (the same trust domain as the desktop token and the config secrets),
+  so `validateSessionOwnership` accepts a `cli-local` client for **any** session
+  key — including `cli:*` and `tui:*` sessions that a freshly paired device
+  client cannot touch (those keys are kind `chat` and therefore not
+  installation-scoped).
+- The CLI caches the token at `<lele-dir>/cli-token.json` (mode `0600`,
+  `{"token": "..."}`) and re-mints it automatically when the file is missing or
+  the gateway answers `401`.
+
 ### File Uploads
 
 ```http
@@ -1511,5 +1720,6 @@ Clients may only access session keys that belong to their own namespace.
 ## Related Docs
 
 - `docs/agents-models-providers.md`
+- `docs/cli-reference.md` — `lele agent list|stop|feedback|ask` client side
 - `docs/tools_configuration.md`
 - `docs/SKILL_SUBAGENTS.md`
