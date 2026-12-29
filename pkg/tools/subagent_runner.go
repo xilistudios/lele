@@ -227,7 +227,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 	startTime := time.Now()
 
 	sm.mu.Lock()
-	previousTask := *task
+	previousTask := task.attemptSnapshot()
 	task.Status = SubagentStatusRunning
 	task.lastErr = nil
 	task.Updated = time.Now().UnixMilli()
@@ -392,7 +392,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		}
 	}
 
-	loopResult, err := RunToolLoop(ctx, ToolLoopConfig{
+	loopConfig := ToolLoopConfig{
 		Provider:                   agentProvider,
 		Model:                      agentModel,
 		Tools:                      tools,
@@ -416,7 +416,22 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		EvictExcludedFromMemory: evictExcluded,
 		OnTokenUsage:            billTokens,
 		DrainFeedback:           func() []string { return sm.drainFeedback(task.ID) },
-	}, messages, task.OriginChannel, task.OriginChatID)
+	}
+
+	var loopResult *ToolLoopResult
+	var err error
+	for {
+		loopResult, err = RunToolLoop(ctx, loopConfig, messages, task.OriginChannel, task.OriginChatID)
+		if err != nil {
+			break
+		}
+		feedback, done := sm.claimCompletion(task, parseSubagentOutcome(loopResult.Content), loopResult)
+		if done {
+			break
+		}
+		messages = appendFeedbackNotices(loopConfig, loopResult.Messages, feedback)
+		loopConfig.SkipInitialUserRecord = true
+	}
 
 	duration := time.Since(startTime)
 
@@ -510,20 +525,6 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 			Metadata: map[string]string{"task_id": task.ID, "subagent_session_key": sessionKey},
 		}
 	} else {
-		outcome := parseSubagentOutcome(loopResult.Content)
-		task.Status = outcome.Status
-		task.Summary = outcome.Summary
-		task.Result = outcome.Details
-		task.ContextRequest = outcome.ContextRequest
-		task.Iterations = loopResult.Iterations
-		task.FinalAnswerTruncated = loopResult.FinalAnswerTruncated
-		task.lastErr = nil
-		task.Updated = time.Now().UnixMilli()
-
-		if progress := extractProgress(loopResult.Content); progress != "" {
-			task.Progress = progress
-		}
-
 		logger.InfoCF("subagent", "Subagent task finished",
 			map[string]interface{}{
 				"task_id":     task.ID,
@@ -531,7 +532,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 				"agent_id":    task.AgentID,
 				"model":       agentModel,
 				"status":      task.Status,
-				"iterations":  loopResult.Iterations,
+				"iterations":  task.Iterations,
 				"duration":    duration.String(),
 				"duration_ms": duration.Milliseconds(),
 				"summary":     task.Summary,

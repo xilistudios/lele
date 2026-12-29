@@ -638,12 +638,42 @@ func (sm *SubagentManager) drainFeedback(taskID string) []string {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	task, ok := sm.tasks[taskID]
-	if !ok || len(task.pendingFeedback) == 0 {
+	if !ok {
+		return nil
+	}
+	return takeFeedbackLocked(task)
+}
+
+func takeFeedbackLocked(task *SubagentTask) []string {
+	if len(task.pendingFeedback) == 0 {
 		return nil
 	}
 	feedback := task.pendingFeedback
 	task.pendingFeedback = nil
+	task.Guidance = append(task.Guidance, feedback...)
 	return feedback
+}
+
+func (sm *SubagentManager) claimCompletion(task *SubagentTask, outcome subagentOutcome, loopResult *ToolLoopResult) ([]string, bool) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	if feedback := takeFeedbackLocked(task); len(feedback) > 0 {
+		return feedback, false
+	}
+
+	task.Status = outcome.Status
+	task.Summary = outcome.Summary
+	task.Result = outcome.Details
+	task.ContextRequest = outcome.ContextRequest
+	task.Iterations = loopResult.Iterations
+	task.FinalAnswerTruncated = loopResult.FinalAnswerTruncated
+	task.lastErr = nil
+	task.Updated = time.Now().UnixMilli()
+	if progress := extractProgress(loopResult.Content); progress != "" {
+		task.Progress = progress
+	}
+	return nil, true
 }
 
 func (sm *SubagentManager) GetTask(taskID string) (*SubagentTask, bool) {

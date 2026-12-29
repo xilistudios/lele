@@ -6,11 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/xilistudios/lele/pkg/providers"
 )
 
 const feedbackPrefix = "[System: feedback] "
+
+const guidancePrefix = "Additional guidance from the parent agent/user:"
 
 type feedbackScriptProvider struct {
 	mu       sync.Mutex
@@ -84,6 +87,53 @@ func (t *feedbackProbeTool) outcome() (taskID, status string, err error) {
 	return t.taskID, t.status, t.err
 }
 
+type feedbackScriptTool struct {
+	sm      *SubagentManager
+	batches [][]string
+	mu      sync.Mutex
+	calls   int
+	errs    []error
+}
+
+func (t *feedbackScriptTool) Name() string        { return "feedbackscript" }
+func (t *feedbackScriptTool) Description() string { return "queues scripted feedback batches" }
+func (t *feedbackScriptTool) Parameters() map[string]interface{} {
+	return map[string]interface{}{"type": "object"}
+}
+
+func (t *feedbackScriptTool) Execute(_ context.Context, _ map[string]interface{}) *ToolResult {
+	tasks := t.sm.ListTasks()
+	t.mu.Lock()
+	batch := []string{}
+	if t.calls < len(t.batches) {
+		batch = t.batches[t.calls]
+	}
+	t.calls++
+	t.mu.Unlock()
+	for _, item := range batch {
+		if len(tasks) != 1 {
+			t.mu.Lock()
+			t.errs = append(t.errs, fmt.Errorf("expected 1 task, found %d", len(tasks)))
+			t.mu.Unlock()
+			return &ToolResult{ForLLM: "script failed"}
+		}
+		if _, err := t.sm.QueueFeedback(tasks[0].ID, item); err != nil {
+			t.mu.Lock()
+			t.errs = append(t.errs, err)
+			t.mu.Unlock()
+		}
+	}
+	return &ToolResult{ForLLM: "ok"}
+}
+
+func (t *feedbackScriptTool) failures() []error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]error, len(t.errs))
+	copy(out, t.errs)
+	return out
+}
+
 func feedbackMessageIndex(messages []providers.Message, content string) int {
 	for i, m := range messages {
 		if m.Role == "user" && m.Content == feedbackPrefix+content {
@@ -91,6 +141,25 @@ func feedbackMessageIndex(messages []providers.Message, content string) int {
 		}
 	}
 	return -1
+}
+
+func countFeedbackMessages(messages []providers.Message, content string) int {
+	count := 0
+	for _, m := range messages {
+		if m.Role == "user" && m.Content == feedbackPrefix+content {
+			count++
+		}
+	}
+	return count
+}
+
+func hasGuidanceMessage(messages []providers.Message, content string) bool {
+	for _, m := range messages {
+		if m.Role == "user" && strings.HasPrefix(m.Content, guidancePrefix) && strings.Contains(m.Content, content) {
+			return true
+		}
+	}
+	return false
 }
 
 func lastToolResultIndex(messages []providers.Message) int {
@@ -149,6 +218,262 @@ func TestQueueFeedback_RunningTaskReachesProviderOnLaterCall(t *testing.T) {
 	}
 }
 
+func TestQueueFeedback_EachItemDeliveredOnceInOrder(t *testing.T) {
+	provider := &scriptedProvider{responses: []*providers.LLMResponse{
+		{ToolCalls: []providers.ToolCall{{ID: "call-1", Name: "feedbackscript", Arguments: map[string]interface{}{}}}},
+		{ToolCalls: []providers.ToolCall{{ID: "call-2", Name: "feedbackscript", Arguments: map[string]interface{}{}}}},
+		{Content: "STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted"},
+	}}
+	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 5)
+	tool := &feedbackScriptTool{sm: sm, batches: [][]string{{"first", "second"}}}
+	sm.RegisterTool(tool)
+
+	result, err := sm.SpawnWithOptions(context.Background(), "do the thing", "label", "main", "native", "chat-1", nil, SpawnOptions{})
+	if err != nil {
+		t.Fatalf("SpawnWithOptions: %v", err)
+	}
+	taskID := spawnTaskID(t, result)
+
+	task := awaitTaskDone(t, sm, taskID)
+	if task.Status != SubagentStatusCompleted {
+		t.Fatalf("task status = %q, want %q (result=%q)", task.Status, SubagentStatusCompleted, task.Result)
+	}
+	if failures := tool.failures(); len(failures) != 0 {
+		t.Fatalf("QueueFeedback failed: %v", failures)
+	}
+
+	calls := provider.msgs
+	if len(calls) != 3 {
+		t.Fatalf("provider calls = %d, want 3", len(calls))
+	}
+
+	if got := countFeedbackMessages(calls[0], "first") + countFeedbackMessages(calls[0], "second"); got != 0 {
+		t.Errorf("first provider call carried %d feedback notices before any was queued", got)
+	}
+
+	for _, call := range []int{1, 2} {
+		if got := countFeedbackMessages(calls[call], "first"); got != 1 {
+			t.Errorf("call %d carried %d copies of the first feedback item, want exactly 1", call+1, got)
+		}
+		if got := countFeedbackMessages(calls[call], "second"); got != 1 {
+			t.Errorf("call %d carried %d copies of the second feedback item, want exactly 1", call+1, got)
+		}
+		first := feedbackMessageIndex(calls[call], "first")
+		second := feedbackMessageIndex(calls[call], "second")
+		if first < 0 || second < 0 {
+			t.Fatalf("call %d is missing feedback items: first=%d second=%d", call+1, first, second)
+		}
+		if first >= second {
+			t.Errorf("call %d delivered feedback out of order: first at %d, second at %d", call+1, first, second)
+		}
+	}
+
+	snapshot, ok := sm.GetTask(taskID)
+	if !ok {
+		t.Fatal("task disappeared after completion")
+	}
+	if len(snapshot.Guidance) != 2 || snapshot.Guidance[0] != "first" || snapshot.Guidance[1] != "second" {
+		t.Errorf("Guidance = %v, want the drained feedback to be retained as [first second]", snapshot.Guidance)
+	}
+}
+
+type feedbackGateProvider struct {
+	mu      sync.Mutex
+	calls   int
+	msgs    [][]providers.Message
+	reached chan struct{}
+	gate    chan struct{}
+}
+
+func newFeedbackGateProvider() *feedbackGateProvider {
+	return &feedbackGateProvider{reached: make(chan struct{}), gate: make(chan struct{})}
+}
+
+func (p *feedbackGateProvider) Chat(_ context.Context, messages []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
+	p.mu.Lock()
+	p.calls++
+	call := p.calls
+	snapshot := make([]providers.Message, len(messages))
+	copy(snapshot, messages)
+	p.msgs = append(p.msgs, snapshot)
+	p.mu.Unlock()
+
+	switch call {
+	case 1:
+		return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
+			ID:        "call-1",
+			Name:      "echo",
+			Arguments: map[string]interface{}{},
+		}}}, nil
+	case 2:
+		close(p.reached)
+		<-p.gate
+	}
+	return &providers.LLMResponse{Content: "STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted"}, nil
+}
+
+func (p *feedbackGateProvider) GetDefaultModel() string { return "test-model" }
+
+func (p *feedbackGateProvider) captured() [][]providers.Message {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([][]providers.Message, len(p.msgs))
+	copy(out, p.msgs)
+	return out
+}
+
+func TestQueueFeedback_DeliveredWhenFinalRequestIsInFlight(t *testing.T) {
+	provider := newFeedbackGateProvider()
+	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 5)
+	sm.RegisterTool(mockTool{})
+
+	result, err := sm.SpawnWithOptions(context.Background(), "do the thing", "label", "main", "native", "chat-1", nil, SpawnOptions{})
+	if err != nil {
+		t.Fatalf("SpawnWithOptions: %v", err)
+	}
+	taskID := spawnTaskID(t, result)
+
+	select {
+	case <-provider.reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider never received the final-answer request")
+	}
+
+	status, err := sm.QueueFeedback(taskID, "ship the diff only")
+	if err != nil || status != "queued" {
+		t.Fatalf("QueueFeedback = (%q, %v), want (queued, nil)", status, err)
+	}
+
+	close(provider.gate)
+
+	task := awaitTaskDone(t, sm, taskID)
+	if task.Status != SubagentStatusCompleted {
+		t.Fatalf("task status = %q, want %q (result=%q)", task.Status, SubagentStatusCompleted, task.Result)
+	}
+
+	calls := provider.captured()
+	if len(calls) != 3 {
+		t.Fatalf("provider calls = %d, want 3 (the accepted feedback must force another request)", len(calls))
+	}
+	if got := countFeedbackMessages(calls[1], "ship the diff only"); got != 0 {
+		t.Errorf("the in-flight final-answer request already carried %d feedback notices", got)
+	}
+	if got := countFeedbackMessages(calls[2], "ship the diff only"); got != 1 {
+		t.Fatalf("the request after the accepted feedback carried %d notices, want exactly 1", got)
+	}
+}
+
+func TestQueueFeedback_DeliveredInFirstRequest(t *testing.T) {
+	provider := &scriptedProvider{responses: []*providers.LLMResponse{
+		{Content: "STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted"},
+	}}
+	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 5)
+
+	task := &SubagentTask{
+		ID:               "subagent-1",
+		Task:             "do the thing",
+		AgentID:          "main",
+		OriginChannel:    "native",
+		OriginChatID:     "chat-1",
+		OriginSessionKey: "native:chat-1",
+		Status:           SubagentStatusRunning,
+	}
+	task.InitDoneChannel()
+	sm.AddTaskForTest(task, nil)
+
+	status, err := sm.QueueFeedback("subagent-1", "use the new schema")
+	if err != nil || status != "queued" {
+		t.Fatalf("QueueFeedback = (%q, %v), want (queued, nil)", status, err)
+	}
+
+	sm.runTask(context.Background(), task, nil)
+
+	if len(provider.msgs) != 1 {
+		t.Fatalf("provider calls = %d, want 1", len(provider.msgs))
+	}
+	if got := countFeedbackMessages(provider.msgs[0], "use the new schema"); got != 1 {
+		t.Fatalf("first provider request carried %d feedback notices, want exactly 1: %+v", got, provider.msgs[0])
+	}
+	snapshot, ok := sm.GetTask("subagent-1")
+	if !ok || snapshot.Status != SubagentStatusCompleted {
+		t.Fatalf("task did not complete: ok=%v task=%+v", ok, snapshot)
+	}
+}
+
+type feedbackRetryProvider struct {
+	mu    sync.Mutex
+	calls int
+	msgs  [][]providers.Message
+}
+
+func (p *feedbackRetryProvider) Chat(_ context.Context, messages []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	snapshot := make([]providers.Message, len(messages))
+	copy(snapshot, messages)
+	p.msgs = append(p.msgs, snapshot)
+	if p.calls == 1 {
+		return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
+			ID:        "call-1",
+			Name:      "feedbackprobe",
+			Arguments: map[string]interface{}{},
+		}}}, nil
+	}
+	if !hasGuidanceMessage(snapshot, "keep the diff small") {
+		return nil, transportErr()
+	}
+	return &providers.LLMResponse{Content: "STATUS: completed\nSUMMARY: Done after retry\nDETAILS:\nCompleted"}, nil
+}
+
+func (p *feedbackRetryProvider) GetDefaultModel() string { return "test-model" }
+
+func (p *feedbackRetryProvider) lastRequest() []providers.Message {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.msgs) == 0 {
+		return nil
+	}
+	return p.msgs[len(p.msgs)-1]
+}
+
+func TestQueueFeedback_SurvivesAutomaticRetry(t *testing.T) {
+	withNoRetrySleep(t)
+
+	provider := &feedbackRetryProvider{}
+	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 5)
+	sm.RegisterTool(&feedbackProbeTool{sm: sm, content: "keep the diff small"})
+
+	task := &SubagentTask{
+		ID:               "subagent-1",
+		Task:             "do the thing",
+		AgentID:          "main",
+		OriginChannel:    "native",
+		OriginChatID:     "chat-1",
+		OriginSessionKey: "native:chat-1",
+		Status:           SubagentStatusPending,
+		MaxRetries:       1,
+	}
+	task.InitDoneChannel()
+	sm.AddTaskForTest(task, nil)
+
+	sm.runTask(context.Background(), task, nil)
+
+	snapshot, ok := sm.GetTask("subagent-1")
+	if !ok {
+		t.Fatal("task disappeared")
+	}
+	if snapshot.Status != SubagentStatusCompleted {
+		t.Fatalf("task status = %q, want %q (result=%q)", snapshot.Status, SubagentStatusCompleted, snapshot.Result)
+	}
+	if snapshot.RetryCount != 1 {
+		t.Errorf("RetryCount = %d, want 1", snapshot.RetryCount)
+	}
+	if !hasGuidanceMessage(provider.lastRequest(), "keep the diff small") {
+		t.Fatalf("the retry request did not replay the drained feedback: %+v", provider.lastRequest())
+	}
+}
+
 func TestQueueFeedback_RejectsInactiveTask(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -175,8 +500,18 @@ func TestQueueFeedback_RejectsInactiveTask(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.status) {
 				t.Errorf("error = %q, want it to mention status %q", err.Error(), tc.status)
 			}
-			if drained := sm.drainFeedback("subagent-1"); len(drained) != 0 {
-				t.Errorf("feedback was queued on a %s task: %v", tc.status, drained)
+			snapshot, ok := sm.GetTask("subagent-1")
+			if !ok {
+				t.Fatal("task disappeared after a rejected QueueFeedback")
+			}
+			if snapshot.Status != tc.status {
+				t.Errorf("status = %q, want it unchanged at %q", snapshot.Status, tc.status)
+			}
+			if len(snapshot.Guidance) != 0 {
+				t.Errorf("rejected feedback landed in Guidance: %v", snapshot.Guidance)
+			}
+			if len(snapshot.pendingFeedback) != 0 {
+				t.Errorf("rejected feedback was queued for delivery: %v", snapshot.pendingFeedback)
 			}
 		})
 	}
@@ -201,8 +536,12 @@ func TestQueueFeedback_EmptyContentErrors(t *testing.T) {
 			t.Errorf("QueueFeedback(%q) returned no error", content)
 		}
 	}
-	if drained := sm.drainFeedback("subagent-1"); len(drained) != 0 {
-		t.Errorf("empty feedback was queued: %v", drained)
+	snapshot, ok := sm.GetTask("subagent-1")
+	if !ok {
+		t.Fatal("task disappeared after rejected QueueFeedback")
+	}
+	if len(snapshot.pendingFeedback) != 0 || len(snapshot.Guidance) != 0 {
+		t.Errorf("empty feedback was queued: pending=%v guidance=%v", snapshot.pendingFeedback, snapshot.Guidance)
 	}
 }
 
@@ -239,59 +578,25 @@ func TestQueueFeedback_PendingTaskLandsInGuidance(t *testing.T) {
 	if len(snapshot.Guidance) != 1 || snapshot.Guidance[0] != "use the new schema" {
 		t.Fatalf("Guidance = %v, want [%q]", snapshot.Guidance, "use the new schema")
 	}
-	if drained := sm.drainFeedback("subagent-1"); len(drained) != 0 {
-		t.Errorf("pending-task feedback must live in Guidance, not the running queue: %v", drained)
-	}
 
 	sm.runTask(context.Background(), task, nil)
 
 	if len(provider.msgs) == 0 {
 		t.Fatal("provider was never called")
 	}
-	found := false
-	for _, m := range provider.msgs[0] {
-		if m.Role == "user" && strings.Contains(m.Content, "use the new schema") {
-			found = true
-		}
-	}
-	if !found {
+	if !hasGuidanceMessage(provider.msgs[0], "use the new schema") {
 		t.Errorf("task-start messages did not include the queued guidance: %+v", provider.msgs[0])
+	}
+	if got := countFeedbackMessages(provider.msgs[0], "use the new schema"); got != 0 {
+		t.Errorf("pending feedback was also delivered as %d running-task notices", got)
 	}
 	if snapshot, ok := sm.GetTask("subagent-1"); !ok || snapshot.Status != SubagentStatusCompleted {
 		t.Errorf("task did not complete normally: ok=%v task=%+v", ok, snapshot)
 	}
 }
 
-func TestDrainFeedback_IsExactlyOnce(t *testing.T) {
-	sm := NewSubagentManager(nil, "test-model", t.TempDir(), nil, 5)
-	task := &SubagentTask{ID: "subagent-1", Task: "x", Status: SubagentStatusRunning}
-	task.InitDoneChannel()
-	sm.AddTaskForTest(task, nil)
-
-	if _, err := sm.QueueFeedback("subagent-1", "first"); err != nil {
-		t.Fatalf("QueueFeedback first: %v", err)
-	}
-	if _, err := sm.QueueFeedback("subagent-1", "second"); err != nil {
-		t.Fatalf("QueueFeedback second: %v", err)
-	}
-
-	first := sm.drainFeedback("subagent-1")
-	if len(first) != 2 || first[0] != "first" || first[1] != "second" {
-		t.Fatalf("first drain = %v, want [first second]", first)
-	}
-
-	if again := sm.drainFeedback("subagent-1"); len(again) != 0 {
-		t.Errorf("second drain = %v, want empty", again)
-	}
-
-	if unknown := sm.drainFeedback("subagent-404"); unknown != nil {
-		t.Errorf("drain of unknown task = %v, want nil", unknown)
-	}
-}
-
 func TestRunToolLoop_DrainsFeedbackBetweenIterations(t *testing.T) {
 	reg := NewToolRegistry()
-	reg.Register(mockTool{})
 
 	provider := &scriptedProvider{responses: []*providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{{ID: "call-1", Name: "echo", Arguments: map[string]interface{}{}}}},
@@ -299,8 +604,24 @@ func TestRunToolLoop_DrainsFeedbackBetweenIterations(t *testing.T) {
 	}}
 	recorder := &recordingSessionRecorder{}
 
-	queued := []string{"steer left"}
-	drains := 0
+	var mu sync.Mutex
+	var queued []string
+	queue := func(items ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		queued = append(queued, items...)
+	}
+	drain := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		items := queued
+		queued = nil
+		return items
+	}
+
+	reg.Register(&queueingMockTool{name: "queueprobe", queue: queue})
+	provider.responses[0].ToolCalls[0].Name = "queueprobe"
+
 	_, err := RunToolLoop(context.Background(), ToolLoopConfig{
 		Provider:        provider,
 		Model:           "test-model",
@@ -308,30 +629,22 @@ func TestRunToolLoop_DrainsFeedbackBetweenIterations(t *testing.T) {
 		MaxIterations:   5,
 		SessionRecorder: recorder,
 		SessionKey:      "native:chat-1:subagent-1",
-		DrainFeedback: func() []string {
-			drains++
-			items := queued
-			queued = nil
-			return items
-		},
+		DrainFeedback:   drain,
 	}, []providers.Message{{Role: "user", Content: "go"}}, "native", "chat-1")
 	if err != nil {
 		t.Fatalf("RunToolLoop: %v", err)
 	}
 
-	if drains == 0 {
-		t.Fatal("DrainFeedback was never called")
-	}
 	if len(provider.msgs) != 2 {
 		t.Fatalf("provider calls = %d, want 2", len(provider.msgs))
 	}
 	if idx := feedbackMessageIndex(provider.msgs[0], "steer left"); idx >= 0 {
 		t.Errorf("first call already carried the feedback at index %d", idx)
 	}
-	idx := feedbackMessageIndex(provider.msgs[1], "steer left")
-	if idx < 0 {
-		t.Fatalf("second call did not carry the feedback: %+v", provider.msgs[1])
+	if got := countFeedbackMessages(provider.msgs[1], "steer left"); got != 1 {
+		t.Fatalf("second call carried %d feedback notices, want exactly 1: %+v", got, provider.msgs[1])
 	}
+	idx := feedbackMessageIndex(provider.msgs[1], "steer left")
 	if toolIdx := lastToolResultIndex(provider.msgs[1]); idx <= toolIdx {
 		t.Errorf("feedback at index %d must come after the tool results (last at %d)", idx, toolIdx)
 	}
@@ -339,5 +652,111 @@ func TestRunToolLoop_DrainsFeedbackBetweenIterations(t *testing.T) {
 	recorded := recorder.History("native:chat-1:subagent-1")
 	if feedbackMessageIndex(recorded, "steer left") < 0 {
 		t.Errorf("feedback message was not recorded into the session: %+v", recorded)
+	}
+}
+
+type queueingMockTool struct {
+	name  string
+	queue func(items ...string)
+}
+
+func (t *queueingMockTool) Name() string        { return t.name }
+func (t *queueingMockTool) Description() string { return "queues feedback while it runs" }
+func (t *queueingMockTool) Parameters() map[string]interface{} {
+	return map[string]interface{}{"type": "object"}
+}
+func (t *queueingMockTool) Execute(_ context.Context, _ map[string]interface{}) *ToolResult {
+	t.queue("steer left")
+	return &ToolResult{ForLLM: "ok"}
+}
+
+func TestRunToolLoop_DeliversFeedbackAtFinalAnswerWithinIterationBudget(t *testing.T) {
+	provider := &scriptedProvider{responses: []*providers.LLMResponse{
+		{Content: "handled"},
+		{Content: "final"},
+	}}
+
+	delivered := false
+	result, err := RunToolLoop(context.Background(), ToolLoopConfig{
+		Provider:      provider,
+		Model:         "test-model",
+		MaxIterations: 1,
+		DrainFeedback: func() []string {
+			if delivered || provider.callCount() == 0 {
+				return nil
+			}
+			delivered = true
+			return []string{"steer left"}
+		},
+	}, []providers.Message{{Role: "user", Content: "go"}}, "native", "chat-1")
+	if err != nil {
+		t.Fatalf("RunToolLoop: %v", err)
+	}
+
+	if len(provider.msgs) != 2 {
+		t.Fatalf("provider calls = %d, want 2 (the queued feedback must be delivered)", len(provider.msgs))
+	}
+	if got := countFeedbackMessages(provider.msgs[1], "steer left"); got != 1 {
+		t.Fatalf("second request carried %d feedback notices, want exactly 1: %+v", got, provider.msgs[1])
+	}
+	if result.Content != "final" {
+		t.Errorf("final content = %q, want %q", result.Content, "final")
+	}
+	if result.Iterations != 1 {
+		t.Errorf("iterations = %d, want 1 (the continuation must not consume the budget)", result.Iterations)
+	}
+}
+
+func TestClaimCompletion_KeepsTaskRunningWhileFeedbackIsPending(t *testing.T) {
+	sm := NewSubagentManager(nil, "test-model", t.TempDir(), nil, 5)
+	task := &SubagentTask{ID: "subagent-1", Task: "do the thing", Status: SubagentStatusRunning}
+	task.InitDoneChannel()
+	sm.AddTaskForTest(task, nil)
+
+	status, err := sm.QueueFeedback("subagent-1", "ship the diff only")
+	if err != nil || status != "queued" {
+		t.Fatalf("QueueFeedback = (%q, %v), want (queued, nil)", status, err)
+	}
+
+	loopResult := &ToolLoopResult{
+		Content:    "STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted",
+		Iterations: 2,
+	}
+	outcome := parseSubagentOutcome(loopResult.Content)
+
+	feedback, done := sm.claimCompletion(task, outcome, loopResult)
+	if done {
+		t.Fatal("claimCompletion let the task complete with feedback still pending")
+	}
+	if len(feedback) != 1 || feedback[0] != "ship the diff only" {
+		t.Fatalf("claimCompletion feedback = %v, want [ship the diff only]", feedback)
+	}
+	snapshot, ok := sm.GetTask("subagent-1")
+	if !ok {
+		t.Fatal("task disappeared")
+	}
+	if snapshot.Status != SubagentStatusRunning {
+		t.Errorf("status = %q, want it kept at %q for the feedback continuation", snapshot.Status, SubagentStatusRunning)
+	}
+	if len(snapshot.Guidance) != 1 || snapshot.Guidance[0] != "ship the diff only" {
+		t.Errorf("Guidance = %v, want the drained feedback retained", snapshot.Guidance)
+	}
+
+	feedback, done = sm.claimCompletion(task, outcome, loopResult)
+	if !done || len(feedback) != 0 {
+		t.Fatalf("second claimCompletion = (%v, %v), want (nil, true)", feedback, done)
+	}
+	snapshot, ok = sm.GetTask("subagent-1")
+	if !ok {
+		t.Fatal("task disappeared")
+	}
+	if snapshot.Status != SubagentStatusCompleted {
+		t.Errorf("status = %q, want %q", snapshot.Status, SubagentStatusCompleted)
+	}
+	if snapshot.Iterations != 2 {
+		t.Errorf("Iterations = %d, want 2", snapshot.Iterations)
+	}
+	if _, err := sm.QueueFeedback("subagent-1", "too late"); err == nil {
+		t.Error("QueueFeedback succeeded after the completion claim")
 	}
 }

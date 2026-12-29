@@ -73,6 +73,14 @@ func (task *SubagentTask) Snapshot() *SubagentTask {
 	return &cp
 }
 
+func (task *SubagentTask) attemptSnapshot() SubagentTask {
+	if task.mu != nil {
+		task.mu.Lock()
+		defer task.mu.Unlock()
+	}
+	return *task
+}
+
 func (task *SubagentTask) IsPending() bool {
 	return task.Status == SubagentStatusPending
 }
