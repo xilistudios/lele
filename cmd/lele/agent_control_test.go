@@ -564,7 +564,7 @@ func TestRunAgentStopSessionUsesSessionScope(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"cli:default"}, &out); err != nil {
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"cli:default"}, "", &out); err != nil {
 		t.Fatalf("runAgentStop: %v", err)
 	}
 	if got, want := out.String(), "stopped\n"; got != want {
@@ -587,7 +587,7 @@ func TestRunAgentStopTurnUsesTurnScope(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"cli:default", "--turn"}, &out); err != nil {
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"cli:default", "--turn"}, "", &out); err != nil {
 		t.Fatalf("runAgentStop: %v", err)
 	}
 	if got, want := out.String(), "interrupted\n"; got != want {
@@ -611,7 +611,7 @@ func TestRunAgentStopSubagentResolvesItsSession(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-2"}, &out); err != nil {
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-2"}, "", &out); err != nil {
 		t.Fatalf("runAgentStop: %v", err)
 	}
 	if !strings.Contains(out.String(), "subagent-2") {
@@ -666,7 +666,7 @@ func TestRunAgentStopSubagentTargetsTheParentSessionNotTheTaskSession(t *testing
 	})
 
 	var out bytes.Buffer
-	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-2"}, &out); err != nil {
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-2"}, "", &out); err != nil {
 		t.Fatalf("runAgentStop: %v", err)
 	}
 
@@ -687,7 +687,7 @@ func TestRunAgentStopAmbiguousSubagentListsCandidateSessions(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-1"}, &out)
+	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-1"}, "", &out)
 	if err == nil {
 		t.Fatal("runAgentStop(subagent-1) = nil, want an ambiguity error")
 	}
@@ -713,7 +713,7 @@ func TestRunAgentStopQualifiedSubagentSkipsTheActiveList(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"-s", "native:a", "subagent-1"}, &out); err != nil {
+	if err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"-s", "native:a", "subagent-1"}, "", &out); err != nil {
 		t.Fatalf("runAgentStop: %v", err)
 	}
 	if got, want := out.String(), "Stopped subagent subagent-1.\n"; got != want {
@@ -734,7 +734,7 @@ func TestRunAgentStopRejectsSessionQualifierOnSessionTarget(t *testing.T) {
 	g := newFakeGateway(t)
 
 	var out bytes.Buffer
-	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"-s", "native:a", "cli:default"}, &out)
+	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"-s", "native:a", "cli:default"}, "", &out)
 	if err == nil {
 		t.Fatal("runAgentStop with a session qualifier on a session target = nil, want an error")
 	}
@@ -751,7 +751,7 @@ func TestRunAgentFeedbackAmbiguousSubagentListsCandidateSessions(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"subagent-1", "keep going"}, &out)
+	err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"subagent-1", "keep going"}, "", &out)
 	if err == nil {
 		t.Fatal("runAgentFeedback(subagent-1) = nil, want an ambiguity error")
 	}
@@ -777,7 +777,7 @@ func TestRunAgentFeedbackQualifiedSubagentSkipsTheActiveList(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"--session=native:a", "subagent-1", "keep going"}, &out); err != nil {
+	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"--session=native:a", "subagent-1", "keep going"}, "", &out); err != nil {
 		t.Fatalf("runAgentFeedback: %v", err)
 	}
 	if got, want := out.String(), "Feedback queued for subagent-1.\n"; got != want {
@@ -804,7 +804,7 @@ func TestRunAgentStopUnknownSubagent(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-9"}, &out)
+	err := runAgentStop(gatewayTestConfig(t, g.server.URL), []string{"subagent-9"}, "", &out)
 	if err == nil {
 		t.Fatal("runAgentStop(subagent-9) = nil, want an error")
 	}
@@ -820,7 +820,7 @@ func TestRunAgentStopMissingTarget(t *testing.T) {
 	newGatewayTestDir(t)
 	for _, args := range [][]string{nil, {"--turn"}, {"a", "b"}} {
 		var out bytes.Buffer
-		err := runAgentStop(gatewayTestConfig(t, newClosedGatewayURL(t)), args, &out)
+		err := runAgentStop(gatewayTestConfig(t, newClosedGatewayURL(t)), args, "", &out)
 		if err == nil {
 			t.Fatalf("runAgentStop(%v) = nil, want a usage error", args)
 		}
@@ -833,7 +833,7 @@ func TestRunAgentStopMissingTarget(t *testing.T) {
 func TestRunAgentStopRejectsUnknownFlag(t *testing.T) {
 	newGatewayTestDir(t)
 	var out bytes.Buffer
-	err := runAgentStop(gatewayTestConfig(t, newClosedGatewayURL(t)), []string{"cli:default", "--bogus"}, &out)
+	err := runAgentStop(gatewayTestConfig(t, newClosedGatewayURL(t)), []string{"cli:default", "--bogus"}, "", &out)
 	if err == nil {
 		t.Fatal("runAgentStop with an unknown flag = nil, want an error")
 	}
@@ -850,7 +850,7 @@ func TestRunAgentFeedbackSessionFromPositionals(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"cli:default", "focus", "on", "tests"}, &out); err != nil {
+	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"cli:default", "focus", "on", "tests"}, "", &out); err != nil {
 		t.Fatalf("runAgentFeedback: %v", err)
 	}
 	if got, want := out.String(), "Feedback injected for cli:default.\n"; got != want {
@@ -878,7 +878,7 @@ func TestRunAgentFeedbackSessionFromMessageFlag(t *testing.T) {
 		})
 
 		var out bytes.Buffer
-		if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), args, &out); err != nil {
+		if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), args, "", &out); err != nil {
 			t.Fatalf("runAgentFeedback(%v): %v", args, err)
 		}
 		if got, want := out.String(), "Feedback queued for cli:default.\n"; got != want {
@@ -903,7 +903,7 @@ func TestRunAgentFeedbackSubagentResolvesItsSession(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"subagent-1", "skip", "step", "two"}, &out); err != nil {
+	if err := runAgentFeedback(gatewayTestConfig(t, g.server.URL), []string{"subagent-1", "skip", "step", "two"}, "", &out); err != nil {
 		t.Fatalf("runAgentFeedback: %v", err)
 	}
 	if got, want := out.String(), "Feedback queued for subagent-1.\n"; got != want {
@@ -931,7 +931,7 @@ func TestRunAgentFeedbackUsageErrors(t *testing.T) {
 	}
 	for _, args := range cases {
 		var out bytes.Buffer
-		err := runAgentFeedback(gatewayTestConfig(t, newClosedGatewayURL(t)), args, &out)
+		err := runAgentFeedback(gatewayTestConfig(t, newClosedGatewayURL(t)), args, "", &out)
 		if err == nil {
 			t.Fatalf("runAgentFeedback(%v) = nil, want a usage error", args)
 		}

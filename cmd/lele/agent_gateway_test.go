@@ -511,23 +511,13 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 		t.Fatalf("seeding the token cache: %v", err)
 	}
 
-	var mu sync.Mutex
-	attempts := 0
-	waits := []time.Duration{}
-	waitsBeforeRetry := -1
-
+	retryArrived := make(chan struct{})
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		attempts++
-		attempt := attempts
-		if attempt > 1 {
-			waitsBeforeRetry = len(waits)
-		}
-		mu.Unlock()
-		if attempt == 1 {
+		if r.Header.Get("Authorization") == "Bearer "+staleToken {
 			writeGatewayFakeError(w, http.StatusUnauthorized, "invalid token", "unauthorized")
 			return
 		}
+		retryArrived <- struct{}{}
 		writeGatewayFakeJSON(w, http.StatusOK, channels.FeedbackResponse{Delivery: "queued"})
 	})
 
@@ -538,21 +528,62 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 	if client.retryWait == nil {
 		t.Fatal("newGatewayClient left retryWait unset, want the grace wait injected by default")
 	}
+	release := make(chan time.Time)
+	waits := make(chan time.Duration, 1)
 	client.retryWait = func(d time.Duration) <-chan time.Time {
-		mu.Lock()
-		waits = append(waits, d)
-		mu.Unlock()
-		released := make(chan time.Time)
-		close(released)
-		return released
+		waits <- d
+		return release
 	}
 
-	resp, err := client.sessionFeedback("cli:default", "keep going")
-	if err != nil {
-		t.Fatalf("sessionFeedback after a 401: %v", err)
+	type feedbackOutcome struct {
+		resp channels.FeedbackResponse
+		err  error
 	}
-	if resp.Delivery != "queued" {
-		t.Fatalf("delivery = %q, want queued", resp.Delivery)
+	outcome := make(chan feedbackOutcome, 1)
+	go func() {
+		resp, err := client.sessionFeedback("cli:default", "keep going")
+		outcome <- feedbackOutcome{resp: resp, err: err}
+	}()
+
+	var delay time.Duration
+	select {
+	case delay = <-waits:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client never asked for the reload grace after the 401")
+	}
+	if delay <= 0 {
+		t.Errorf("reload grace wait = %v, want a positive wait", delay)
+	}
+
+	select {
+	case release <- time.Time{}:
+	case <-retryArrived:
+		t.Fatal("the client retried before the reload grace elapsed")
+	}
+
+	select {
+	case <-retryArrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the retry never reached the gateway after the reload grace elapsed")
+	}
+
+	var result feedbackOutcome
+	select {
+	case result = <-outcome:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sessionFeedback did not return after the gateway accepted the retry")
+	}
+	if result.err != nil {
+		t.Fatalf("sessionFeedback after a 401: %v", result.err)
+	}
+	if result.resp.Delivery != "queued" {
+		t.Fatalf("delivery = %q, want queued", result.resp.Delivery)
+	}
+
+	select {
+	case second := <-waits:
+		t.Errorf("the client asked for a second reload grace of %v, want only one", second)
+	default:
 	}
 
 	reqs := g.recorded()
@@ -574,20 +605,6 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 	}
 	if !strings.Contains(reqs[1].Body, "keep going") {
 		t.Errorf("retry body = %q, want the feedback content", reqs[1].Body)
-	}
-
-	mu.Lock()
-	delays := append([]time.Duration(nil), waits...)
-	waited := waitsBeforeRetry
-	mu.Unlock()
-	if len(delays) != 1 {
-		t.Fatalf("the client waited %d times, want exactly one reload grace wait", len(delays))
-	}
-	if delays[0] <= 0 {
-		t.Errorf("reload grace wait = %v, want a positive wait", delays[0])
-	}
-	if waited != 1 {
-		t.Errorf("the gateway saw %d grace waits before the retry, want the wait to happen before the retry", waited)
 	}
 }
 

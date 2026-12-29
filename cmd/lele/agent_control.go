@@ -124,9 +124,9 @@ func runAgentSubcommand(cfg *config.Config, name string, args []string, globalSe
 	case "list":
 		return runAgentList(cfg, args, out)
 	case "stop":
-		return runAgentStop(cfg, args, out)
+		return runAgentStop(cfg, args, globalSession, out)
 	case "feedback":
-		return runAgentFeedback(cfg, args, out)
+		return runAgentFeedback(cfg, args, globalSession, out)
 	case "ask":
 		return runAgentAsk(cfg, args, globalSession, out)
 	}
@@ -223,7 +223,15 @@ func formatRelativeAge(updated, now time.Time) string {
 	}
 }
 
-func runAgentStop(cfg *config.Config, args []string, out io.Writer) error {
+func subagentQualifier(target, local, global string) string {
+	qualifier := strings.TrimSpace(local)
+	if qualifier != "" || !subagentTaskIDPattern.MatchString(target) {
+		return qualifier
+	}
+	return strings.TrimSpace(global)
+}
+
+func runAgentStop(cfg *config.Config, args []string, globalSession string, out io.Writer) error {
 	usage := errors.New("usage: lele agent stop [-s <session>] <session|task-id> [--turn]")
 	parsed, err := parseControlArgs("stop", args, "turn", "session")
 	if err != nil {
@@ -233,7 +241,7 @@ func runAgentStop(cfg *config.Config, args []string, out io.Writer) error {
 		return usage
 	}
 	target := parsed.positionals[0]
-	qualifier := strings.TrimSpace(parsed.session)
+	qualifier := subagentQualifier(target, parsed.session, globalSession)
 
 	client, err := newGatewayClient(cfg)
 	if err != nil {
@@ -266,7 +274,7 @@ func runAgentStop(cfg *config.Config, args []string, out io.Writer) error {
 	return nil
 }
 
-func runAgentFeedback(cfg *config.Config, args []string, out io.Writer) error {
+func runAgentFeedback(cfg *config.Config, args []string, globalSession string, out io.Writer) error {
 	usage := errors.New("usage: lele agent feedback [-s <session>] <session|task-id> <message>")
 	parsed, err := parseControlArgs("feedback", args, "message", "session")
 	if err != nil {
@@ -276,7 +284,7 @@ func runAgentFeedback(cfg *config.Config, args []string, out io.Writer) error {
 		return usage
 	}
 	target := parsed.positionals[0]
-	qualifier := strings.TrimSpace(parsed.session)
+	qualifier := subagentQualifier(target, parsed.session, globalSession)
 	message := parsed.message
 	if !parsed.hasMessage {
 		message = strings.Join(parsed.positionals[1:], " ")

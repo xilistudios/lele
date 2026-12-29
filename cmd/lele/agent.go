@@ -254,6 +254,7 @@ func runAgentSession(args cliRunArgs, out, errOut io.Writer) int {
 	}
 	defer storeCleanup()
 	agentLoop := agent.NewAgentLoopWithStore(cfg, msgBus, s)
+	defer agentLoop.Stop()
 
 	hintOut := io.Writer(nil)
 	if args.debug || args.verbose {
