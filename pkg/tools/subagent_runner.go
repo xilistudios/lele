@@ -415,6 +415,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		SessionCompactor:        sessionCompactor,
 		EvictExcludedFromMemory: evictExcluded,
 		OnTokenUsage:            billTokens,
+		DrainFeedback:           func() []string { return sm.drainFeedback(task.ID) },
 	}, messages, task.OriginChannel, task.OriginChatID)
 
 	duration := time.Since(startTime)

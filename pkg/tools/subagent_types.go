@@ -32,6 +32,7 @@ type SubagentTask struct {
 	Result               string
 	ContextRequest       string
 	Guidance             []string
+	pendingFeedback      []string
 	Created              int64
 	Updated              int64
 	Iterations           int
@@ -60,6 +61,10 @@ func (task *SubagentTask) Snapshot() *SubagentTask {
 	if task.Guidance != nil {
 		cp.Guidance = make([]string, len(task.Guidance))
 		copy(cp.Guidance, task.Guidance)
+	}
+	if task.pendingFeedback != nil {
+		cp.pendingFeedback = make([]string, len(task.pendingFeedback))
+		copy(cp.pendingFeedback, task.pendingFeedback)
 	}
 	if task.Dependencies != nil {
 		cp.Dependencies = make([]string, len(task.Dependencies))

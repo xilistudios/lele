@@ -609,6 +609,43 @@ func (sm *SubagentManager) ContinueTask(ctx context.Context, taskID, guidance st
 	return fmt.Sprintf("Continuing subagent task %s with new guidance.", taskID), nil
 }
 
+func (sm *SubagentManager) QueueFeedback(taskID, content string) (string, error) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "", fmt.Errorf("feedback is required")
+	}
+
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	task, ok := sm.tasks[taskID]
+	if !ok {
+		return "", fmt.Errorf("subagent task not found: %s", taskID)
+	}
+
+	switch task.Status {
+	case SubagentStatusRunning:
+		task.pendingFeedback = append(task.pendingFeedback, content)
+		return "queued", nil
+	case SubagentStatusPending:
+		task.Guidance = append(task.Guidance, content)
+		return "queued", nil
+	default:
+		return "", fmt.Errorf("subagent task %s is not active (status: %s)", taskID, task.Status)
+	}
+}
+
+func (sm *SubagentManager) drainFeedback(taskID string) []string {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	task, ok := sm.tasks[taskID]
+	if !ok || len(task.pendingFeedback) == 0 {
+		return nil
+	}
+	feedback := task.pendingFeedback
+	task.pendingFeedback = nil
+	return feedback
+}
+
 func (sm *SubagentManager) GetTask(taskID string) (*SubagentTask, bool) {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()

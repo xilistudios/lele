@@ -79,6 +79,7 @@ type ToolLoopConfig struct {
 	OwnerAgentID               string
 	OwnerSessionKey            string
 	OnTokenUsage               func(inputTokens, outputTokens int)
+	DrainFeedback              func() []string
 }
 
 func syncCompactionToSession(config ToolLoopConfig, summary string) {
@@ -639,6 +640,14 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 			guidanceMsg := providers.Message{Role: "user", Content: toolLoopRepeatedCallsGuidanceContent}
 			messages = append(messages, guidanceMsg)
 			recordMessage(config, guidanceMsg)
+		}
+
+		if config.DrainFeedback != nil {
+			for _, feedback := range config.DrainFeedback() {
+				feedbackMsg := providers.Message{Role: "user", Content: notices.SystemNotice("feedback", feedback)}
+				messages = append(messages, feedbackMsg)
+				recordMessage(config, feedbackMsg)
+			}
 		}
 
 		if reduced, evicted := EnforceImageBudget(messages); evicted > 0 {
