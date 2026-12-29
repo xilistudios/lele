@@ -14,6 +14,7 @@ type AgentSessionManager interface {
 	GetSessionAgent(sessionKey string) string
 	SetSessionAgent(sessionKey, agentID string)
 	HintSessionAgent(sessionKey, agentID string)
+	PinSessionAgent(sessionKey, agentID string)
 	ListAvailableAgentIDs() []string
 	GetDefaultAgentID() string
 }
@@ -53,7 +54,7 @@ type AgentProvidable interface {
 	GetSessionSubagents(sessionKey string) []SubagentTaskInfo
 	SendSessionFeedback(sessionKey, content string) (string, error)
 	SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error)
-	StopSubagentTask(taskID string) bool
+	StopSubagentTask(sessionKey, taskID string) bool
 	ActiveSessions() []ActiveSessionInfo
 	AskAboutSession(ctx context.Context, sessionKey, question string) (string, error)
 	ClearSession(sessionKey string) string

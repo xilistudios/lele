@@ -98,10 +98,11 @@ func (lr *llmRunnerImpl) runAgentLoop(ctx context.Context, agent *AgentInstance,
 				inbound.Metadata = map[string]string{"task_id": n.taskID}
 			}
 			if !lr.al.bus.PublishInbound(inbound) {
-				logger.ErrorCF("agent", "Mid-turn subagent notice lost: inbound bus rejected publish", map[string]interface{}{
+				logger.ErrorCF("agent", "Mid-turn notice rejected by the inbound bus; retaining it for the next turn", map[string]interface{}{
 					"session_key": opts.SessionKey,
 					"task_id":     n.taskID,
 				})
+				lr.al.retainMidTurnNotice(opts.SessionKey, n)
 			}
 		}
 	}()

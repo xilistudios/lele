@@ -180,7 +180,7 @@ func (n *NativeChannel) handleSubagentStop(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if !n.agentLoop.StopSubagentTask(taskID) {
+	if !n.agentLoop.StopSubagentTask(sessionKey, taskID) {
 		writeError(w, http.StatusNotFound, "subagent task not found: "+taskID, "subagent_not_found")
 		return
 	}

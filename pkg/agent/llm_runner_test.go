@@ -322,13 +322,25 @@ func (m *llmRunnerMockToolCoordinator) getSubagentTask(taskID string) (*tools.Su
 	return nil, false
 }
 
+func (m *llmRunnerMockToolCoordinator) subagentTaskInSession(sessionKey, taskID string) (*tools.SubagentTask, bool) {
+	return nil, false
+}
+
 func (m *llmRunnerMockToolCoordinator) stopSubagentTask(taskID string) bool { return false }
 
-func (m *llmRunnerMockToolCoordinator) queueSubagentFeedback(taskID, content string) (string, error) {
+func (m *llmRunnerMockToolCoordinator) stopSubagentTaskInSession(sessionKey, taskID string) bool {
+	return false
+}
+
+func (m *llmRunnerMockToolCoordinator) queueSubagentFeedbackInSession(sessionKey, taskID, content string) (string, error) {
 	return "", fmt.Errorf("subagent task not found: %s", taskID)
 }
 
 func (m *llmRunnerMockToolCoordinator) continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
+	return "", nil
+}
+
+func (m *llmRunnerMockToolCoordinator) continueSubagentTaskInSession(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
 	return "", nil
 }
 

@@ -116,6 +116,10 @@ func (m *nativeTestAgentLoop) HintSessionAgent(sessionKey, agentID string) {
 	m.sessionAgents[sessionKey] = agentID
 }
 
+func (m *nativeTestAgentLoop) PinSessionAgent(sessionKey, agentID string) {
+	m.sessionAgents[sessionKey] = agentID
+}
+
 func (m *nativeTestAgentLoop) HintedAgents() []hintCall {
 	m.hintMu.Lock()
 	defer m.hintMu.Unlock()
@@ -417,19 +421,18 @@ func (m *nativeTestAgentLoop) findSubagentTask(sessionKey, taskID string) (Subag
 	return SubagentTaskInfo{}, false
 }
 
-func (m *nativeTestAgentLoop) StopSubagentTask(taskID string) bool {
-	for key, tasks := range m.sessionSubagents {
-		for i := range tasks {
-			if tasks[i].TaskID != taskID {
-				continue
-			}
-			if !subagentTaskIsActiveForTest(tasks[i].Status) {
-				return false
-			}
-			tasks[i].Status = tools.SubagentStatusCancelled
-			m.sessionSubagents[key] = tasks
-			return true
+func (m *nativeTestAgentLoop) StopSubagentTask(sessionKey, taskID string) bool {
+	tasks := m.sessionSubagents[sessionKey]
+	for i := range tasks {
+		if tasks[i].TaskID != taskID {
+			continue
 		}
+		if !subagentTaskIsActiveForTest(tasks[i].Status) {
+			return false
+		}
+		tasks[i].Status = tools.SubagentStatusCancelled
+		m.sessionSubagents[sessionKey] = tasks
+		return true
 	}
 	return false
 }

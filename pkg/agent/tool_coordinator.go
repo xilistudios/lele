@@ -30,10 +30,13 @@ type toolCoordinator interface {
 	listRunningSubagentTasks() []*tools.SubagentTask
 	snapshotRunningSubagents(sessionKey string) []*tools.SubagentTask
 	getSubagentTask(taskID string) (*tools.SubagentTask, bool)
+	subagentTaskInSession(sessionKey, taskID string) (*tools.SubagentTask, bool)
 	claimSubagentResultForInjection(taskID string) bool
 	stopSubagentTask(taskID string) bool
-	queueSubagentFeedback(taskID, content string) (string, error)
+	stopSubagentTaskInSession(sessionKey, taskID string) bool
+	queueSubagentFeedbackInSession(sessionKey, taskID, content string) (string, error)
 	continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error)
+	continueSubagentTaskInSession(ctx context.Context, sessionKey, taskID, guidance string) (string, error)
 	renderSubagentLedgerDigest(agentID, sessionKey string) string
 	GetStartupInfo() map[string]interface{}
 	RegisterTool(tool tools.Tool)
@@ -276,6 +279,33 @@ func (tc *toolCoordinatorImpl) getSubagentTask(taskID string) (*tools.SubagentTa
 	return nil, false
 }
 
+func (tc *toolCoordinatorImpl) subagentTaskInSession(sessionKey, taskID string) (*tools.SubagentTask, bool) {
+	_, task, ok := tc.subagentTaskManagerInSession(sessionKey, taskID)
+	return task, ok
+}
+
+func (tc *toolCoordinatorImpl) subagentTaskManagerInSession(sessionKey, taskID string) (*tools.SubagentManager, *tools.SubagentTask, bool) {
+	resolved := tc.al.ResolveSessionKey(sessionKey)
+	if resolved == "" {
+		return nil, nil, false
+	}
+
+	for _, manager := range tc.subagentManagers() {
+		if manager == nil {
+			continue
+		}
+		task, ok := manager.GetTask(taskID)
+		if !ok || task == nil {
+			continue
+		}
+		if tc.al.ResolveSessionKey(task.OriginSessionKey) != resolved {
+			continue
+		}
+		return manager, task, true
+	}
+	return nil, nil, false
+}
+
 func (tc *toolCoordinatorImpl) claimSubagentResultForInjection(taskID string) bool {
 	for _, manager := range tc.subagentManagers() {
 		if _, ok := manager.GetTask(taskID); ok {
@@ -294,13 +324,24 @@ func (tc *toolCoordinatorImpl) stopSubagentTask(taskID string) bool {
 	return false
 }
 
-func (tc *toolCoordinatorImpl) queueSubagentFeedback(taskID, content string) (string, error) {
-	for _, manager := range tc.subagentManagers() {
-		if _, ok := manager.GetTask(taskID); ok {
-			return manager.QueueFeedback(taskID, content)
-		}
+func (tc *toolCoordinatorImpl) stopSubagentTaskInSession(sessionKey, taskID string) bool {
+	manager, _, ok := tc.subagentTaskManagerInSession(sessionKey, taskID)
+	if !ok {
+		return false
 	}
-	return "", fmt.Errorf("subagent task not found: %s", taskID)
+	return manager.StopTask(taskID)
+}
+
+func (tc *toolCoordinatorImpl) queueSubagentFeedbackInSession(sessionKey, taskID, content string) (string, error) {
+	manager, _, ok := tc.subagentTaskManagerInSession(sessionKey, taskID)
+	if !ok {
+		return "", fmt.Errorf("subagent task not found: %s", taskID)
+	}
+	delivery, err := manager.QueueFeedback(taskID, content)
+	if err != nil {
+		return "", fmt.Errorf("queueing feedback for subagent task %s: %w", taskID, err)
+	}
+	return delivery, nil
 }
 
 func (tc *toolCoordinatorImpl) continueSubagentTask(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
@@ -309,15 +350,25 @@ func (tc *toolCoordinatorImpl) continueSubagentTask(ctx context.Context, session
 		if !ok {
 			continue
 		}
-
-		callback := func(callbackCtx context.Context, result *tools.ToolResult) {
-			publishSubagentAsyncResult(tc.al, sessionKey, task.OriginChannel, task.OriginChatID, task.ID, result)
-		}
-
-		return manager.ContinueTask(ctx, taskID, guidance, callback)
+		return tc.continueTaskInManager(ctx, manager, task, sessionKey, guidance)
 	}
 
 	return "", fmt.Errorf("subagent task not found: %s", taskID)
+}
+
+func (tc *toolCoordinatorImpl) continueSubagentTaskInSession(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
+	manager, task, ok := tc.subagentTaskManagerInSession(sessionKey, taskID)
+	if !ok {
+		return "", fmt.Errorf("subagent task not found: %s", taskID)
+	}
+	return tc.continueTaskInManager(ctx, manager, task, tc.al.subagentParentSessionKey(task), guidance)
+}
+
+func (tc *toolCoordinatorImpl) continueTaskInManager(ctx context.Context, manager *tools.SubagentManager, task *tools.SubagentTask, ownerSessionKey, guidance string) (string, error) {
+	callback := func(callbackCtx context.Context, result *tools.ToolResult) {
+		publishSubagentAsyncResult(tc.al, ownerSessionKey, task.OriginChannel, task.OriginChatID, task.ID, result)
+	}
+	return manager.ContinueTask(ctx, task.ID, guidance, callback)
 }
 
 const subagentLedgerDigestRows = 8

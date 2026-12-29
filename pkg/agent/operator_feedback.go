@@ -14,8 +14,8 @@ const (
 	feedbackDeliveryQueued    = "queued"
 	feedbackDeliveryContinued = "continued"
 
-	feedbackChannel  = "cli"
-	feedbackSenderID = "cli-feedback"
+	feedbackChannel  = "feedback"
+	feedbackSenderID = "operator-feedback"
 )
 
 func (al *AgentLoop) SendFeedback(sessionKey, content string) (string, error) {
@@ -61,27 +61,49 @@ func (al *AgentLoop) SendSubagentFeedback(ctx context.Context, sessionKey, taskI
 		return "", fmt.Errorf("subagent task not found: %s", taskID)
 	}
 
-	task, ok := al.toolCoordinator.getSubagentTask(taskID)
+	task, ok := al.toolCoordinator.subagentTaskInSession(sessionKey, taskID)
 	if !ok {
 		return "", fmt.Errorf("subagent task not found: %s", taskID)
 	}
 
 	switch task.Status {
 	case tools.SubagentStatusNeedsContext:
-		if _, err := al.toolCoordinator.continueSubagentTask(ctx, al.ResolveSessionKey(sessionKey), taskID, content); err != nil {
-			return "", err
+		if _, err := al.toolCoordinator.continueSubagentTaskInSession(ctx, sessionKey, taskID, content); err != nil {
+			return "", fmt.Errorf("continuing subagent task %s: %w", taskID, err)
 		}
 		return feedbackDeliveryContinued, nil
 	case tools.SubagentStatusRunning, tools.SubagentStatusPending:
-		return al.toolCoordinator.queueSubagentFeedback(taskID, content)
+		return al.toolCoordinator.queueSubagentFeedbackInSession(sessionKey, taskID, content)
 	default:
 		return "", fmt.Errorf("subagent task %s is not active (status: %s)", taskID, task.Status)
 	}
 }
 
-func (al *AgentLoop) StopSubagentTask(taskID string) bool {
+func (mp *messageProcessorImpl) feedbackAgent(sessionKey string, routed *AgentInstance) *AgentInstance {
+	if sessionAgentID, pinned := mp.al.sessionAgentOverride(sessionKey); pinned {
+		if sessionAgent, ok := mp.al.registry.GetAgent(sessionAgentID); ok {
+			return sessionAgent
+		}
+	}
+	if sessionAgent := mp.al.agentForSession(sessionKey); sessionAgent != nil {
+		return sessionAgent
+	}
+	return routed
+}
+
+func (al *AgentLoop) subagentParentSessionKey(task *tools.SubagentTask) string {
+	if task == nil {
+		return ""
+	}
+	if spawner := strings.TrimSpace(task.SpawnerSessionKey); spawner != "" {
+		return al.ResolveSessionKey(spawner)
+	}
+	return al.ResolveSessionKey(strings.TrimSpace(task.OriginSessionKey))
+}
+
+func (al *AgentLoop) StopSubagentTask(sessionKey, taskID string) bool {
 	if al.toolCoordinator == nil {
 		return false
 	}
-	return al.toolCoordinator.stopSubagentTask(taskID)
+	return al.toolCoordinator.stopSubagentTaskInSession(sessionKey, taskID)
 }

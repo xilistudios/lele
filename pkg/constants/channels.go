@@ -2,6 +2,7 @@ package constants
 
 var internalChannels = map[string]struct{}{
 	"cli":      {},
+	"feedback": {},
 	"system":   {},
 	"subagent": {},
 }

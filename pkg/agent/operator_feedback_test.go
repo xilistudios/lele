@@ -12,6 +12,16 @@ import (
 	"github.com/xilistudios/lele/pkg/tools"
 )
 
+func releaseBlockedProviderOnCleanup(t *testing.T, provider *requestRecordingProvider) func() {
+	t.Helper()
+	var once sync.Once
+	release := func() {
+		once.Do(func() { close(provider.blockFirst) })
+	}
+	t.Cleanup(release)
+	return release
+}
+
 func TestSendFeedback_MidTurn_InjectsNotice(t *testing.T) {
 	provider := newRequestRecordingProvider("parent answer")
 	provider.blockFirst = make(chan struct{})
@@ -19,6 +29,7 @@ func TestSendFeedback_MidTurn_InjectsNotice(t *testing.T) {
 	const sessionKey = "session-feedback-midturn"
 	cancel := startResumeLoop(t, al)
 	defer cancel()
+	releaseProvider := releaseBlockedProviderOnCleanup(t, provider)
 
 	publishUserTurn(t, msgBus, sessionKey)
 	select {
@@ -38,7 +49,7 @@ func TestSendFeedback_MidTurn_InjectsNotice(t *testing.T) {
 		t.Fatalf("delivery = %q, want %q", delivery, feedbackDeliveryInjected)
 	}
 
-	close(provider.blockFirst)
+	releaseProvider()
 
 	if !waitFor(t, 10*time.Second, func() bool { return provider.requestCount() >= 2 }) {
 		t.Fatalf("provider calls = %d, want at least 2 (the feedback must reach the running turn)", provider.requestCount())
@@ -335,7 +346,7 @@ func TestStopSubagentTask_CancelsRunningTask(t *testing.T) {
 	sm := addSubagentTaskWithStatusForTest(t, al, "subagent-5", sessionKey, tools.SubagentStatusRunning, cancel)
 	defer cancel()
 
-	if !al.StopSubagentTask("subagent-5") {
+	if !al.StopSubagentTask(sessionKey, "subagent-5") {
 		t.Fatal("StopSubagentTask returned false for a running task")
 	}
 
@@ -352,7 +363,7 @@ func TestStopSubagentTask_CancelsRunningTask(t *testing.T) {
 		t.Error("StopSubagentTask did not cancel the task context")
 	}
 
-	if al.StopSubagentTask("subagent-404") {
+	if al.StopSubagentTask(sessionKey, "subagent-404") {
 		t.Error("StopSubagentTask returned true for an unknown task")
 	}
 }

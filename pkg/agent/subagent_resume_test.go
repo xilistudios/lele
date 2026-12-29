@@ -26,7 +26,7 @@ func newRequestRecordingProvider(response string) *requestRecordingProvider {
 	return &requestRecordingProvider{response: response, entered: make(chan struct{})}
 }
 
-func (p *requestRecordingProvider) Chat(_ context.Context, messages []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
+func (p *requestRecordingProvider) Chat(ctx context.Context, messages []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]interface{}) (*providers.LLMResponse, error) {
 	p.mu.Lock()
 	p.requests = append(p.requests, append([]providers.Message(nil), messages...))
 	n := len(p.requests)
@@ -35,7 +35,11 @@ func (p *requestRecordingProvider) Chat(_ context.Context, messages []providers.
 	if n == 1 {
 		p.enteredOnce.Do(func() { close(p.entered) })
 		if p.blockFirst != nil {
-			<-p.blockFirst
+			select {
+			case <-p.blockFirst:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
 	}
 	return &providers.LLMResponse{Content: p.response, ToolCalls: []providers.ToolCall{}}, nil

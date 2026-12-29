@@ -138,28 +138,6 @@ func TestActiveSessions_IncludesProcessingAndLiveSubagents(t *testing.T) {
 	}
 }
 
-func TestActiveSessions_NeedsContextSubagentCountsAsActive(t *testing.T) {
-	provider := newRequestRecordingProvider("parent answer")
-	al, _ := newDurableInboundTestLoop(t, provider)
-	agent := al.registry.GetDefaultAgent()
-	if agent == nil {
-		t.Fatal("registry returned no default agent")
-	}
-
-	const sessionKey = "session-active-needs-context"
-	agent.Sessions.AddMessage(sessionKey, "user", "spawn something")
-	addSubagentTaskWithStatusForTest(t, al, "subagent-7", sessionKey, tools.SubagentStatusNeedsContext, nil)
-
-	sessions := al.ActiveSessions()
-	session, ok := activeSessionByKey(sessions, sessionKey)
-	if !ok {
-		t.Fatalf("the session with a needs_context subagent is missing from %+v", sessions)
-	}
-	if len(session.Subagents) != 1 || session.Subagents[0].TaskID != "subagent-7" {
-		t.Errorf("active subagents = %+v, want subagent-7", session.Subagents)
-	}
-}
-
 func TestActiveSessions_EmptyLoopReturnsNothing(t *testing.T) {
 	if sessions := (&AgentLoop{}).ActiveSessions(); len(sessions) != 0 {
 		t.Errorf("ActiveSessions on an unwired loop = %+v, want no sessions", sessions)

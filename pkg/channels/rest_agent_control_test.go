@@ -558,6 +558,45 @@ func TestSubagentStop_StopsRunningTask(t *testing.T) {
 	}
 }
 
+func TestSubagentStop_StopsOnlyOwnedTaskWhenIDsCollideAcrossSessions(t *testing.T) {
+	ts := newNativeTestServer(t)
+	ownKey := "native:" + ts.clientID
+	foreignKey := "native:other-client-id"
+	seedSubagentTask(ts.loop, ownKey, "subagent-1", "running")
+	seedSubagentTask(ts.loop, foreignKey, "subagent-1", "running")
+
+	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(ownKey, "/subagents/subagent-1/stop"), "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
+
+	own := ts.loop.GetSessionSubagents(ownKey)
+	if len(own) != 1 || own[0].Status != "cancelled" {
+		t.Errorf("own tasks = %+v, want subagent-1 cancelled", own)
+	}
+	foreign := ts.loop.GetSessionSubagents(foreignKey)
+	if len(foreign) != 1 || foreign[0].Status != "running" {
+		t.Errorf("foreign tasks = %+v, want subagent-1 untouched", foreign)
+	}
+}
+
+func TestSubagentStop_ForeignTaskIDReturns404(t *testing.T) {
+	ts := newNativeTestServer(t)
+	ownKey := "native:" + ts.clientID
+	foreignKey := "native:other-client-id"
+	seedActiveSession(ts.loop, ownKey)
+	seedSubagentTask(ts.loop, ownKey, "subagent-1", "running")
+	seedSubagentTask(ts.loop, foreignKey, "subagent-2", "running")
+
+	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(ownKey, "/subagents/subagent-2/stop"), "")
+	requireAgentControlError(t, status, data, http.StatusNotFound, "subagent_not_found")
+
+	foreign := ts.loop.GetSessionSubagents(foreignKey)
+	if len(foreign) != 1 || foreign[0].Status != "running" {
+		t.Errorf("foreign tasks = %+v, want subagent-2 untouched", foreign)
+	}
+}
+
 func TestSubagentStop_UnknownTaskReturns404(t *testing.T) {
 	ts := newNativeTestServer(t)
 	sessionKey := "native:" + ts.clientID
@@ -665,6 +704,47 @@ func TestSubagentFeedback_TerminalTaskReturns409(t *testing.T) {
 	body := jsonBody(SessionFeedbackRequest{Content: "one more thing"})
 	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(sessionKey, "/subagents/subagent-4/feedback"), body)
 	requireAgentControlError(t, status, data, http.StatusConflict, "subagent_not_active")
+}
+
+func TestSubagentFeedback_OwnSessionKeyWithForeignTaskIDReturns404(t *testing.T) {
+	ts := newNativeTestServer(t)
+	ownKey := "native:" + ts.clientID
+	foreignKey := "native:other-client-id"
+	seedActiveSession(ts.loop, ownKey)
+	seedSubagentTask(ts.loop, ownKey, "subagent-1", "running")
+	seedSubagentTask(ts.loop, foreignKey, "subagent-2", "running")
+
+	body := jsonBody(SessionFeedbackRequest{Content: "steer it"})
+	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(ownKey, "/subagents/subagent-2/feedback"), body)
+	requireAgentControlError(t, status, data, http.StatusNotFound, "subagent_not_found")
+
+	if calls := ts.loop.subagentFeedbackCalls(); len(calls) != 0 {
+		t.Fatalf("subagent feedback calls = %+v, want none", calls)
+	}
+	foreign := ts.loop.GetSessionSubagents(foreignKey)
+	if len(foreign) != 1 || foreign[0].Status != "running" {
+		t.Errorf("foreign tasks = %+v, want subagent-2 untouched", foreign)
+	}
+}
+
+func TestSubagentFeedback_ScopesQueuedFeedbackToOwnedTask(t *testing.T) {
+	ts := newNativeTestServer(t)
+	ownKey := "native:" + ts.clientID
+	foreignKey := "native:other-client-id"
+	seedActiveSession(ts.loop, ownKey)
+	seedSubagentTask(ts.loop, ownKey, "subagent-1", "running")
+	seedSubagentTask(ts.loop, foreignKey, "subagent-1", "running")
+
+	body := jsonBody(SessionFeedbackRequest{Content: "steer it"})
+	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(ownKey, "/subagents/subagent-1/feedback"), body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
+
+	calls := ts.loop.subagentFeedbackCalls()
+	if len(calls) != 1 || calls[0].sessionKey != ownKey || calls[0].taskID != "subagent-1" {
+		t.Fatalf("subagent feedback calls = %+v, want one call scoped to %q", calls, ownKey)
+	}
 }
 
 func TestSubagentFeedback_UnknownTaskReturns404(t *testing.T) {

@@ -1079,9 +1079,17 @@ func (m *commandHandlerSubagentCoordinatorStub) getSubagentTask(taskID string) (
 	return nil, false
 }
 
+func (m *commandHandlerSubagentCoordinatorStub) subagentTaskInSession(sessionKey, taskID string) (*tools.SubagentTask, bool) {
+	return nil, false
+}
+
 func (m *commandHandlerSubagentCoordinatorStub) stopSubagentTask(taskID string) bool { return false }
 
-func (m *commandHandlerSubagentCoordinatorStub) queueSubagentFeedback(taskID, content string) (string, error) {
+func (m *commandHandlerSubagentCoordinatorStub) stopSubagentTaskInSession(sessionKey, taskID string) bool {
+	return false
+}
+
+func (m *commandHandlerSubagentCoordinatorStub) queueSubagentFeedbackInSession(sessionKey, taskID, content string) (string, error) {
 	return "", fmt.Errorf("subagent task not found: %s", taskID)
 }
 
@@ -1090,6 +1098,10 @@ func (m *commandHandlerSubagentCoordinatorStub) continueSubagentTask(ctx context
 	m.lastTaskID = taskID
 	m.lastGuidance = guidance
 	return m.response, m.err
+}
+
+func (m *commandHandlerSubagentCoordinatorStub) continueSubagentTaskInSession(ctx context.Context, sessionKey, taskID, guidance string) (string, error) {
+	return m.continueSubagentTask(ctx, sessionKey, taskID, guidance)
 }
 
 func (m *commandHandlerSubagentCoordinatorStub) GetStartupInfo() map[string]interface{} {

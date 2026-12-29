@@ -50,8 +50,12 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 		ctx = tools.WithWorkDir(ctx, workDir)
 	}
 
-	if response, handled := mp.al.commandHandler.handleCommand(ctx, msg); handled {
-		return response, nil
+	feedback := msg.Channel == feedbackChannel
+
+	if !feedback {
+		if response, handled := mp.al.commandHandler.handleCommand(ctx, msg); handled {
+			return response, nil
+		}
 	}
 
 	route := mp.al.registry.ResolveRoute(routing.RouteInput{
@@ -74,46 +78,52 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 	}
 	sessionKey = mp.al.ResolveSessionKey(sessionKey)
 
-	mp.al.setSessionOrigin(sessionKey, tools.BuildOriginSessionKey(msg.Channel, msg.ChatID))
+	if feedback {
+		agent = mp.feedbackAgent(sessionKey, agent)
+	} else {
+		mp.al.setSessionOrigin(sessionKey, tools.BuildOriginSessionKey(msg.Channel, msg.ChatID))
 
-	if sessionAgentID, pinned := mp.al.sessionAgentOverride(sessionKey); pinned {
-		if sessionAgent, ok := mp.al.registry.GetAgent(sessionAgentID); ok {
-			agent = sessionAgent
-		}
-	}
-
-	agentWorkspace := ""
-	if agent != nil {
-		agentWorkspace = agent.Workspace
-	}
-	originalText := msg.Content
-	mp.applyHarnessCommand(ctx, &msg, agentWorkspace)
-
-	turnModelOverride := ""
-	if msg.Metadata != nil {
-		if harnessAgent := msg.Metadata["harness_agent"]; harnessAgent != "" {
-			if hAgent, ok := mp.al.registry.GetAgent(harnessAgent); ok {
-				agent = hAgent
-			} else {
-				slog.Warn("harness: unknown agent in custom command, keeping routed agent",
-					"command", msg.Metadata["harness_command"], "agent", harnessAgent)
+		if sessionAgentID, pinned := mp.al.sessionAgentOverride(sessionKey); pinned {
+			if sessionAgent, ok := mp.al.registry.GetAgent(sessionAgentID); ok {
+				agent = sessionAgent
 			}
 		}
-		if m := msg.Metadata["harness_model"]; m != "" {
-			turnModelOverride = mp.al.cfg().Providers.ResolveModelAlias(m, mp.al.cfg().Agents.Defaults.Provider)
-		}
 	}
 
+	turnModelOverride := ""
 	var appliedCmd *appliedCommand
-	if cmdName := msg.Metadata["harness_command"]; cmdName != "" {
-		appliedCmd = &appliedCommand{
-			Original:    originalText,
-			Name:        cmdName,
-			Description: msg.Metadata["harness_description"],
-			Args:        msg.Metadata["harness_args"],
-			Source:      msg.Metadata["harness_source"],
-			Agent:       msg.Metadata["harness_agent"],
-			Model:       msg.Metadata["harness_model"],
+	if !feedback {
+		harnessWorkspace := ""
+		if agent != nil {
+			harnessWorkspace = agent.Workspace
+		}
+		originalText := msg.Content
+		mp.applyHarnessCommand(ctx, &msg, harnessWorkspace)
+
+		if msg.Metadata != nil {
+			if harnessAgent := msg.Metadata["harness_agent"]; harnessAgent != "" {
+				if hAgent, ok := mp.al.registry.GetAgent(harnessAgent); ok {
+					agent = hAgent
+				} else {
+					slog.Warn("harness: unknown agent in custom command, keeping routed agent",
+						"command", msg.Metadata["harness_command"], "agent", harnessAgent)
+				}
+			}
+			if m := msg.Metadata["harness_model"]; m != "" {
+				turnModelOverride = mp.al.cfg().Providers.ResolveModelAlias(m, mp.al.cfg().Agents.Defaults.Provider)
+			}
+		}
+
+		if cmdName := msg.Metadata["harness_command"]; cmdName != "" {
+			appliedCmd = &appliedCommand{
+				Original:    originalText,
+				Name:        cmdName,
+				Description: msg.Metadata["harness_description"],
+				Args:        msg.Metadata["harness_args"],
+				Source:      msg.Metadata["harness_source"],
+				Agent:       msg.Metadata["harness_agent"],
+				Model:       msg.Metadata["harness_model"],
+			}
 		}
 	}
 

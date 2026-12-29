@@ -13,11 +13,13 @@ func (al *AgentLoop) ActiveSessions() []channels.ActiveSessionInfo {
 		return nil
 	}
 
+	subagentsBySession := al.subagentTasksBySessionKey()
+
 	sessions := ap.ListAllSessions()
 	result := make([]channels.ActiveSessionInfo, 0, len(sessions))
 	for _, entry := range sessions {
 		processing := ap.IsSessionProcessing(entry.Key)
-		subagents := activeSubagentTasks(ap.GetSessionSubagents(entry.Key))
+		subagents := activeSubagentTasks(subagentsBySession[al.ResolveSessionKey(entry.Key)])
 		if !processing && len(subagents) == 0 {
 			continue
 		}

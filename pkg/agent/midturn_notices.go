@@ -55,9 +55,10 @@ func midTurnNoticesContent(items []midTurnNotice) string {
 }
 
 type midTurnNoticeQueue struct {
-	mu     sync.Mutex
-	active bool
-	items  []midTurnNotice
+	mu      sync.Mutex
+	active  bool
+	items   []midTurnNotice
+	backlog []midTurnNotice
 }
 
 func (al *AgentLoop) midTurnNoticeQueueFor(sessionKey string) *midTurnNoticeQueue {
@@ -88,8 +89,20 @@ func (al *AgentLoop) activateMidTurnNotices(sessionKey string) *midTurnNoticeQue
 	}
 	queue.mu.Lock()
 	queue.active = true
+	queue.items = append(queue.backlog, queue.items...)
+	queue.backlog = nil
 	queue.mu.Unlock()
 	return queue
+}
+
+func (al *AgentLoop) retainMidTurnNotice(sessionKey string, notice midTurnNotice) {
+	queue := al.midTurnNoticeQueueFor(sessionKey)
+	if queue == nil || notice.content == "" {
+		return
+	}
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	queue.backlog = append(queue.backlog, notice)
 }
 
 func (al *AgentLoop) enqueueMidTurnNotice(sessionKey, content, taskID string) bool {

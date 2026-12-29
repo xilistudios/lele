@@ -1,9 +1,17 @@
 package agent
 
 import (
+	"context"
+	"errors"
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/xilistudios/lele/pkg/providers"
+	"github.com/xilistudios/lele/pkg/tools"
 )
 
 func newMidTurnQueueTestLoop() *AgentLoop {
@@ -155,42 +163,148 @@ func TestMidTurnNotices_RejectsEmptyInput(t *testing.T) {
 	}
 }
 
-func TestMidTurnNotice_MessageContent(t *testing.T) {
-	notice := midTurnNotice{sender: midTurnNoticeSender, content: "the subagent result", taskID: "subagent-1"}
-	if got, want := notice.messageContent(), "[System: subagent] the subagent result"; got != want {
-		t.Errorf("rendered notice = %q, want %q", got, want)
+func TestMidTurnNotices_DeliveredNoticeContent(t *testing.T) {
+	cases := []struct {
+		name    string
+		enqueue func(al *AgentLoop, sessionKey string) bool
+		want    string
+	}{
+		{
+			name: "single subagent notice",
+			enqueue: func(al *AgentLoop, key string) bool {
+				return al.enqueueMidTurnNotice(key, "the subagent result", "subagent-1")
+			},
+			want: "[System: subagent] the subagent result",
+		},
+		{
+			name: "single operator feedback",
+			enqueue: func(al *AgentLoop, key string) bool {
+				return al.enqueueMidTurnFeedback(key, "steer the task")
+			},
+			want: "[System: feedback] steer the task",
+		},
+		{
+			name: "subagent batch shares a single prefix",
+			enqueue: func(al *AgentLoop, key string) bool {
+				return al.enqueueMidTurnNotice(key, "first", "subagent-1") &&
+					al.enqueueMidTurnNotice(key, "second", "subagent-2")
+			},
+			want: "[System: subagent] first" + midTurnNoticeSeparator + "second",
+		},
+		{
+			name: "mixed batch prefixes every notice",
+			enqueue: func(al *AgentLoop, key string) bool {
+				return al.enqueueMidTurnNotice(key, "first", "subagent-1") &&
+					al.enqueueMidTurnFeedback(key, "operator guidance")
+			},
+			want: "[System: subagent] first" + midTurnNoticeSeparator + "[System: feedback] operator guidance",
+		},
+		{
+			name:    "no notices add no message",
+			enqueue: nil,
+			want:    "",
+		},
 	}
-	if got, want := midTurnNoticePrefix, "[System: "+midTurnNoticeSender+"] "; got != want {
-		t.Errorf("prefix = %q, want %q", got, want)
-	}
-	feedback := midTurnNotice{sender: midTurnFeedbackSender, content: "steer the task"}
-	if got, want := feedback.messageContent(), "[System: feedback] steer the task"; got != want {
-		t.Errorf("rendered feedback = %q, want %q", got, want)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log, agent, opts := runMidTurnDeliveryTurn(t, tc.enqueue)
+
+			delivered := deliveredSystemNotices(log.requests[len(log.requests)-1])
+			persisted := persistedSystemNotices(agent, opts.SessionKey)
+
+			if tc.want == "" {
+				if len(delivered) != 0 {
+					t.Errorf("the last request carries %d notice messages, want none: %v", len(delivered), delivered)
+				}
+				if len(persisted) != 0 {
+					t.Errorf("persisted %d notice messages, want none: %+v", len(persisted), persisted)
+				}
+				return
+			}
+
+			if len(delivered) != 1 {
+				t.Fatalf("the last request carries %d notice messages, want exactly 1:\n%s", len(delivered), log.lastText())
+			}
+			if delivered[0] != tc.want {
+				t.Errorf("delivered notice = %q, want %q", delivered[0], tc.want)
+			}
+			if len(persisted) != 1 {
+				t.Fatalf("persisted notices = %d, want 1", len(persisted))
+			}
+			if persisted[0].Content != tc.want {
+				t.Errorf("persisted notice = %q, want %q", persisted[0].Content, tc.want)
+			}
+		})
 	}
 }
 
-func TestMidTurnNotices_ContentFormats(t *testing.T) {
-	subagentBatch := []midTurnNotice{
-		{sender: midTurnNoticeSender, content: "first", taskID: "subagent-1"},
-		{sender: midTurnNoticeSender, content: "second", taskID: "subagent-2"},
-	}
-	wantBatch := "[System: subagent] first" + midTurnNoticeSeparator + "second"
-	if got := midTurnNoticesContent(subagentBatch); got != wantBatch {
-		t.Errorf("subagent batch = %q, want the shared-prefix %q", got, wantBatch)
+func runMidTurnDeliveryTurn(t *testing.T, enqueue func(al *AgentLoop, sessionKey string) bool) (*midTurnRequestLog, *AgentInstance, processOptions) {
+	t.Helper()
+
+	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	t.Cleanup(func() { os.RemoveAll(tmpDir) })
+
+	runner := newLLMRunner(al)
+	agent := createLLMRunnerTestAgentInstance(t, tmpDir)
+	agent.Tools.Register(&llmRunnerMockCustomTool{
+		name: "read_file",
+		executeFunc: func(ctx context.Context, args map[string]interface{}) *tools.ToolResult {
+			return tools.SilentResult("File contents: test data")
+		},
+	})
+
+	log := &midTurnRequestLog{}
+	agent.Provider = &llmRunnerMockLLMProvider{
+		onChatCalled: func(ctx context.Context, messages []providers.Message, tools []providers.ToolDefinition, model string, opts map[string]interface{}) (*providers.LLMResponse, error) {
+			log.record(messages)
+			if len(log.requests) == 1 {
+				return &providers.LLMResponse{ToolCalls: []providers.ToolCall{midTurnTestToolCall("read_file", "call_1")}}, nil
+			}
+			return &providers.LLMResponse{Content: "done"}, nil
+		},
 	}
 
-	mixedBatch := []midTurnNotice{
-		{sender: midTurnNoticeSender, content: "first", taskID: "subagent-1"},
-		{sender: midTurnFeedbackSender, content: "operator guidance"},
-	}
-	wantMixed := "[System: subagent] first" + midTurnNoticeSeparator + "[System: feedback] operator guidance"
-	if got := midTurnNoticesContent(mixedBatch); got != wantMixed {
-		t.Errorf("mixed batch = %q, want %q", got, wantMixed)
+	opts := withMidTurnQueue(al, processOptions{
+		SessionKey:   "test-midturn-delivered",
+		Channel:      "test-channel",
+		ChatID:       "test-chat-id",
+		SendResponse: false,
+	})
+	if enqueue != nil && !enqueue(al, opts.SessionKey) {
+		t.Fatal("enqueue on the active queue returned false")
 	}
 
-	if got := midTurnNoticesContent(nil); got != "" {
-		t.Errorf("empty batch = %q, want an empty string", got)
+	messages := []providers.Message{
+		{Role: "system", Content: "System prompt"},
+		{Role: "user", Content: "Read the file"},
 	}
+	if _, _, err := runner.runLLMIteration(context.Background(), agent, messages, opts); err != nil {
+		t.Fatalf("runLLMIteration returned error: %v", err)
+	}
+	return log, agent, opts
+}
+
+const systemNoticeMarker = "[System: "
+
+func deliveredSystemNotices(messages []providers.Message) []string {
+	var found []string
+	for _, msg := range messages {
+		if msg.Role == "user" && strings.HasPrefix(msg.Content, systemNoticeMarker) {
+			found = append(found, msg.Content)
+		}
+	}
+	return found
+}
+
+func persistedSystemNotices(agent *AgentInstance, sessionKey string) []providers.Message {
+	var found []providers.Message
+	for _, msg := range agent.Sessions.GetHistory(sessionKey) {
+		if msg.Role == "user" && strings.HasPrefix(msg.Content, systemNoticeMarker) {
+			found = append(found, msg)
+		}
+	}
+	return found
 }
 
 func TestMidTurnNotices_EnqueueFeedback(t *testing.T) {
@@ -209,15 +323,61 @@ func TestMidTurnNotices_EnqueueFeedback(t *testing.T) {
 		t.Fatal("enqueueMidTurnFeedback on an active queue returned false")
 	}
 
-	notices := queue.drain()
-	if len(notices) != 1 {
-		t.Fatalf("drained %d notices, want 1", len(notices))
+	if notices := queue.drain(); len(notices) != 1 {
+		t.Fatalf("drained %d notices, want 1: the accepted feedback was dropped", len(notices))
 	}
-	if notices[0].sender != midTurnFeedbackSender || notices[0].taskID != "" {
-		t.Errorf("drained notice = %+v, want sender %q and no task id", notices[0], midTurnFeedbackSender)
+	if notices := queue.drain(); len(notices) != 0 {
+		t.Fatalf("second drain returned %d notices, want 0", len(notices))
 	}
-	if got, want := midTurnNoticesContent(notices), "[System: feedback] operator guidance"; got != want {
-		t.Errorf("rendered feedback = %q, want %q", got, want)
+}
+
+func TestMidTurnFeedback_FlushKeepsRawContentWithoutTaskAttribution(t *testing.T) {
+	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	t.Cleanup(func() { os.RemoveAll(tmpDir) })
+
+	runner := newLLMRunner(al)
+	runner.retryWait = instantRetryWait
+	agent := createLLMRunnerTestAgentInstance(t, tmpDir)
+	agent.Provider = &failingMockProvider{err: errors.New("invalid request format: feedback flush test")}
+
+	opts := processOptions{
+		SessionKey:      "test-feedback-flush",
+		Channel:         "test-channel",
+		ChatID:          "test-chat-id",
+		UserMessage:     "Do the work",
+		DefaultResponse: "default",
+		SendResponse:    false,
+	}
+
+	queue := al.activateMidTurnNotices(opts.SessionKey)
+	if !al.enqueueMidTurnFeedback(opts.SessionKey, "operator guidance") {
+		t.Fatal("enqueueMidTurnFeedback on the active queue returned false")
+	}
+
+	if _, err := runner.runAgentLoop(context.Background(), agent, opts); err == nil {
+		t.Fatal("runAgentLoop succeeded with a failing provider, want an error")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	msg, ok := al.bus.ConsumeInbound(ctx)
+	if !ok {
+		t.Fatal("no inbound was published; the queued feedback was lost on the abnormal exit")
+	}
+	if msg.Channel != "system" || msg.SenderID != midTurnFeedbackSender {
+		t.Errorf("flushed inbound = channel %q sender %q, want system/%s", msg.Channel, msg.SenderID, midTurnFeedbackSender)
+	}
+	if msg.Content != "operator guidance" {
+		t.Errorf("flushed content = %q, want the raw feedback text", msg.Content)
+	}
+	if got := msg.Metadata["task_id"]; got != "" {
+		t.Errorf("flushed task_id = %q, want it absent: feedback is not a subagent result", got)
+	}
+	if al.enqueueMidTurnFeedback(opts.SessionKey, "late guidance") {
+		t.Error("enqueue succeeded after the safety flush; the queue must be inactive")
+	}
+	if notices := queue.drain(); len(notices) != 0 {
+		t.Errorf("the flushed queue still holds %d notices", len(notices))
 	}
 }
 func TestMidTurnNotices_StressNoNoticeLost(t *testing.T) {
