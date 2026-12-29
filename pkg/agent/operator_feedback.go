@@ -101,6 +101,16 @@ func (al *AgentLoop) subagentParentSessionKey(task *tools.SubagentTask) string {
 	return al.ResolveSessionKey(strings.TrimSpace(task.OriginSessionKey))
 }
 
+func (al *AgentLoop) subagentTaskOwnedBySession(task *tools.SubagentTask, resolved string) bool {
+	if task == nil || resolved == "" {
+		return false
+	}
+	if al.subagentParentSessionKey(task) == resolved {
+		return true
+	}
+	return al.ResolveSessionKey(strings.TrimSpace(task.OriginSessionKey)) == resolved
+}
+
 func (al *AgentLoop) StopSubagentTask(sessionKey, taskID string) bool {
 	if al.toolCoordinator == nil {
 		return false

@@ -20,8 +20,9 @@ func (al *AgentLoop) subagentTasksBySessionKey() map[string][]channels.SubagentT
 	}
 
 	for _, task := range al.liveSubagentTasksSorted() {
-		resolvedKey := al.ResolveSessionKey(task.OriginSessionKey)
+		resolvedKey := al.subagentParentSessionKey(task)
 		markSeen(resolvedKey, task.ID)
+		markSeen(al.ResolveSessionKey(task.OriginSessionKey), task.ID)
 		bySessionKey[resolvedKey] = append(bySessionKey[resolvedKey], liveSubagentTaskInfo(resolvedKey, task))
 	}
 

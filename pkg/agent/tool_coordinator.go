@@ -32,6 +32,7 @@ type toolCoordinator interface {
 	getSubagentTask(taskID string) (*tools.SubagentTask, bool)
 	subagentTaskInSession(sessionKey, taskID string) (*tools.SubagentTask, bool)
 	claimSubagentResultForInjection(taskID string) bool
+	subagentManagerFor(agentID string) *tools.SubagentManager
 	stopSubagentTask(taskID string) bool
 	stopSubagentTaskInSession(sessionKey, taskID string) bool
 	queueSubagentFeedbackInSession(sessionKey, taskID, content string) (string, error)
@@ -298,7 +299,7 @@ func (tc *toolCoordinatorImpl) subagentTaskManagerInSession(sessionKey, taskID s
 		if !ok || task == nil {
 			continue
 		}
-		if tc.al.ResolveSessionKey(task.OriginSessionKey) != resolved {
+		if !tc.al.subagentTaskOwnedBySession(task, resolved) {
 			continue
 		}
 		return manager, task, true
@@ -366,7 +367,8 @@ func (tc *toolCoordinatorImpl) continueSubagentTaskInSession(ctx context.Context
 
 func (tc *toolCoordinatorImpl) continueTaskInManager(ctx context.Context, manager *tools.SubagentManager, task *tools.SubagentTask, ownerSessionKey, guidance string) (string, error) {
 	callback := func(callbackCtx context.Context, result *tools.ToolResult) {
-		publishSubagentAsyncResult(tc.al, ownerSessionKey, task.OriginChannel, task.OriginChatID, task.ID, result)
+		publishSubagentAsyncResult(tc.al, ownerSessionKey, task.OriginChannel, task.OriginChatID, task.ID, result,
+			tc.al.subagentResultClaim(task.ID, manager))
 	}
 	return manager.ContinueTask(ctx, task.ID, guidance, callback)
 }

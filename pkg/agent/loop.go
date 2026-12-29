@@ -206,7 +206,7 @@ func (al *AgentLoop) GetSubagentParentSessionKey(sessionKey string) string {
 	if al.toolCoordinator != nil {
 		task, ok := al.toolCoordinator.getSubagentTask(taskID)
 		if ok && task != nil {
-			resolved := al.ResolveSessionKey(task.OriginSessionKey)
+			resolved := al.subagentParentSessionKey(task)
 			logger.DebugCF("agent", "GetSubagentParentSessionKey: resolved from task", map[string]interface{}{
 				"session_key":        sessionKey,
 				"task_id":            taskID,

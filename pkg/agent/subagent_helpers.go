@@ -17,7 +17,19 @@ var (
 	multipleNewlinesRegex = regexp.MustCompile(`\n{3,}`)
 )
 
-func publishSubagentAsyncResult(al *AgentLoop, sessionKey, channel, chatID, taskID string, result *tools.ToolResult) {
+type subagentClaim func() bool
+
+func (al *AgentLoop) subagentResultClaim(taskID string, manager *tools.SubagentManager) subagentClaim {
+	if manager != nil {
+		return func() bool { return manager.ClaimResultForInjection(taskID) }
+	}
+	if al == nil || al.toolCoordinator == nil {
+		return nil
+	}
+	return func() bool { return al.toolCoordinator.claimSubagentResultForInjection(taskID) }
+}
+
+func publishSubagentAsyncResult(al *AgentLoop, sessionKey, channel, chatID, taskID string, result *tools.ToolResult, claim subagentClaim) {
 	if al == nil || al.bus == nil || result == nil {
 		return
 	}
@@ -45,8 +57,7 @@ func publishSubagentAsyncResult(al *AgentLoop, sessionKey, channel, chatID, task
 		metadata["subagent_session_key"] = result.Metadata["subagent_session_key"]
 	}
 
-	resumed := al.toolCoordinator != nil &&
-		al.toolCoordinator.claimSubagentResultForInjection(taskID)
+	resumed := claim != nil && claim()
 
 	injected := false
 	if resumed {

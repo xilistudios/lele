@@ -49,6 +49,7 @@ func newFeedbackAgentLoop(t *testing.T, bindings []config.AgentBinding) (*AgentL
 
 	msgBus := bus.NewMessageBus()
 	al := NewAgentLoop(cfg, msgBus)
+	t.Cleanup(al.Stop)
 
 	providersByAgent := make(map[string]*requestRecordingProvider, 2)
 	for _, id := range []string{"main", "coder"} {

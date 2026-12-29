@@ -1122,6 +1122,10 @@ func (m *commandHandlerSubagentCoordinatorStub) claimSubagentResultForInjection(
 	return false
 }
 
+func (m *commandHandlerSubagentCoordinatorStub) subagentManagerFor(agentID string) *tools.SubagentManager {
+	return nil
+}
+
 func (m *commandHandlerSubagentCoordinatorStub) getBackgroundExecs(includeCompleted bool) []BackgroundExecInfo {
 	return nil
 }

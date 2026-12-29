@@ -506,7 +506,7 @@ func TestRunAgentLoop_IterationLimitFallsBackToInbound(t *testing.T) {
 			requestLog.record(messages)
 			if len(requestLog.requests) == 1 {
 				publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-					&tools.ToolResult{ForLLM: "the subagent result"})
+					&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 			}
 			return &providers.LLMResponse{Content: "the parent answer", ToolCalls: []providers.ToolCall{}}, nil
 		},
@@ -580,9 +580,9 @@ func TestRunAgentLoop_RemapMidTurn_NeverStrandsNotice(t *testing.T) {
 			if len(requestLog.requests) == 1 {
 				al.setSessionAlias(baseKey, remappedKey)
 				publishSubagentAsyncResult(al, originalKey, "native", "chat-1", "subagent-1",
-					&tools.ToolResult{ForLLM: "pre-remap subagent result"})
+					&tools.ToolResult{ForLLM: "pre-remap subagent result"}, al.subagentResultClaim("subagent-1", nil))
 				publishSubagentAsyncResult(al, remappedKey, "native", "chat-2", "subagent-2",
-					&tools.ToolResult{ForLLM: "post-remap subagent result"})
+					&tools.ToolResult{ForLLM: "post-remap subagent result"}, al.subagentResultClaim("subagent-2", nil))
 			}
 			return &providers.LLMResponse{Content: "the parent answer", ToolCalls: []providers.ToolCall{}}, nil
 		},

@@ -56,7 +56,7 @@ func runIdleTurnAndResume(t *testing.T, provider *requestRecordingProvider, al *
 
 	before := provider.requestCount()
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", taskID,
-		&tools.ToolResult{ForLLM: resultText})
+		&tools.ToolResult{ForLLM: resultText}, al.subagentResultClaim(taskID, nil))
 	if !waitFor(t, 15*time.Second, func() bool { return provider.requestCount() > before }) {
 		t.Fatalf("the parent loop never resumed after %s completed (provider calls = %d)", taskID, provider.requestCount())
 	}
@@ -121,7 +121,7 @@ func TestSubagentResult_NotPersistedWhenWaitConsumed(t *testing.T) {
 	}
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: subagentResultText})
+		&tools.ToolResult{ForLLM: subagentResultText}, al.subagentResultClaim("subagent-1", nil))
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "false" {
 		t.Fatalf("event metadata[resumed] = %q, want %q", got, "false")

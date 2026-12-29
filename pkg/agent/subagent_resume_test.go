@@ -182,7 +182,7 @@ func TestSubagentCompletion_ParentIdle_ResumesLoop(t *testing.T) {
 	drainUntil(t, msgBus, 10*time.Second, "parent answer")
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	if !waitFor(t, 10*time.Second, func() bool { return provider.requestCount() >= 2 }) {
 		t.Fatalf("the parent loop never resumed after the subagent completed (provider calls = %d, want >= 2)", provider.requestCount())
@@ -212,7 +212,7 @@ func TestSubagentCompletion_PublishesResultEventEvenWhenBusy(t *testing.T) {
 	}
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["task_id"]; got != "subagent-1" {
@@ -238,7 +238,7 @@ func TestSubagentCompletion_ClaimLost_StillPublishesEventWithoutResume(t *testin
 	}
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "false" {
@@ -262,7 +262,7 @@ func TestSubagentCompletion_WaitInFlight_NoInjection(t *testing.T) {
 	sm.AddResultWaiter("subagent-1")
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "false" {
@@ -307,7 +307,7 @@ func TestSubagentCompletion_ParentBusyNotWaiting_InjectsAtTurnEnd(t *testing.T) 
 	}
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: resultText})
+		&tools.ToolResult{ForLLM: resultText}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "true" {
@@ -347,7 +347,7 @@ func TestSubagentCompletion_EndOfTurnDoesNotStealUnclaimedResults(t *testing.T) 
 	drainUntil(t, msgBus, 10*time.Second, "parent answer")
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	if !waitFor(t, 10*time.Second, func() bool { return provider.requestCount() >= 2 }) {
 		t.Fatal("the turn-boundary sweep stole the unclaimed result: the parent never resumed")
@@ -363,9 +363,9 @@ func TestSubagentCompletion_RetryAttempts_SingleInjection(t *testing.T) {
 	defer cancel()
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "attempt one failed", IsError: true})
+		&tools.ToolResult{ForLLM: "attempt one failed", IsError: true}, al.subagentResultClaim("subagent-1", nil))
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the successful retry"})
+		&tools.ToolResult{ForLLM: "the successful retry"}, al.subagentResultClaim("subagent-1", nil))
 
 	if !waitFor(t, 10*time.Second, func() bool { return provider.requestCount() >= 1 }) {
 		t.Fatal("the parent never resumed after the subagent completed")
@@ -385,9 +385,9 @@ func TestPublishSubagentAsyncResult_ClaimIsOnceOnly(t *testing.T) {
 	defer cancel()
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	first := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	second := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
@@ -410,7 +410,7 @@ func TestPublishSubagentAsyncResult_NilCoordinator_DoesNotInject(t *testing.T) {
 	al.toolCoordinator = nil
 
 	publishSubagentAsyncResult(al, "session-nil-coordinator", "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "false" {
@@ -432,7 +432,7 @@ func TestPublishSubagentAsyncResult_UnknownTask_SkipsInjection(t *testing.T) {
 	defer cancel()
 
 	publishSubagentAsyncResult(al, "session-unknown", "native", "chat-1", "subagent-gone",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-gone", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "false" {
@@ -498,7 +498,7 @@ func TestStopSession_SealsSubagentResults_NoResurrection(t *testing.T) {
 			}
 
 			publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-				&tools.ToolResult{ForLLM: "Task cancelled during execution"})
+				&tools.ToolResult{ForLLM: "Task cancelled during execution"}, al.subagentResultClaim("subagent-1", nil))
 
 			ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 			if got := ev.Metadata["resumed"]; got != "false" {
@@ -533,7 +533,7 @@ func TestPublishSubagentAsyncResult_ParentIdle_PublishesInbound(t *testing.T) {
 	addSubagentTaskForTest(t, al, "subagent-1", sessionKey)
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "true" {
@@ -570,7 +570,7 @@ func TestPublishSubagentAsyncResult_MidTurn_InjectsInsteadOfInbound(t *testing.T
 	queue := al.activateMidTurnNotices(sessionKey)
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "true" {
@@ -609,7 +609,7 @@ func TestPublishSubagentAsyncResult_ClaimLost_NeverEnqueues(t *testing.T) {
 	queue := al.activateMidTurnNotices(sessionKey)
 
 	publishSubagentAsyncResult(al, sessionKey, "native", "chat-1", "subagent-1",
-		&tools.ToolResult{ForLLM: "the subagent result"})
+		&tools.ToolResult{ForLLM: "the subagent result"}, al.subagentResultClaim("subagent-1", nil))
 
 	ev := waitForOutboundEvent(t, msgBus, "subagent.result", 5*time.Second)
 	if got := ev.Metadata["resumed"]; got != "false" {

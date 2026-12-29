@@ -106,7 +106,8 @@ func (te *toolExecutor) Execute(opts toolExecOptions) (*tools.ToolResult, error)
 		if result.Metadata != nil {
 			taskID = result.Metadata["task_id"]
 		}
-		publishSubagentAsyncResult(te.al, opts.sessionKey, opts.channel, opts.chatID, taskID, result)
+		publishSubagentAsyncResult(te.al, opts.sessionKey, opts.channel, opts.chatID, taskID, result,
+			te.subagentResultClaim(opts, taskID))
 	}
 
 	opts.ctx = tools.WithAgentToolContext(opts.ctx, opts.agent.ID, opts.sessionKey)
@@ -137,6 +138,14 @@ func (te *toolExecutor) Execute(opts toolExecOptions) (*tools.ToolResult, error)
 	te.publishResult(opts, toolResult)
 
 	return toolResult, nil
+}
+
+func (te *toolExecutor) subagentResultClaim(opts toolExecOptions, taskID string) subagentClaim {
+	var manager *tools.SubagentManager
+	if te.al != nil && te.al.toolCoordinator != nil && opts.agent != nil {
+		manager = te.al.toolCoordinator.subagentManagerFor(opts.agent.ID)
+	}
+	return te.al.subagentResultClaim(taskID, manager)
 }
 
 func (te *toolExecutor) executeWithApproval(opts toolExecOptions, asyncCallback tools.AsyncCallback) *tools.ToolResult {

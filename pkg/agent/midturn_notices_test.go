@@ -243,6 +243,7 @@ func runMidTurnDeliveryTurn(t *testing.T, enqueue func(al *AgentLoop, sessionKey
 	t.Helper()
 
 	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	t.Cleanup(al.Stop)
 	t.Cleanup(func() { os.RemoveAll(tmpDir) })
 
 	runner := newLLMRunner(al)
@@ -333,6 +334,7 @@ func TestMidTurnNotices_EnqueueFeedback(t *testing.T) {
 
 func TestMidTurnFeedback_FlushKeepsRawContentWithoutTaskAttribution(t *testing.T) {
 	al, tmpDir := createLLMRunnerTestAgentLoop(t)
+	t.Cleanup(al.Stop)
 	t.Cleanup(func() { os.RemoveAll(tmpDir) })
 
 	runner := newLLMRunner(al)

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xilistudios/lele/pkg/providers"
 	"github.com/xilistudios/lele/pkg/tools"
 )
 
@@ -21,12 +22,16 @@ func newCollidingSubagentManagers(t *testing.T, al *AgentLoop) (*tools.SubagentM
 }
 
 func seedScopedSubagentTask(sm *tools.SubagentManager, taskID, sessionKey, status string) {
+	seedScopedSubagentTaskForAgent(sm, taskID, sessionKey, status, "coder")
+}
+
+func seedScopedSubagentTaskForAgent(sm *tools.SubagentManager, taskID, sessionKey, status, agentID string) {
 	now := time.Now().UnixMilli()
 	sm.AddTaskForTest(&tools.SubagentTask{
 		ID:                taskID,
 		Task:              "scoped task " + taskID,
 		Label:             taskID,
-		AgentID:           "coder",
+		AgentID:           agentID,
 		Status:            status,
 		Summary:           "seeded",
 		OriginChannel:     "native",
@@ -150,5 +155,117 @@ func TestSendSubagentFeedback_NeedsContextContinuesTheValidatedManager(t *testin
 	other := requireTaskStatus(t, secondary, "subagent-3", tools.SubagentStatusNeedsContext)
 	if len(other.Guidance) != 0 {
 		t.Errorf("session B guidance = %v, want the colliding task left waiting", other.Guidance)
+	}
+}
+
+type collidingClaimCoordinator struct {
+	toolCoordinator
+	colliding *tools.SubagentManager
+}
+
+func (c *collidingClaimCoordinator) claimSubagentResultForInjection(taskID string) bool {
+	if _, ok := c.colliding.GetTask(taskID); ok {
+		return c.colliding.ClaimResultForInjection(taskID)
+	}
+	return c.toolCoordinator.claimSubagentResultForInjection(taskID)
+}
+
+func TestContinueSubagentTask_ClaimsTheResultInTheValidatedManager(t *testing.T) {
+	provider := newRequestRecordingProvider("STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted")
+	al, msgBus := newDurableInboundTestLoop(t, provider)
+	primary, secondary := newCollidingSubagentManagers(t, al)
+
+	const (
+		sessionA = "session-claim-a"
+		sessionB = "session-claim-b"
+		taskID   = "subagent-1"
+	)
+	seedScopedSubagentTaskForAgent(primary, taskID, sessionA, tools.SubagentStatusNeedsContext, al.getDefaultAgentID())
+	seedScopedSubagentTaskForAgent(secondary, taskID, sessionB, tools.SubagentStatusCompleted, al.getDefaultAgentID())
+	if !secondary.ClaimResultForInjection(taskID) {
+		t.Fatal("the colliding task could not be pre-claimed")
+	}
+
+	al.toolCoordinator = &collidingClaimCoordinator{toolCoordinator: al.toolCoordinator, colliding: secondary}
+
+	if _, err := al.toolCoordinator.continueSubagentTaskInSession(context.Background(), sessionA, taskID, "carry on"); err != nil {
+		t.Fatalf("continueSubagentTaskInSession returned error: %v", err)
+	}
+
+	event := waitForOutboundEvent(t, msgBus, "subagent.result", 10*time.Second)
+	if got := event.Metadata["resumed"]; got != "true" {
+		t.Fatalf("subagent.result resumed = %q, want %q: a colliding manager must not decide the resume of the validated one", got, "true")
+	}
+	if event.ChatID != sessionA {
+		t.Errorf("subagent.result ChatID = %q, want the parent %q", event.ChatID, sessionA)
+	}
+
+	resumed, ok := recvInbound(t, msgBus, 5*time.Second)
+	if !ok {
+		t.Fatal("the parent of the continued task received no resume inbound")
+	}
+	if resumed.SessionKey != sessionA {
+		t.Errorf("resumed inbound SessionKey = %q, want the parent %q", resumed.SessionKey, sessionA)
+	}
+	if got := resumed.Metadata["task_id"]; got != taskID {
+		t.Errorf("resumed inbound task_id = %q, want %q", got, taskID)
+	}
+}
+
+func TestSpawnAsyncResult_ClaimsTheResultInTheSpawningManager(t *testing.T) {
+	provider := newRequestRecordingProvider("STATUS: completed\nSUMMARY: Done\nDETAILS:\nCompleted")
+	al, msgBus := newDurableInboundTestLoop(t, provider)
+	agent := al.registry.GetDefaultAgent()
+	if agent == nil {
+		t.Fatal("registry returned no default agent")
+	}
+
+	const (
+		sessionKey = "session-spawn-claim"
+		taskID     = "subagent-1"
+	)
+	primary := requireSubagentManagerForTest(t, al)
+	secondary := tools.NewSubagentManager(nil, "test-model", t.TempDir(), nil, 10)
+	seedScopedSubagentTaskForAgent(secondary, taskID, "session-spawn-claim-other", tools.SubagentStatusCompleted, agent.ID)
+	if !secondary.ClaimResultForInjection(taskID) {
+		t.Fatal("the colliding task could not be pre-claimed")
+	}
+
+	al.toolCoordinator = &collidingClaimCoordinator{
+		toolCoordinator: newToolCoordinatorWithSubagents(al, map[string]*tools.SubagentManager{
+			agent.ID:    primary,
+			"secondary": secondary,
+		}, nil, nil),
+		colliding: secondary,
+	}
+	if _, err := newToolExecutor(al).Execute(toolExecOptions{
+		ctx:        context.Background(),
+		agent:      agent,
+		registry:   agent.Tools,
+		tc:         providers.ToolCall{ID: "call_spawn", Name: "spawn", Arguments: map[string]interface{}{"task": "do the work"}},
+		channel:    "native",
+		chatID:     "chat-1",
+		sessionKey: sessionKey,
+	}); err != nil {
+		t.Fatalf("spawn execution returned error: %v", err)
+	}
+
+	event := waitForOutboundEvent(t, msgBus, "subagent.result", 10*time.Second)
+	if got := event.Metadata["task_id"]; got != taskID {
+		t.Fatalf("subagent.result task_id = %q, want %q", got, taskID)
+	}
+	if got := event.Metadata["resumed"]; got != "true" {
+		t.Fatalf("subagent.result resumed = %q, want %q: the spawning manager owns the task of its own agent", got, "true")
+	}
+
+	resumed, ok := recvInbound(t, msgBus, 5*time.Second)
+	if !ok {
+		t.Fatal("the spawning session received no resume inbound")
+	}
+	if resumed.SessionKey != sessionKey {
+		t.Errorf("resumed inbound SessionKey = %q, want %q", resumed.SessionKey, sessionKey)
+	}
+	if _, ok := primary.GetTask(taskID); !ok {
+		t.Errorf("the spawned task %q is missing from the spawning manager", taskID)
 	}
 }
