@@ -7,8 +7,8 @@ import {
   parseSubagentSessionKey,
   toChatMessages,
 } from '../lib/chatMessageBuilder'
-import type { ChatMessage, ToolStatus } from '../lib/types'
 import { installOrderingMonitorGlobals, noteWsEvent } from '../lib/orderingMonitor'
+import type { ChatMessage, LLMRetryStatus, ToolStatus } from '../lib/types'
 import type { ClientCommand } from '../services/ws/events'
 import { type MessageEventContext, dispatchMessageEvent } from './messageEventHandlers'
 import { useApprovals } from './useApprovals'
@@ -35,6 +35,7 @@ export function useMessages(
 ) {
   const [streamingMessages, setStreamingMessages] = useState<ChatMessage[]>([])
   const [toolStatus, setToolStatus] = useState<ToolStatus | null>(null)
+  const [llmRetryStatus, setLLMRetryStatus] = useState<LLMRetryStatus | null>(null)
   const [pendingAttachments, setPendingAttachments] = useState<string[]>([])
   const groupState = useGroupState()
   const [groupsEnabled, setGroupsEnabled] = useState(false)
@@ -146,6 +147,7 @@ export function useMessages(
     debouncedSessionRefresh,
     setStreamingMessages,
     setToolStatus,
+    setLLMRetryStatus,
     setPendingAttachments,
     streamingMessagesRef: streamingRef,
     setError: (message: string) => onError?.(message),
@@ -234,6 +236,7 @@ export function useMessages(
     streamQueues.clearAllQueues()
     setStreamingMessages([])
     setToolStatus(null)
+    setLLMRetryStatus(null)
     approvals.clear()
     setPendingAttachments([])
     groupState.clearGroups()
@@ -251,6 +254,7 @@ export function useMessages(
     streamQueues.clearAllQueues()
     setStreamingMessages([])
     setToolStatus(null)
+    setLLMRetryStatus(null)
     approvals.clear()
     setPendingAttachments([])
     groupState.clearGroups()
@@ -290,6 +294,7 @@ export function useMessages(
     setStreamingMessages,
     streamingRef,
     toolStatus,
+    llmRetryStatus,
     approvalRequest: approvals.approvalRequest,
     approvalResult: approvals.approvalResult,
     pendingAttachments,

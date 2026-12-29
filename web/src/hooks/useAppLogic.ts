@@ -740,6 +740,7 @@ export function useAppLogic(
     approvalResult: messagesHook.approvalResult,
     pendingAttachments: messagesHook.pendingAttachments,
     toolStatus: messagesHook.toolStatus,
+    llmRetryStatus: messagesHook.llmRetryStatus,
     groups: messagesHook.groups,
     groupsEnabled,
     setProcessingSessions: messagesHook.setProcessingSessions,

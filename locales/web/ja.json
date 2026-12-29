@@ -135,6 +135,7 @@
     "scrollToBottom": "最下部へスクロール",
     "failedToSend": "送信に失敗しました",
     "retry": "再試行",
+    "llmRetry": "LLMリクエストを再試行中 ({{attempt}}/{{max}}) · {{wait}}",
     "archivedFromContext": "コンテキストからアーカイブ済み",
     "download": "ダウンロード",
     "queueSendNow": "今すぐ送信",

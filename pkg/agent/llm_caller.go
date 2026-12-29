@@ -388,7 +388,8 @@ func (lc *llmCaller) call(opts llmCallOptions) (*providers.LLMResponse, error) {
 }
 
 func (lc *llmCaller) callWithFallback(opts llmCallOptions, llmOptions map[string]interface{}) (*providers.LLMResponse, error) {
-	fbResult, fbErr := lc.al.fallback.Execute(opts.ctx, opts.candidates,
+	ctx := providers.WithRetryObserver(opts.ctx, lc.retryObserver(opts))
+	fbResult, fbErr := lc.al.fallback.Execute(ctx, opts.candidates,
 		func(ctx context.Context, provider, model string) (*providers.LLMResponse, error) {
 			messages := opts.messages
 			candidateModel := provider + ":" + model
@@ -453,6 +454,13 @@ func (lc *llmCaller) executeWithRetry(
 				"retry": retry,
 			})
 			waitTime := time.Duration(retry+1) * 2 * time.Second
+			lc.al.publishLLMRetry(opts.channel, opts.chatID, llmRetryNotice{
+				Attempt: retry + 1,
+				Max:     MaxLLMRetries + 1,
+				Wait:    waitTime,
+				Model:   opts.model,
+				Err:     err,
+			})
 			select {
 			case <-lc.retryWait(waitTime):
 			case <-opts.ctx.Done():

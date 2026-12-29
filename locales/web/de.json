@@ -135,6 +135,7 @@
     "scrollToBottom": "Nach unten scrollen",
     "failedToSend": "Senden fehlgeschlagen",
     "retry": "Erneut versuchen",
+    "llmRetry": "LLM-Anfrage wird wiederholt ({{attempt}}/{{max}}) in {{wait}}",
     "archivedFromContext": "Aus dem Kontext archiviert",
     "download": "Herunterladen",
     "queueSendNow": "Jetzt senden",

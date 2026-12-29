@@ -141,6 +141,7 @@
     "scrollToBottom": "Desplazarse hacia abajo",
     "failedToSend": "Error al enviar",
     "retry": "Reintentar",
+    "llmRetry": "Reintentando petición al LLM ({{attempt}}/{{max}}) en {{wait}}",
     "archivedFromContext": "Archivado del contexto",
     "llmErrorTitle": "Falló la petición al LLM",
     "download": "Descargar",

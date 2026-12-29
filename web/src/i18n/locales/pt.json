@@ -141,6 +141,7 @@
     "scrollToBottom": "Rolar para baixo",
     "failedToSend": "Falha ao enviar",
     "retry": "Tentar novamente",
+    "llmRetry": "Repetindo requisição ao LLM ({{attempt}}/{{max}}) em {{wait}}",
     "archivedFromContext": "Arquivado do contexto",
     "llmErrorTitle": "Falha na requisição ao LLM",
     "download": "Baixar",

@@ -47,6 +47,7 @@ function makeCtx(initialStreaming: ChatMessage[], baseMessages: ChatMessage[]) {
     debouncedSessionRefresh: () => {},
     setStreamingMessages,
     setToolStatus: () => {},
+    setLLMRetryStatus: () => {},
     setPendingAttachments: () => {},
     setApprovalRequest: () => {},
     showApprovalResult: () => {},

@@ -17,6 +17,7 @@ function makeCtx(currentSessionKey: string | null = 'native:A') {
     debouncedSessionRefresh: noop,
     setStreamingMessages: noop,
     setToolStatus: noop,
+    setLLMRetryStatus: noop,
     setPendingAttachments: noop,
     setApprovalRequest: noop,
     showApprovalResult: noop,

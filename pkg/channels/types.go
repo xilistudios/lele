@@ -103,6 +103,16 @@ type WSMessageDiscardPayload struct {
 	Reason     string `json:"reason"`
 }
 
+type WSLLMRetryPayload struct {
+	SessionKey  string `json:"session_key,omitempty"`
+	Attempt     int    `json:"attempt"`
+	MaxAttempts int    `json:"max_attempts"`
+	WaitMS      int64  `json:"wait_ms"`
+	Error       string `json:"error"`
+	Provider    string `json:"provider,omitempty"`
+	Model       string `json:"model,omitempty"`
+}
+
 type WSMessageCompletePayload struct {
 	MessageID   string                   `json:"message_id"`
 	SessionKey  string                   `json:"session_key,omitempty"`

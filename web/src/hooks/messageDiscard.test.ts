@@ -80,6 +80,7 @@ function makeCtx(
     setStreamingMessages,
     streamingMessagesRef: { current: streaming },
     setToolStatus: calls.setToolStatus,
+    setLLMRetryStatus: () => {},
     setPendingAttachments: calls.setPendingAttachments,
     setError: calls.setError,
     setApprovalRequest: () => {},

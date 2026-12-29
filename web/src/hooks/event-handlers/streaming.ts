@@ -86,6 +86,7 @@ export function handleMessageStream(ctx: MessageEventContext, data: Record<strin
   const chunk = (data.chunk as string) ?? ''
   const done = (data.done as boolean) ?? false
 
+  ctx.setLLMRetryStatus(null)
   ctx.setStreamMetrics(parseStreamMetrics(data))
 
   wsDebug('[WS] message.stream received', {
@@ -116,6 +117,7 @@ export function handleMessageThinking(ctx: MessageEventContext, data: Record<str
   const chunk = (data.chunk as string) ?? ''
   const sessionKey = effectiveSessionKey(ctx, eventSessionKey)
 
+  ctx.setLLMRetryStatus(null)
   ctx.setStreamMetrics(parseStreamMetrics(data))
 
   ctx.setStreamingMessages((current) => migrateRestoreId(current, msgId, sessionKey))
@@ -188,6 +190,7 @@ export function handleMessageComplete(ctx: MessageEventContext, data: Record<str
   }
 
   const targetSessionKey = (currentKey ?? completedSessionKey ?? '') as string
+  ctx.setLLMRetryStatus(null)
   ctx.setStreamingMessages((current) =>
     applyMessageComplete(
       current,

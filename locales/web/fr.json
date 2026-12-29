@@ -135,6 +135,7 @@
     "scrollToBottom": "Faire défiler vers le bas",
     "failedToSend": "Échec de l'envoi",
     "retry": "Réessayer",
+    "llmRetry": "Nouvelle tentative de requête LLM ({{attempt}}/{{max}}) dans {{wait}}",
     "archivedFromContext": "Archivé du contexte",
     "download": "Télécharger",
     "queueSendNow": "Envoyer maintenant",

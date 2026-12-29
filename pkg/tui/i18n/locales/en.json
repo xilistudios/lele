@@ -40,6 +40,7 @@
   "tui.noSubagents": "No subagents for this session",
   "tui.systemNotice": "System notice",
   "tui.llmErrorTitle": "LLM request failed",
+  "tui.llmRetry": "Retrying LLM request",
   "tui.pressEscAgain": "Press ESC again to cancel",
   "tui.processing": "Processing... (ESC to cancel)",
   "tui.subagentsRunning": "%d subagent(s) running in background",

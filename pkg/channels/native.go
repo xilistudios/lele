@@ -911,6 +911,17 @@ func (n *NativeChannel) dispatchOutboundMessage(msg bus.OutboundMessage) {
 			Reason:     msg.Metadata["reason"],
 		}, msg.MessageID)
 		return
+	case "llm.retry":
+		n.emitNativeEvent(sessionKey, "llm.retry", WSLLMRetryPayload{
+			SessionKey:  sessionKey,
+			Attempt:     metadataInt(msg.Metadata, "attempt"),
+			MaxAttempts: metadataInt(msg.Metadata, "max_attempts"),
+			WaitMS:      metadataInt64(msg.Metadata, "wait_ms"),
+			Error:       msg.Metadata["error"],
+			Provider:    msg.Metadata["provider"],
+			Model:       msg.Metadata["model"],
+		}, "")
+		return
 	case "tool.executing":
 		var toolArgs map[string]interface{}
 		if argsStr := msg.Metadata["arguments"]; argsStr != "" {

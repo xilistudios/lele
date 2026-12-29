@@ -86,6 +86,7 @@ export type AppLogicContextValue = {
 export type AppStreamingContextValue = {
   messages: UseApp['messages']
   toolStatus: UseApp['toolStatus']
+  llmRetryStatus: UseApp['llmRetryStatus']
   typingIndicator: UseApp['typingIndicator']
 }
 
@@ -249,9 +250,10 @@ export function AppLogicProvider({ children }: { children: ReactNode }) {
     () => ({
       messages: app.messages,
       toolStatus: app.toolStatus,
+      llmRetryStatus: app.llmRetryStatus,
       typingIndicator: app.typingIndicator,
     }),
-    [app.messages, app.toolStatus, app.typingIndicator],
+    [app.messages, app.toolStatus, app.llmRetryStatus, app.typingIndicator],
   )
 
   return (

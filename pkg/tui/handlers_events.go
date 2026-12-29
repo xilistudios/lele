@@ -96,6 +96,9 @@ func (m *Model) handleOutboundMsg(msg outboundMsg, cmds []tea.Cmd) (tea.Model, t
 		case "command.applied":
 			m.currentToolAction = formatCommandApplied(msg.msg.Metadata)
 			m.updateViewport()
+		case "llm.retry":
+			m.currentToolAction = formatLLMRetryNotice(msg.msg.Metadata)
+			m.updateViewport()
 		case "tool.executing":
 			if msg.msg.MessageID != "" && msg.msg.MessageID != m.currentAssistantMsgID {
 				m.currentStream = ""

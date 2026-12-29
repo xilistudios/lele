@@ -49,6 +49,7 @@
   "tui.noSubagents": "Aucun sous-agent pour cette session",
   "tui.systemNotice": "Avis système",
   "tui.llmErrorTitle": "Échec de la requête LLM",
+  "tui.llmRetry": "Nouvelle tentative de requête LLM",
   "tui.pressEscAgain": "Appuyez à nouveau sur ÉCHAP pour annuler",
   "tui.processing": "Traitement... (ÉCHAP pour annuler)",
   "tui.doneIn": "● Terminé en %.1fs",

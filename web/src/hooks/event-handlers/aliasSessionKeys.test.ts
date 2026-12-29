@@ -158,6 +158,7 @@ function makeCtx(
     debouncedSessionRefresh: calls.debouncedSessionRefresh,
     setStreamingMessages,
     setToolStatus: calls.setToolStatus,
+    setLLMRetryStatus: () => {},
     setPendingAttachments: calls.setPendingAttachments,
     setApprovalRequest: () => {},
     showApprovalResult: () => {},

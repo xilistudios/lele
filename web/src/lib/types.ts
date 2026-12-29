@@ -908,6 +908,15 @@ export type ToolStatus = {
   subagent_session_key?: string
 }
 
+export type LLMRetryStatus = {
+  attempt: number
+  max_attempts: number
+  wait_ms: number
+  error: string
+  provider?: string
+  model?: string
+}
+
 export type WSCommandAppliedPayload = {
   session_key: string
   command: string
@@ -1216,6 +1225,7 @@ export type ClientEvent =
   | { event: 'error'; data: { code: string; message: string } }
   | { event: 'stream.error'; data: { error: string } }
   | { event: 'history.updated'; data: { session_key: string; name?: string } }
+  | { event: 'llm.retry'; data: LLMRetryStatus & { session_key?: string } }
   | { event: 'group.status'; data: GroupStatusEvent }
   | { event: 'group.turn'; data: GroupTurnEvent }
   | { event: 'group.complete'; data: GroupCompleteEvent }
