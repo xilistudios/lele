@@ -55,6 +55,7 @@ type AgentProvidable interface {
 	SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error)
 	StopSubagentTask(taskID string) bool
 	ActiveSessions() []ActiveSessionInfo
+	AskAboutSession(ctx context.Context, sessionKey, question string) (string, error)
 	ClearSession(sessionKey string) string
 	GetName(sessionKey string) string
 	GetSessionSummary(sessionKey string) string

@@ -737,6 +737,10 @@ func (ap *agentProvidableImpl) ActiveSessions() []channels.ActiveSessionInfo {
 	return ap.al.ActiveSessions()
 }
 
+func (ap *agentProvidableImpl) AskAboutSession(ctx context.Context, sessionKey, question string) (string, error) {
+	return ap.al.AskAboutSession(ctx, sessionKey, question)
+}
+
 func (ap *agentProvidableImpl) ClearSession(sessionKey string) string {
 	baseSessionKey := strings.TrimSpace(sessionKey)
 	sessionKey = ap.al.ResolveSessionKey(sessionKey)

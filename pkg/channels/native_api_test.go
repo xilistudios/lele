@@ -66,6 +66,10 @@ type nativeTestAgentLoop struct {
 	sessionFeedback  []sessionFeedbackCall
 	subagentFeedback []subagentFeedbackCall
 	feedbackMu       sync.Mutex
+
+	sessionAsk []sessionAskCall
+	askAnswer  string
+	askMu      sync.Mutex
 }
 
 type hintCall struct {
@@ -482,6 +486,34 @@ func (m *nativeTestAgentLoop) subagentFeedbackCalls() []subagentFeedbackCall {
 	m.feedbackMu.Lock()
 	defer m.feedbackMu.Unlock()
 	return append([]subagentFeedbackCall(nil), m.subagentFeedback...)
+}
+
+type sessionAskCall struct {
+	sessionKey string
+	question   string
+}
+
+func (m *nativeTestAgentLoop) AskAboutSession(ctx context.Context, sessionKey, question string) (string, error) {
+	if strings.TrimSpace(question) == "" {
+		return "", fmt.Errorf("question is required")
+	}
+	if !m.HasMessages(sessionKey) {
+		return "", fmt.Errorf("session %s not found or has no history", sessionKey)
+	}
+	m.askMu.Lock()
+	m.sessionAsk = append(m.sessionAsk, sessionAskCall{sessionKey: sessionKey, question: question})
+	answer := m.askAnswer
+	m.askMu.Unlock()
+	if answer != "" {
+		return answer, nil
+	}
+	return fmt.Sprintf("%s has %d messages; question: %s", sessionKey, m.GetTotalMessageCount(sessionKey), strings.TrimSpace(question)), nil
+}
+
+func (m *nativeTestAgentLoop) sessionAskCalls() []sessionAskCall {
+	m.askMu.Lock()
+	defer m.askMu.Unlock()
+	return append([]sessionAskCall(nil), m.sessionAsk...)
 }
 
 func (m *nativeTestAgentLoop) ClearSession(sessionKey string) string {
