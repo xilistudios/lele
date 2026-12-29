@@ -871,6 +871,29 @@ func TestFlushqCommand(t *testing.T) {
 	}
 }
 
+func TestFlushqCommandSendsWithoutConfirmWhileBusy(t *testing.T) {
+	i18n.InitWithLanguage("en")
+	key := "tui:chat:flushq-busy"
+	m := newQuietQueueModel(t, key)
+	m.processing = true
+	m.startTime = time.Now()
+	m.enqueueMessage("urgent")
+
+	cmd := m.executeCommand("/flushq")
+	if cmd == nil {
+		t.Fatal("/flushq returned nil cmd while a turn is running")
+	}
+	if msg := drainInbound(t, m); msg.Content != "urgent" {
+		t.Fatalf("published %q, want %q", msg.Content, "urgent")
+	}
+	if got := m.queueDepth(); got != 0 {
+		t.Fatalf("queue depth after /flushq = %d, want 0", got)
+	}
+	if got, want := m.queueFeedback, ""; got != want {
+		t.Fatalf("queueFeedback = %q, want %q", got, want)
+	}
+}
+
 func TestQueueFlushKeybinding(t *testing.T) {
 	key := "tui:chat:flush-key"
 	m := newQuietQueueModel(t, key)
