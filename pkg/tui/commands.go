@@ -133,7 +133,7 @@ func (m *Model) executeCommand(cmd string) tea.Cmd {
 		return nil
 
 	case "/flushq":
-		return m.forceSendNextQueued()
+		return m.flushNextQueued(false)
 
 	case "/think":
 		m.resetModal(ModalThink)

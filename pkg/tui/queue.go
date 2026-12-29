@@ -132,6 +132,10 @@ func (m *Model) popQueuedMessage(key string) (string, bool) {
 }
 
 func (m *Model) forceSendNextQueued() tea.Cmd {
+	return m.flushNextQueued(true)
+}
+
+func (m *Model) flushNextQueued(confirmBusy bool) tea.Cmd {
 	if m.queueDepth() == 0 {
 		m.queueFeedback = i18n.T("tui.queue.empty")
 		return nil
@@ -140,11 +144,13 @@ func (m *Model) forceSendNextQueued() tea.Cmd {
 		return m.queueRetryCmd()
 	}
 	if m.isSessionProcessing() {
-		now := time.Now()
-		if now.Sub(m.flushLastPress) >= escHintTimeout {
-			m.flushLastPress = now
-			m.queueFeedback = i18n.T("tui.queue.flushConfirm")
-			return nil
+		if confirmBusy {
+			now := time.Now()
+			if now.Sub(m.flushLastPress) >= escHintTimeout {
+				m.flushLastPress = now
+				m.queueFeedback = i18n.T("tui.queue.flushConfirm")
+				return nil
+			}
 		}
 		m.flushLastPress = time.Time{}
 		if m.agentLoop != nil && m.agentLoop.GetProvidable() != nil {
