@@ -78,8 +78,8 @@ func newRecoveryTurnHarness(t *testing.T, sessionKey string) *recoveryTurnHarnes
 	t.Helper()
 
 	al, tmpDir := createLLMRunnerTestAgentLoop(t)
-	t.Cleanup(al.Stop)
 	t.Cleanup(func() { os.RemoveAll(tmpDir) })
+	t.Cleanup(al.Stop)
 
 	agent := createLLMRunnerTestAgentInstance(t, tmpDir)
 	runner := newLLMRunner(al)
