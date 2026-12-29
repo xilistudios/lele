@@ -99,6 +99,27 @@ func isCompactionSummary(msg providers.Message) bool {
 			strings.HasPrefix(msg.Content, "[Context compacted"))
 }
 
+var hiddenUserMessagePrefixes = []string{
+	"⚠️ GUIDANCE:",
+	"GUIDANCE:",
+	"⚠️ Your previous tool call was malformed",
+}
+
+func isHiddenHistoryMessage(msg providers.Message) bool {
+	if isCompactionSummary(msg) {
+		return true
+	}
+	if msg.Role != "user" {
+		return false
+	}
+	for _, prefix := range hiddenUserMessagePrefixes {
+		if strings.HasPrefix(msg.Content, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func userDisplayContent(msg providers.Message) string {
 	if msg.DisplayContent != "" {
 		return msg.DisplayContent
@@ -505,7 +526,7 @@ func (m *Model) buildRenderedHistoryLines(history []providers.Message) []string 
 			msg = history[i-nArchived]
 		}
 
-		if isCompactionSummary(msg) {
+		if isHiddenHistoryMessage(msg) {
 			continue
 		}
 
