@@ -48,6 +48,7 @@ type SubagentTask struct {
 	mu                   *sync.Mutex
 	delivering           bool
 	deliveryDone         chan struct{}
+	finalizing           bool
 }
 
 func (task *SubagentTask) DoneChannel() <-chan struct{} {
@@ -107,18 +108,32 @@ func (task *SubagentTask) InitDoneChannel() {
 	}
 }
 
+func closeDoneChannel(ch chan struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
 func (task *SubagentTask) SignalDone() {
 	if task.mu != nil {
 		task.mu.Lock()
 		defer task.mu.Unlock()
 	}
-	if task.doneCh != nil {
-		select {
-		case <-task.doneCh:
-		default:
-			close(task.doneCh)
-		}
-	}
+	closeDoneChannel(task.doneCh)
+}
+
+func (task *SubagentTask) startAttempt() {
+	task.mu.Lock()
+	defer task.mu.Unlock()
+	closeDoneChannel(task.doneCh)
+	task.doneCh = make(chan struct{})
+	task.resultClaimed = false
+	task.resultWaiters = 0
 }
 
 type AgentContextInfo struct {

@@ -163,6 +163,17 @@ func retryPendingLocked(task *SubagentTask) bool {
 		isTransientFailure(task.lastErr)
 }
 
+func (sm *SubagentManager) deliverResult(ctx context.Context, task *SubagentTask, deliveryDone chan struct{}, callback AsyncCallback, result *ToolResult) {
+	defer func() {
+		sm.mu.Lock()
+		task.delivering = false
+		task.deliveryDone = nil
+		closeDoneChannel(deliveryDone)
+		sm.mu.Unlock()
+	}()
+	callback(ctx, result)
+}
+
 func (sm *SubagentManager) runTask(ctx context.Context, task *SubagentTask, callback AsyncCallback) {
 	attempt := sm.currentAttempt(task.ID)
 	defer sm.releaseAttempt(task.ID, attempt)
@@ -458,12 +469,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 			cancel()
 		}
 		if deliver {
-			callback(ctx, result)
-			sm.mu.Lock()
-			task.delivering = false
-			task.deliveryDone = nil
-			close(deliveryDone)
-			sm.mu.Unlock()
+			sm.deliverResult(ctx, task, deliveryDone, callback, result)
 		}
 	}()
 

@@ -68,6 +68,7 @@ type SubagentManager struct {
 	compactionModel            string
 	evictExcludedFromMemory    bool
 	tokenUsageReporter         func(sessionKey string, inputTokens, outputTokens int)
+	continueDeliveryWaitHook   func()
 }
 
 type SpawnOptions struct {
@@ -123,6 +124,7 @@ func (sm *SubagentManager) signalAttemptDone(task *SubagentTask, attempt uint64)
 	if sm.attemptSupersededLocked(task.ID, attempt) {
 		return
 	}
+	task.finalizing = false
 	task.SignalDone()
 }
 
@@ -644,7 +646,11 @@ func (sm *SubagentManager) ContinueTask(ctx context.Context, taskID, guidance st
 		}
 		if task.delivering {
 			deliveryDone := task.deliveryDone
+			hook := sm.continueDeliveryWaitHook
 			sm.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			select {
 			case <-deliveryDone:
 				continue
@@ -656,15 +662,12 @@ func (sm *SubagentManager) ContinueTask(ctx context.Context, taskID, guidance st
 		task.Guidance = append(task.Guidance, guidance)
 		task.Status = SubagentStatusRunning
 		task.lastErr = nil
+		task.finalizing = false
 		task.Updated = time.Now().UnixMilli()
 		if task.mu == nil {
 			task.mu = &sync.Mutex{}
 		}
-		task.mu.Lock()
-		task.doneCh = make(chan struct{})
-		task.resultClaimed = false
-		task.resultWaiters = 0
-		task.mu.Unlock()
+		task.startAttempt()
 		taskCtx, cancel := context.WithCancel(context.Background())
 		sm.installAttemptLocked(task, cancel)
 		sm.mu.Unlock()
@@ -730,6 +733,7 @@ func (sm *SubagentManager) claimCompletion(task *SubagentTask, outcome subagentO
 		return feedback, false
 	}
 
+	task.finalizing = true
 	task.Status = outcome.Status
 	task.Summary = outcome.Summary
 	task.Result = outcome.Details
@@ -891,7 +895,7 @@ func (sm *SubagentManager) CleanupTerminalTasks() int {
 	var toEvict []string
 	var toCancel []context.CancelFunc
 	for taskID, task := range sm.tasks {
-		if !isSubagentTerminalStatus(task.Status) {
+		if !isSubagentTerminalStatus(task.Status) || task.finalizing || task.delivering {
 			continue
 		}
 		if now-task.Updated > thresholdMs {

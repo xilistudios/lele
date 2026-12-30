@@ -13,6 +13,10 @@ func TestContinueTask_WaitsForPreviousAttemptResultDelivery(t *testing.T) {
 	sm := NewSubagentManager(provider, "test-model", t.TempDir(), nil, 5)
 	sm.RegisterTool(mockTool{})
 
+	waiting := make(chan struct{})
+	var waitOnce sync.Once
+	sm.continueDeliveryWaitHook = func() { waitOnce.Do(func() { close(waiting) }) }
+
 	callbackEntered := make(chan struct{})
 	callbackRelease := make(chan struct{})
 	releaseCallback := sync.OnceFunc(func() { close(callbackRelease) })
@@ -62,7 +66,6 @@ func TestContinueTask_WaitsForPreviousAttemptResultDelivery(t *testing.T) {
 	if paused.Status != SubagentStatusNeedsContext {
 		t.Fatalf("task status = %q, want %q before the continuation", paused.Status, SubagentStatusNeedsContext)
 	}
-	attemptBefore := sm.currentAttempt(taskID)
 
 	type continuationOutcome struct {
 		message string
@@ -74,24 +77,22 @@ func TestContinueTask_WaitsForPreviousAttemptResultDelivery(t *testing.T) {
 		continuation <- continuationOutcome{message: message, err: err}
 	}()
 
-	installWindow := time.After(200 * time.Millisecond)
-	probe := time.NewTicker(time.Millisecond)
-	defer probe.Stop()
-	blocked := false
-	for !blocked {
-		select {
-		case outcome := <-continuation:
-			t.Fatalf("ContinueTask returned (%q, %v) while the previous attempt was still delivering its result", outcome.message, outcome.err)
-		case <-probe.C:
-			if got := sm.currentAttempt(taskID); got != attemptBefore {
-				t.Fatalf("attempt %d was installed while the previous attempt was still delivering its result", got)
-			}
-			if requests := len(provider.captured()); requests != 1 {
-				t.Fatalf("provider requests = %d while the previous attempt was still delivering its result, want only the first attempt's", requests)
-			}
-		case <-installWindow:
-			blocked = true
-		}
+	select {
+	case <-waiting:
+	case outcome := <-continuation:
+		t.Fatalf("ContinueTask returned (%q, %v) instead of waiting for the previous attempt's result delivery", outcome.message, outcome.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ContinueTask never reached the delivery wait while the previous attempt was delivering its result")
+	}
+
+	if requests := len(provider.captured()); requests != 1 {
+		t.Fatalf("provider requests = %d while the previous attempt was still delivering its result, want only the first attempt's", requests)
+	}
+	mu.Lock()
+	deliveredWhileDelivering := len(delivered)
+	mu.Unlock()
+	if deliveredWhileDelivering != 1 {
+		t.Fatalf("delivered results = %d before the callback was released, want only the first attempt's", deliveredWhileDelivering)
 	}
 
 	releaseCallback()
