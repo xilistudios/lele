@@ -17,6 +17,11 @@ func (sm *SessionManager) touchSession(key string) {
 }
 
 func (sm *SessionManager) saveForEviction(key string) bool {
+	m := sm.tryLockSave(key)
+	if m == nil {
+		return false
+	}
+	defer m.Unlock()
 	prevAccess, hadAccess := sm.accessTimes[key]
 	if err := sm.saveUnlocked(key); err != nil {
 		logger.WarnCF("session", "Session eviction skipped: save failed", map[string]interface{}{
@@ -219,11 +224,13 @@ func (sm *SessionManager) EvictExcludedMessages(key string) int {
 	}
 
 	if evictUpTo <= 0 {
-		session.clearDirtyFlags()
-		session.lastPersistedSeq = len(session.Messages) - 1
 		sm.touchSession(key)
 		return 0
 	}
+
+	hadPending := session.lastPersistedSeq == -1 || session.msgsAppended > 0 || session.modifiedFrom > 0 ||
+		session.excludedRange[1] > session.excludedRange[0] || session.lastMsgDeleted || session.metaDirty
+	prevLastPersistedSeq := session.lastPersistedSeq
 
 	var kept []providers.Message
 	for i := 0; i < evictUpTo; i++ {
@@ -285,11 +292,24 @@ func (sm *SessionManager) EvictExcludedMessages(key string) int {
 		return evictUpTo
 	}
 
+	if hadPending {
+		session.lastPersistedSeq = -1
+		if foldedSummary && metaPersistErr != nil {
+			session.metaDirty = true
+		}
+		sm.touchSession(key)
+		return evictUpTo
+	}
+
 	session.clearDirtyFlags()
 	if foldedSummary && metaPersistErr != nil {
 		session.metaDirty = true
 	}
-	session.lastPersistedSeq = len(session.Messages) - 1
+	if prevLastPersistedSeq >= evictUpTo {
+		session.lastPersistedSeq = prevLastPersistedSeq - evictUpTo
+	} else {
+		session.lastPersistedSeq = -1
+	}
 	sm.touchSession(key)
 	return evictUpTo
 }

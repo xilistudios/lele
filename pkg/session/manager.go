@@ -24,6 +24,9 @@ type SessionManager struct {
 	accessTimes map[string]time.Time
 
 	countsCache storeCountsCache
+
+	saveMuGuard sync.Mutex
+	saveMutexes map[string]*sync.Mutex
 }
 
 func NewSessionManager() *SessionManager {

@@ -368,6 +368,32 @@ func TestEvictExcludedHealsConcurrentMutation(t *testing.T) {
 	}
 }
 
+func TestEvictExcludedPreservesUnpersistedAppend(t *testing.T) {
+	s := newTestStore(t)
+	sm := NewSessionManager()
+	sm.SetSessionRepo(s.Sessions())
+	key := "test:evict-unpersisted-append"
+
+	seedTargetedEvictionSession(t, sm, key)
+	sm.AddFullMessage(key, providers.Message{Role: "user", Content: "unpersisted-marker"})
+
+	sm.EvictExcludedMessages(key)
+	if err := sm.Save(key); err != nil {
+		t.Fatalf("Save after eviction: %v", err)
+	}
+
+	rows, err := s.Sessions().LoadMessagesWithSeq(key)
+	if err != nil {
+		t.Fatalf("LoadMessagesWithSeq: %v", err)
+	}
+	for _, row := range rows {
+		if strings.Contains(row.JSON, "unpersisted-marker") {
+			return
+		}
+	}
+	t.Fatalf("unpersisted append was lost by eviction: %d persisted rows", len(rows))
+}
+
 func TestEvictExcludedConcurrentRacersStayConsistent(t *testing.T) {
 	s := newTestStore(t)
 	sm := NewSessionManager()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"sync"
 
 	"github.com/xilistudios/lele/pkg/logger"
 	"github.com/xilistudios/lele/pkg/providers"
@@ -38,8 +39,33 @@ func (sm *SessionManager) unlocked(fn func()) {
 
 var _ sessionRepo = (*store.SessionRepo)(nil)
 
+func (sm *SessionManager) saveMutexFor(key string) *sync.Mutex {
+	sm.saveMuGuard.Lock()
+	defer sm.saveMuGuard.Unlock()
+	if sm.saveMutexes == nil {
+		sm.saveMutexes = make(map[string]*sync.Mutex)
+	}
+	m, ok := sm.saveMutexes[key]
+	if !ok {
+		m = &sync.Mutex{}
+		sm.saveMutexes[key] = m
+	}
+	return m
+}
+
+func (sm *SessionManager) tryLockSave(key string) *sync.Mutex {
+	m := sm.saveMutexFor(key)
+	if m.TryLock() {
+		return m
+	}
+	return nil
+}
+
 func (sm *SessionManager) Save(key string) error {
 	sm.ensureLoaded()
+	m := sm.saveMutexFor(key)
+	m.Lock()
+	defer m.Unlock()
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	return sm.saveUnlocked(key)
@@ -80,6 +106,9 @@ func (sm *SessionManager) SaveAll() (saved int, failed int) {
 }
 
 func (sm *SessionManager) saveIfResident(key string) (persisted bool, err error) {
+	m := sm.saveMutexFor(key)
+	m.Lock()
+	defer m.Unlock()
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
