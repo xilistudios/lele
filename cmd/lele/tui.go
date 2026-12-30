@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/xilistudios/lele/pkg/agent"
@@ -37,7 +38,30 @@ func shutdownTUI(model tuiCloser, cancel context.CancelFunc, loop turnJoiner) {
 	}
 }
 
+func localSessionFlag(args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return ""
+		}
+		switch {
+		case strings.HasPrefix(arg, "--session="):
+			return strings.TrimPrefix(arg, "--session=")
+		case strings.HasPrefix(arg, "-s="):
+			return strings.TrimPrefix(arg, "-s=")
+		case arg == "-s" || arg == "--session":
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+		}
+	}
+	return ""
+}
+
 var tuiCmd = func(sessionID string) {
+	if sessionID == "" {
+		sessionID = localSessionFlag(os.Args[2:])
+	}
 	logger.SetQuiet(true)
 
 	cfg, err := loadConfig()
