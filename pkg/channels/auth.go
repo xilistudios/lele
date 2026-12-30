@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -187,6 +188,24 @@ func hashToken(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
+func (am *AuthManager) queueCredentialRevocationsLocked(next *ClientStore) {
+	if am.store == nil || next == nil {
+		return
+	}
+	for id, current := range am.store.Clients {
+		if current == nil {
+			continue
+		}
+		updated, ok := next.Clients[id]
+		if !ok || updated == nil {
+			continue
+		}
+		if current.TokenHash != updated.TokenHash || current.RefreshHash != updated.RefreshHash {
+			am.markPendingRevocationLocked(id)
+		}
+	}
+}
+
 func (am *AuthManager) loadStore() error {
 	if am.repo != nil {
 		clients, err := am.repo.ListClients()
@@ -223,6 +242,7 @@ func (am *AuthManager) loadStore() error {
 		}
 
 		store.LastModified = time.Now()
+		am.queueCredentialRevocationsLocked(store)
 		am.store = store
 		return nil
 	}
@@ -246,10 +266,11 @@ func (am *AuthManager) loadStore() error {
 		return err
 	}
 
-	am.store = &store
-	for clientID, client := range am.store.Clients {
+	for clientID, client := range store.Clients {
 		normalizeStoredClient(clientID, client)
 	}
+	am.queueCredentialRevocationsLocked(&store)
+	am.store = &store
 	am.storeModTime = modTime
 	am.removedClients = nil
 	am.cleanupExpired()
@@ -386,7 +407,15 @@ func (am *AuthManager) adoptPersistedClientsLocked() error {
 
 	var persisted ClientStore
 	if err := json.Unmarshal(data, &persisted); err != nil {
-		return fmt.Errorf("parse persisted client store: %w", err)
+		quarantined := am.storePath + ".corrupt-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		if renameErr := os.Rename(am.storePath, quarantined); renameErr != nil {
+			return fmt.Errorf("move aside unparsable client store: %w", renameErr)
+		}
+		logger.ErrorCF("native", "Client store could not be parsed, moved aside", map[string]interface{}{
+			"error":      err.Error(),
+			"quarantine": quarantined,
+		})
+		return nil
 	}
 	if am.store.Clients == nil {
 		am.store.Clients = make(map[string]*ClientInfo)
@@ -850,9 +879,9 @@ func (am *AuthManager) pairWithPINJSONLocked(pin, deviceName string) (*ClientInf
 	delete(am.store.PendingPINs, pin)
 
 	if err := am.saveStoreUnlocked(); err != nil {
-		logger.ErrorCF("native", "Failed to save store after pairing", map[string]interface{}{
-			"error": err.Error(),
-		})
+		delete(am.store.Clients, clientID)
+		am.store.PendingPINs[pin] = pending
+		return nil, "", "", fmt.Errorf("save client store after pairing: %w", err)
 	}
 
 	return client, token, refreshToken, nil
@@ -1211,12 +1240,21 @@ func rotationSupersedes(memory, persisted *ClientInfo) bool {
 	if persisted.Created.After(memory.Created) {
 		return true
 	}
+	if memory.Created.After(persisted.Created) {
+		return false
+	}
 	return persisted.RotatedAt.After(memory.RotatedAt)
 }
 
 func adoptPersistedClient(memory, persisted *ClientInfo) {
 	if seen := memory.effectiveLastSeen(); seen.After(persisted.effectiveLastSeen()) {
 		persisted.touchLastSeen(seen)
+	}
+	for _, key := range memory.SessionKeys {
+		if key == "" || slices.Contains(persisted.SessionKeys, key) {
+			continue
+		}
+		persisted.SessionKeys = append(persisted.SessionKeys, key)
 	}
 }
 
