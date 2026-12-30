@@ -163,6 +163,7 @@ type waiterAcrossContinuation struct {
 	provider  *gatedContinuationProvider
 	callbacks *callbackRecorder
 	results   chan *ToolResult
+	cancel    context.CancelFunc
 }
 
 func newWaiterAcrossContinuation(t *testing.T) *waiterAcrossContinuation {
@@ -174,11 +175,18 @@ func newWaiterAcrossContinuation(t *testing.T) *waiterAcrossContinuation {
 	sm.RegisterTool(mockTool{})
 	sm.SetSessionRecorder(recorder)
 
+	registered := make(chan struct{})
+	var registeredOnce sync.Once
+	sm.waiterRegisteredHook = func() { registeredOnce.Do(func() { close(registered) }) }
+
 	rewait := make(chan struct{})
 	var rewaitOnce sync.Once
 	sm.rewaitCheckpointHook = func() { rewaitOnce.Do(func() { close(rewait) }) }
 
+	ctx, cancel := context.WithCancel(context.Background())
+
 	t.Cleanup(func() {
+		cancel()
 		provider.startFirstAttempt()
 		provider.releaseContinuation()
 		recorder.unblock()
@@ -193,14 +201,16 @@ func newWaiterAcrossContinuation(t *testing.T) *waiterAcrossContinuation {
 
 	results := make(chan *ToolResult, 1)
 	go func() {
-		results <- NewWaitForSubagentTool(sm).Execute(context.Background(), map[string]interface{}{
+		results <- NewWaitForSubagentTool(sm).Execute(ctx, map[string]interface{}{
 			"task_id":         taskID,
 			"timeout_seconds": float64(30),
 		})
 	}()
 
-	if !waitForClaim(5*time.Second, func() bool { return resultWaitersOf(t, sm, taskID) == 1 }) {
-		t.Fatalf("wait_for_subagent never registered a result waiter (got %d)", resultWaitersOf(t, sm, taskID))
+	select {
+	case <-registered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wait_for_subagent never registered a result waiter")
 	}
 
 	provider.startFirstAttempt()
@@ -235,6 +245,7 @@ func newWaiterAcrossContinuation(t *testing.T) *waiterAcrossContinuation {
 		provider:  provider,
 		callbacks: callbacks,
 		results:   results,
+		cancel:    cancel,
 	}
 }
 
@@ -275,34 +286,75 @@ func TestWaitForSubagentTool_ReplacedDoneChannelIsNotCompletion(t *testing.T) {
 func TestWaitForSubagent_WaiterSurvivesContinuation(t *testing.T) {
 	flow := newWaiterAcrossContinuation(t)
 
-	if got := resultWaitersOf(t, flow.sm, flow.taskID); got != 1 {
-		t.Fatalf("resultWaiters = %d after the continuation started, want 1: the active waiter keeps its registration", got)
-	}
 	if flow.sm.ClaimResultForInjection(flow.taskID) {
 		t.Fatal("ClaimResultForInjection = true while the waiter was active across the continuation, want false: the parent would inject a result the waiter also delivers")
 	}
 
 	flow.provider.releaseContinuation()
 
+	var res *ToolResult
 	select {
-	case res := <-flow.results:
-		if res == nil || res.IsError {
-			t.Fatalf("wait result = %+v, want the continuation's result", res)
-		}
-		if !strings.Contains(res.ForLLM, continuationDetails) {
-			t.Fatalf("wait result = %q, want the continuation's result %q", res.ForLLM, continuationDetails)
-		}
+	case res = <-flow.results:
 	case <-time.After(5 * time.Second):
 		t.Fatal("wait_for_subagent never returned after the continuation finished")
 	}
-
-	if got := resultWaitersOf(t, flow.sm, flow.taskID); got != 0 {
-		t.Fatalf("resultWaiters = %d after the wait returned, want 0", got)
+	if res == nil || res.IsError {
+		t.Fatalf("wait result = %+v, want the continuation's result", res)
 	}
+	if !strings.Contains(res.ForLLM, continuationDetails) {
+		t.Fatalf("wait result = %q, want the continuation's result %q", res.ForLLM, continuationDetails)
+	}
+
 	if flow.sm.ClaimResultForInjection(flow.taskID) {
 		t.Fatal("ClaimResultForInjection = true after the waiter delivered the continuation result, want false")
 	}
-	if delivered := flow.callbacks.all(); len(delivered) != 1 {
-		t.Fatalf("result callbacks = %d, want exactly 1: only the continuation delivers to the parent callback", len(delivered))
+	delivered := flow.callbacks.all()
+	if len(delivered) != 1 {
+		t.Fatalf("result callbacks = %d, want exactly 1: the waiter's delivery is the only one the parent receives", len(delivered))
+	}
+	if !strings.Contains(delivered[0].ForLLM, continuationDetails) {
+		t.Fatalf("delivered result = %q, want the continuation's result %q", delivered[0].ForLLM, continuationDetails)
+	}
+}
+
+func TestWaitForSubagent_CancelledWaiterReleasesResultForInjection(t *testing.T) {
+	flow := newWaiterAcrossContinuation(t)
+
+	if flow.sm.ClaimResultForInjection(flow.taskID) {
+		t.Fatal("ClaimResultForInjection = true while the waiter was active across the continuation, want false")
+	}
+
+	flow.cancel()
+
+	var interrupted *ToolResult
+	select {
+	case interrupted = <-flow.results:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wait_for_subagent never returned after its context was cancelled")
+	}
+	if interrupted == nil || !interrupted.IsError {
+		t.Fatalf("wait result = %+v, want an interruption error", interrupted)
+	}
+	if !strings.Contains(interrupted.ForLLM, "interrupted") {
+		t.Fatalf("wait result = %q, want it to report the interruption", interrupted.ForLLM)
+	}
+
+	flow.provider.releaseContinuation()
+
+	task := awaitTaskDone(t, flow.sm, flow.taskID)
+	if task.Status != SubagentStatusCompleted {
+		t.Fatalf("task status = %q, want %q after the continuation completed", task.Status, SubagentStatusCompleted)
+	}
+
+	if !flow.sm.ClaimResultForInjection(flow.taskID) {
+		t.Fatal("ClaimResultForInjection = false after the interrupted waiter released its registration and the continuation completed, want true: the completion must still be injectable by the parent")
+	}
+
+	delivered := flow.callbacks.all()
+	if len(delivered) != 1 {
+		t.Fatalf("result callbacks = %d, want exactly 1: the interrupted waiter must not deliver a result", len(delivered))
+	}
+	if !strings.Contains(delivered[0].ForLLM, continuationDetails) {
+		t.Fatalf("delivered result = %q, want the continuation's result %q", delivered[0].ForLLM, continuationDetails)
 	}
 }

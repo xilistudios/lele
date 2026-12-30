@@ -70,6 +70,7 @@ type SubagentManager struct {
 	tokenUsageReporter         func(sessionKey string, inputTokens, outputTokens int)
 	continueDeliveryWaitHook   func()
 	rewaitCheckpointHook       func()
+	waiterRegisteredHook       func()
 	panicRecoveryHook          func()
 }
 
@@ -825,15 +826,21 @@ func (sm *SubagentManager) ClaimResultForInjection(taskID string) bool {
 func (sm *SubagentManager) AddResultWaiter(taskID string) {
 	sm.mu.RLock()
 	task, ok := sm.tasks[taskID]
+	hook := sm.waiterRegisteredHook
 	sm.mu.RUnlock()
 	if !ok || task == nil {
 		return
 	}
 	if task.mu != nil {
 		task.mu.Lock()
-		defer task.mu.Unlock()
+		task.resultWaiters++
+		task.mu.Unlock()
+	} else {
+		task.resultWaiters++
 	}
-	task.resultWaiters++
+	if hook != nil {
+		hook()
+	}
 }
 
 func (sm *SubagentManager) ReleaseResultWaiter(taskID string) {
