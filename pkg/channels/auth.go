@@ -349,10 +349,14 @@ func (am *AuthManager) saveStoreUnlocked() error {
 		return err
 	}
 
+	tmpInfo, err := os.Stat(tmpPath)
+	if err != nil {
+		return err
+	}
 	if err := os.Rename(tmpPath, am.storePath); err != nil {
 		return err
 	}
-	am.storeModTime = am.diskStoreModTime()
+	am.storeModTime = tmpInfo.ModTime()
 	return nil
 }
 
