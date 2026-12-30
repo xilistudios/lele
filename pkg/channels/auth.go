@@ -351,7 +351,7 @@ func (am *AuthManager) saveStoreUnlocked() error {
 
 	tmpInfo, err := os.Stat(tmpPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("stat client store temp file: %w", err)
 	}
 	if err := os.Rename(tmpPath, am.storePath); err != nil {
 		return err
