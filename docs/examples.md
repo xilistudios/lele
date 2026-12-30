@@ -11,7 +11,7 @@ This page provides concrete configuration snippets for common setups.
       "workspace": "~/.lele/workspace",
       "restrict_to_workspace": true,
       "provider": "openrouter",
-      "model": "openrouter/auto",
+      "model": "openrouter:auto",
       "max_tokens": 8192,
       "max_tool_iterations": 20
     }
@@ -33,7 +33,7 @@ This page provides concrete configuration snippets for common setups.
     "defaults": {
       "workspace": "~/.lele/workspace",
       "provider": "openrouter",
-      "model": "openrouter/auto",
+      "model": "openrouter:auto",
       "max_tokens": 8192,
       "max_tool_iterations": 20
     },
@@ -44,8 +44,8 @@ This page provides concrete configuration snippets for common setups.
         "workspace": "~/.lele/workspace-coder",
         "thinking_level": "low",
         "model": {
-          "primary": "my-openai-compatible/fast",
-          "fallbacks": ["openrouter/auto"]
+          "primary": "my-openai-compatible:fast",
+          "fallbacks": ["openrouter:auto"]
         }
       }
     ]

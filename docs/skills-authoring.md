@@ -1,14 +1,23 @@
 # Skills Authoring
 
-Skills are reusable instruction bundles that Lele can load from builtin locations, the global Lele directory, or the active workspace.
+Skills are reusable instruction bundles that Lele can load from builtin locations, the global Lele directory, project directories in the current working directory, or the active workspace.
 
 ## Where Skills Can Live
 
-Lele loads skills from locations such as:
+Lele loads skills from these roots, in this order — the first root that
+defines a skill name wins and later roots with the same name are shadowed
+(name comparison is case-insensitive):
 
-- workspace skills directory
-- global skills directory under `~/.lele`
-- builtin bundled skills
+1. project agents directory — `.agents/skills` under the process cwd
+2. project lele directory — `.lele/skills` under the process cwd
+3. workspace skills directory — `<workspace>/skills`
+4. global skills directory under `~/.lele` — `~/.lele/skills`
+5. builtin bundled skills
+
+The project roots (1 and 2) are resolved against the **working directory of
+the running process**, not the agent workspace, so they differ between a
+gateway started in a project checkout and one started elsewhere. The order is
+`skillRoots()` in `pkg/skills/loader.go`.
 
 Workspace-local skills normally live in:
 
@@ -36,8 +45,12 @@ e.g. `xilistudios/awesome-lele/skills/memory`). It installs the skill's
 `SKILL.md`; other files in that directory (scripts, references) are not copied.
 
 `lele skills install-builtin` copies the builtin skills bundled in the binary
-into `<workspace>/skills`. Skills that already exist are left untouched; pass
-`--force` to overwrite them. It exits non-zero when a skill cannot be installed
+into `<workspace>/skills`. Unlike `lele skills install` (which writes only
+`SKILL.md`), this copies the **whole skill directory** as shipped in the binary,
+including any bundled scripts or reference files (`copySkillTree` in
+`cmd/lele/skills.go`). Skills that already exist are left untouched; pass
+`--force` to overwrite them (with `--force` the existing directory is removed
+first). It exits non-zero when a skill cannot be installed
 (or when the binary ships no builtin skills).
 
 ## How Skills Reach the Agent Context

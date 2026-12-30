@@ -22,8 +22,16 @@ Lele supports four collaboration strategies:
 | --- | --- | --- |
 | `round_robin` | Each agent speaks in turn, cycling through all participants. Everyone sees all prior turns. | Debate, cross-review, general discussion |
 | `moa` | Proposers generate responses in parallel per layer, then an aggregator synthesizes them. Repeats for N layers. | High-quality responses, multi-perspective synthesis |
-| `moderator` | A coordinator agent dynamically decides who speaks next and when to stop. | Expert panels, open brainstorming |
+| `moderator` | A built-in **deterministic** decider picks the speaker round-robin (`participants[turns % n]`) and stops the group once `max_turns` is reached. | Expert panels, open brainstorming |
 | `pipeline` | Sequential relay: output of agent A feeds into agent B, then C. Each agent is a specialist in the chain. | Chained specialization, multi-stage processing |
+
+> **Note on `moderator`**: the shipped strategy does not ask an LLM to decide
+> who speaks next. `GroupManager` installs `defaultModeratorDecider`
+> (`pkg/group/runner.go`), which returns `participants[turns % n]` and reports
+> `done` when `max_turns` is reached (or there are no participants). A
+> pluggable hook exists (`GroupManager.SetModeratorDecider`), but no
+> LLM-backed decider is wired in production — so a `moderator` group behaves
+> like a round-robin that stops at `max_turns`.
 
 ### How MoA works (layer by layer)
 
@@ -76,7 +84,7 @@ Group profiles are defined in the `groups` block of `~/.lele/config.json`:
 | `participants` | string[] | yes | Agent IDs that must exist in `agents.list` |
 | `strategy` | string | yes | One of: `round_robin`, `moa`, `moderator`, `pipeline` |
 | `rounds` | int | no | Number of layers (MoA) or cycles (round_robin). If omitted along with `max_turns`, defaults to 2 (`DefaultGroupRounds`). The hard ceiling of 50 total turns always applies regardless |
-| `moderator` | string | no | Agent ID to serve as aggregator/moderator. Must be in `participants` |
+| `moderator` | string | no | Agent ID used as the MoA aggregator. Must be in `participants`. The `moderator` strategy does not read this field — it uses a deterministic decider |
 | `max_turns` | int | no | Hard cap on total turns. If 0 and `rounds` is set, derived as `rounds × participants`. In all cases, capped to a hard ceiling of 50 (`MaxGroupTurnsCeiling`) |
 | `max_tokens_per_turn` | int | no | Maximum tokens per individual turn |
 | `total_token_budget` | int | no | Hard cap on cumulative tokens across all turns. 0 = unlimited |
@@ -85,10 +93,18 @@ Group profiles are defined in the `groups` block of `~/.lele/config.json`:
 
 ### Validation rules
 
+Checked when the config document is validated (`GroupProfile.Validate`):
+
+- `id` must not be empty
 - `participants` must not be empty
-- All participant agent IDs must exist in `agents.list`
 - `strategy` must be one of the four valid values
 - If `moderator` is set, it must be in the `participants` list
+
+Participant agent IDs are **not** resolved at config-validation time. That
+check happens when the group starts (`GroupManager.Start` in
+`pkg/group/manager.go`), which fails with
+`group start: participant "<id>" not found` if an ID cannot be resolved — the
+same call re-checks that `moderator` is in `participants`.
 
 ## Using the `/group` Command
 
@@ -121,7 +137,7 @@ Flags:
 | `--agents <id,id,...>` | yes | Comma-separated list of agent IDs |
 | `--strategy <name>` | no | Strategy name (default: `round_robin`) |
 | `--rounds <N>` | no | Number of rounds/layers |
-| `--moderator <id>` | no | Agent ID for aggregator/moderator role |
+| `--moderator <id>` | no | Agent ID for the MoA aggregator role |
 | `--parallel` | no | Run proposers concurrently within a layer |
 
 ### List active groups
@@ -160,7 +176,7 @@ The `group_chat` tool allows an orchestrator agent to delegate a problem to a mu
 | `participants` | string[] | yes | Agent IDs to include |
 | `strategy` | string | no | Strategy name (default: `round_robin`) |
 | `rounds` | int | no | Number of rounds/layers |
-| `moderator` | string | no | Agent ID for aggregator/moderator |
+| `moderator` | string | no | Agent ID for the MoA aggregator role |
 | `parallel` | bool | no | Run proposers concurrently |
 | `max_turns` | int | no | Hard cap on total turns |
 | `max_tokens_per_turn` | int | no | Per-turn token cap |
@@ -258,7 +274,7 @@ Group chat, especially the `moa` strategy, multiplies LLM calls:
 - **MoA**: `N proposers × L layers + L aggregator calls` (e.g. 3 proposers × 2 layers + 2 aggregator calls = 8 LLM calls total)
 - **Round robin**: `N participants × R rounds` calls
 - **Pipeline**: exactly `N participants` calls (one per agent in the chain)
-- **Moderator**: variable, bounded by `max_turns`
+- **Moderator**: one call per turn, up to `max_turns` (the built-in decider speaks one participant per turn and stops at the cap)
 
 ### Recommendations
 
@@ -351,4 +367,3 @@ As turns happen, you see streaming output labeled by speaker and layer. The fina
 - `docs/SKILL_SUBAGENTS.md` — subagent system (spawning, sync/async delegation)
 - `docs/architecture.md` — overall system architecture
 - `docs/config-reference.md` — full configuration reference
-- `docs/moa-group-chat-plan.md` — the original design plan

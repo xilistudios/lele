@@ -14,7 +14,6 @@ Typical files:
 
 - `info-YYYY-MM-DD.log`
 - `errors-YYYY-MM-DD.log`
-- `web.log`
 
 ## Log Behavior
 

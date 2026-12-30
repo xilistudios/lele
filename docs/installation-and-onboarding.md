@@ -118,10 +118,13 @@ make clean
 ## Common Paths
 
 - config: `~/.lele/config.json`
-- logs: `~/.lele/logs`
+- logs: `~/.lele/logs` (written as `info-YYYY-MM-DD.log` / `errors-YYYY-MM-DD.log`)
 - workspace: `~/.lele/workspace`
-- web pid file: `~/.lele/web.pid`
-- web log: `~/.lele/logs/web.log`
+
+> **Legacy paths**: `~/.lele/web.pid` and `~/.lele/logs/web.log` are **not
+> written by current builds** — they belonged to the old standalone web
+> process. The gateway serves the web UI itself and logs to the daily files
+> above, so nothing in the repo creates or reads those two files.
 
 ## Related Docs
 

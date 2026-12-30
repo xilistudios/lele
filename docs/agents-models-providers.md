@@ -154,12 +154,12 @@ conversation, not to the delegated task.
       "workspace": "~/.lele/workspace",
       "restrict_to_workspace": true,
       "provider": "openrouter",
-      "model": "openrouter/auto",
+      "model": "openrouter:auto",
       "model_fallbacks": [
-        "anthropic/claude-sonnet",
-        "openai/gpt-4o-mini"
+        "anthropic:claude-sonnet",
+        "openai:gpt-4o-mini"
       ],
-      "image_model": "openai/gpt-4.1-mini",
+      "image_model": "openai:gpt-4.1-mini",
       "max_tokens": 8192,
       "temperature": 0.7,
       "max_tool_iterations": 20
@@ -202,7 +202,7 @@ Named agents can use either:
     "defaults": {
       "workspace": "~/.lele/workspace",
       "provider": "openrouter",
-      "model": "openrouter/auto",
+      "model": "openrouter:auto",
       "max_tokens": 8192,
       "max_tool_iterations": 20
     },
@@ -212,9 +212,9 @@ Named agents can use either:
         "name": "Coding Agent",
         "workspace": "~/.lele/workspace-coder",
         "model": {
-          "primary": "my-openai-compatible/fast",
+          "primary": "my-openai-compatible:fast",
           "fallbacks": [
-            "openrouter/auto"
+            "openrouter:auto"
           ]
         },
         "skills": [
@@ -226,7 +226,7 @@ Named agents can use either:
             "coder"
           ],
           "model": {
-            "primary": "my-openai-compatible/o4-mini"
+            "primary": "my-openai-compatible:o4-mini"
           }
         },
         "temperature": 0.2
@@ -1161,7 +1161,7 @@ Exposure and gating:
 | xAI Grok | Yes — URL, base64 data URL, or `file_id` | |
 | Qwen-VL (DashScope / vLLM / Ollama) | Yes — whole mp4 as `video_url` | Qwen3-VL understands the audio track; Qwen2.5-VL is frames-only (no audio). Optional `fps`. |
 | MiMo (Xiaomi, OpenAI-compatible endpoint) | Yes — URL or base64 data URL | `video_url` with mp4/webm/avi/mkv/mov, ≤100 MB / ≤1000 s per call. The v2.5 docs state the audio track is not processed; `mimo-v2.6-pro`/`mimo-v2.6-flash` were verified to transcribe speech from the video's audio track. `fps` is accepted but undocumented (treated as ignored). |
-| Moonshot Kimi | No (for lele v1) | Video via Files API `ms://` file ids is **not supported** by lele v1. |
+| Moonshot Kimi | Yes — plain URLs only | Plain-URL `video_url` works (see the `read_video` section of `docs/troubleshooting.md`); video via the Moonshot Files API `ms://` file ids is **not supported** by lele v1. |
 | Gemini direct (`generativelanguage` OpenAI-compat path used by lele) | Unverified | `video_url` support on this path is **unverified**; for Gemini video understanding, configure the model through OpenRouter. Native `inline_data`/File API support is future work. |
 | OpenCode Go (`opencode_go`) | Unverified | The OpenAI-compatible model families share one `chat/completions` endpoint, while several families (GPT, Grok, Claude, Gemini, Muse, and `minimax-m2.7`) reject that protocol with `ModelProtocolUnsupported` (see the Model coverage subsection of **OpenCode Go** above). `video_url` support is **unverified** — treat it like any OpenAI-compatible backend and do not rely on native video. |
 | OpenAI / Anthropic | No | No native video — do not set `video: true`. With `vision: true` they now get `read_video` via frames mode, no video flag needed: keyframes as `image_url` parts plus the audio transcript as text. Audio reaches them only as transcript text, and visual motion/temporal detail is limited to the N keyframes. |
@@ -1243,10 +1243,10 @@ Fallbacks can be defined at the default-agent level and at the named-agent level
 {
   "agents": {
     "defaults": {
-      "model": "openrouter/auto",
+      "model": "openrouter:auto",
       "model_fallbacks": [
-        "openai/gpt-4o-mini",
-        "anthropic/claude-sonnet"
+        "openai:gpt-4o-mini",
+        "anthropic:claude-sonnet"
       ]
     }
   }
@@ -1262,9 +1262,9 @@ Fallbacks can be defined at the default-agent level and at the named-agent level
       {
         "id": "research",
         "model": {
-          "primary": "gemini/gemini-2.5-pro",
+          "primary": "gemini:gemini-2.5-pro",
           "fallbacks": [
-            "openrouter/auto"
+            "openrouter:auto"
           ]
         }
       }
@@ -1291,7 +1291,7 @@ Named agents can also define which target agents they are allowed to spawn and w
             "coder"
           ],
           "model": {
-            "primary": "openai/o4-mini"
+            "primary": "openai:o4-mini"
           }
         }
       }
@@ -1303,7 +1303,7 @@ Named agents can also define which target agents they are allowed to spawn and w
 ## Notes And Recommendations
 
 - keep provider names stable once you start using them in agent configs
-- prefer aliases such as `my-openai-compatible/fast` over copying long raw model IDs everywhere
+- prefer aliases such as `my-openai-compatible:fast` over copying long raw model IDs everywhere
 - use per-agent workspaces only when you want real separation of files, state, or prompts
 - use explicit fallbacks for important agents instead of relying on ad-hoc manual switching
 - set `thinking_level` per agent rather than globally when only some agents do

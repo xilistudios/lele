@@ -133,6 +133,17 @@ Routes a conversation source to a named agent.
 
 Controls ephemeral session behavior and identity-link features.
 
+### Ephemeral sessions
+
+- `ephemeral` (bool) — when `true`, an idle conversation is reset to a fresh
+  one once it has been idle for `ephemeral_threshold` seconds.
+- `ephemeral_threshold` (int) — idle seconds before the reset (default `560`).
+- **Default nuance**: the built-in defaults (`DefaultConfig()`) ship
+  `ephemeral: true`, but `LoadConfig` sets it to `false` whenever a
+  `config.json` exists and omits the key (`SessionEphemeralFileDefault` in
+  `pkg/config/config.go`), and the Web UI's editable document defaults to the
+  same `false`. Set `"ephemeral": true` explicitly to enable it.
+
 ### Crash-durability flags
 
 All three flags are opt-in (default off) and live under `session` in

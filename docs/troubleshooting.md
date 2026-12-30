@@ -167,7 +167,8 @@ Set the flag on the model entry under `providers.<name>.models`:
 
 Providers that accept the `video_url` content part: OpenRouter (Gemini,
 Qwen-VL, Kimi, Grok routes), xAI Grok, Qwen-VL (DashScope/vLLM/Ollama), and
-Moonshot Kimi via plain URLs. OpenAI and Anthropic do **not** accept native
+Moonshot Kimi via plain URLs (Moonshot's own Files API `ms://` file ids are
+not supported in lele v1). OpenAI and Anthropic do **not** accept native
 video — leave `video` unset there and rely on `vision` (frames mode).
 
 ### `frames mode requires ffmpeg and ffprobe on PATH`
@@ -223,10 +224,10 @@ Rebuild if needed:
 make build
 ```
 
-Inspect the web log:
+Inspect the gateway log (the gateway serves the web UI):
 
 ```text
-~/.lele/logs/web.log
+~/.lele/logs/errors-YYYY-MM-DD.log
 ```
 
 ## Gateway Starts But Channel Does Not Respond
@@ -263,7 +264,6 @@ double width, and open an issue with that information.
 
 - `~/.lele/logs/info-YYYY-MM-DD.log`
 - `~/.lele/logs/errors-YYYY-MM-DD.log`
-- `~/.lele/logs/web.log`
 
 ## Related Docs
 

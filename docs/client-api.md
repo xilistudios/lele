@@ -207,7 +207,7 @@ All endpoints below require `Authorization: Bearer <token>` unless stated otherw
 
 ### API Conventions
 
-- URLs follow RESTful resource-oriented patterns with path parameters (e.g., `/api/v1/chat/session/{sessionKey}/model`)
+- URLs follow RESTful resource-oriented patterns with path parameters (e.g., `/api/v1/chat/sessions/{sessionKey}/model`)
 - HTTP methods are specific per route (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`)
 - Responses use proper HTTP status codes (200 OK, 201 Created, 422 Unprocessable Entity for validation)
 - Errors return a structured `APIError` payload:
@@ -329,10 +329,10 @@ The session key must belong to the authenticated client namespace.
 #### Get Session
 
 ```http
-GET /api/v1/chat/session/{sessionKey}
+GET /api/v1/chat/sessions/{sessionKey}
 ```
 
-Returns session metadata (agent_id, model, name, think_level).
+Returns session metadata (session_key, agent_id, model, name, think_level, folder).
 
 #### Delete Session
 
@@ -340,18 +340,12 @@ Returns session metadata (agent_id, model, name, think_level).
 DELETE /api/v1/chat/sessions/{sessionKey}
 ```
 
+Removes the session mapping from the client and clears the conversation history.
+
 #### Clear Session History
 
 ```http
 POST /api/v1/chat/sessions/{sessionKey}/clear
-```
-
-Removes the session mapping and clears history.
-
-#### Clear Session History
-
-```http
-POST /api/v1/chat/{sessionKey}/clear
 ```
 
 Clears the conversation history without deleting the session.
