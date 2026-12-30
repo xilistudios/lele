@@ -180,9 +180,12 @@ func (sm *SessionManager) AddAttachmentMessage(key, content string, attachments 
 	session.publishViewLocked()
 	sm.syncSessionMetaLocked(session)
 	sm.touchSession(key)
-	if err := sm.saveUnlocked(key); err != nil {
-		logger.WarnCF("session", "Failed to persist attachment message",
-			map[string]interface{}{"session_key": key, "error": err.Error()})
+	if m := sm.tryLockSave(key); m != nil {
+		defer m.Unlock()
+		if err := sm.saveUnlocked(key); err != nil {
+			logger.WarnCF("session", "Failed to persist attachment message",
+				map[string]interface{}{"session_key": key, "error": err.Error()})
+		}
 	}
 }
 
@@ -216,9 +219,12 @@ func (sm *SessionManager) mergeAttachmentRowLocked(key string, session *Session,
 	session.publishViewLocked()
 	sm.syncSessionMetaLocked(session)
 	sm.touchSession(key)
-	if err := sm.saveUnlocked(key); err != nil {
-		logger.WarnCF("session", "Failed to persist message attachments",
-			map[string]interface{}{"session_key": key, "error": err.Error()})
+	if m := sm.tryLockSave(key); m != nil {
+		defer m.Unlock()
+		if err := sm.saveUnlocked(key); err != nil {
+			logger.WarnCF("session", "Failed to persist message attachments",
+				map[string]interface{}{"session_key": key, "error": err.Error()})
+		}
 	}
 }
 
@@ -342,7 +348,10 @@ func (sm *SessionManager) maybeFlushStream(key string) {
 	now := time.Now()
 	if now.Sub(session.lastStreamFlush) >= streamFlushInterval {
 		session.lastStreamFlush = now
-		sm.saveIncrementalUnlocked(key)
+		if m := sm.tryLockSave(key); m != nil {
+			defer m.Unlock()
+			_ = sm.saveIncrementalUnlocked(key)
+		}
 	}
 }
 
@@ -354,5 +363,8 @@ func (sm *SessionManager) flushStreamNow(key string) {
 	if ok {
 		session.lastStreamFlush = time.Now()
 	}
-	sm.saveIncrementalUnlocked(key)
+	if m := sm.tryLockSave(key); m != nil {
+		defer m.Unlock()
+		_ = sm.saveIncrementalUnlocked(key)
+	}
 }

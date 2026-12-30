@@ -62,6 +62,7 @@ var tuiCmd = func(sessionID string) {
 		tui.SetUsageRepo(s.Usage())
 	}
 	agentLoop := agent.NewAgentLoopWithStore(cfg, msgBus, s)
+	registerCronTool(agentLoop, cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 

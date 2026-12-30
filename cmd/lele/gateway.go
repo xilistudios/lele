@@ -15,7 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -24,7 +23,6 @@ import (
 	"github.com/xilistudios/lele/pkg/bus"
 	"github.com/xilistudios/lele/pkg/channels"
 	"github.com/xilistudios/lele/pkg/config"
-	"github.com/xilistudios/lele/pkg/cron"
 	"github.com/xilistudios/lele/pkg/devices"
 	"github.com/xilistudios/lele/pkg/durable"
 	"github.com/xilistudios/lele/pkg/heartbeat"
@@ -204,14 +202,7 @@ func gatewayCmd() {
 	approvalManager := channels.NewApprovalManager()
 	agentLoop.SetApprovalManager(approvalManager)
 
-	execTimeout := time.Duration(cfg.Tools.Cron.ExecTimeoutMinutes) * time.Minute
-	cronService := setupCronTool(agentLoop.GetProvidable(), agentLoop, msgBus, cfg.WorkspacePath(), cfg.Agents.Defaults.RestrictToWorkspace, execTimeout, cfg)
-
-	if s := agentLoop.Store(); s != nil {
-		if err := cronService.SetStore(s.Cron()); err != nil {
-			logger.WarnCF("gateway", "Cron store unavailable; keeping the in-memory jobs", map[string]interface{}{"error": err.Error()})
-		}
-	}
+	cronService, _ := registerCronTool(agentLoop, cfg)
 
 	heartbeatService := heartbeat.NewHeartbeatService(
 		cfg.WorkspacePath(),
@@ -794,32 +785,6 @@ func acquireInstanceLock(path string) (*lockfile.Lock, error) {
 
 	return nil, fmt.Errorf("previous gateway instance (lock %s) did not release it within %s: %w",
 		path, instanceLockHandoffTimeout, lastErr)
-}
-
-func setupCronTool(executor tools.JobExecutor, al *agent.AgentLoop, msgBus *bus.MessageBus, workspace string, restrict bool, execTimeout time.Duration, config *config.Config) *cron.CronService {
-	cronStorePath := filepath.Join(workspace, "cron", "jobs.json")
-
-	cronService := cron.NewCronService(cronStorePath, nil)
-
-	cronTool := tools.NewCronTool(cronService, executor, msgBus, workspace, restrict, execTimeout, config)
-	cronTool.SetSessionExistsCallback(func(sessionKey string) bool {
-		sm := al.SessionManager()
-		if sm == nil {
-			return false
-		}
-		return sm.SessionExists(sessionKey)
-	})
-	al.RegisterTool(cronTool)
-
-	cronService.SetOnJob(func(job *cron.CronJob) (string, error) {
-		result := cronTool.ExecuteJob(context.Background(), job)
-		if strings.HasPrefix(result, "Error:") {
-			return result, fmt.Errorf("%s", result)
-		}
-		return result, nil
-	})
-
-	return cronService
 }
 
 func listenGateway(host string, port int, restartChild bool) (net.Listener, error) {
