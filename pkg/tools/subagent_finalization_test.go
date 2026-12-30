@@ -229,6 +229,10 @@ func TestContinueTask_SupersededAttemptPanicDoesNotClobberContinuation(t *testin
 	sm.RegisterTool(mockTool{})
 	sm.SetSessionRecorder(recorder)
 
+	recoveryDone := make(chan struct{})
+	var recoveryOnce sync.Once
+	sm.panicRecoveryHook = func() { recoveryOnce.Do(func() { close(recoveryDone) }) }
+
 	var mu sync.Mutex
 	var reported []string
 	sm.SetSessionStatusCallback(func(_ string, status string) {
@@ -267,16 +271,18 @@ func TestContinueTask_SupersededAttemptPanicDoesNotClobberContinuation(t *testin
 
 	recorder.releaseSave()
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		snap, ok := sm.GetTask(taskID)
-		if !ok {
-			t.Fatalf("task %s disappeared while the continuation ran", taskID)
-		}
-		if snap.Status != SubagentStatusRunning {
-			t.Fatalf("task status = %q after the superseded attempt panicked, want %q: a superseded panic must not clobber the running continuation", snap.Status, SubagentStatusRunning)
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-recoveryDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the superseded attempt never finished recovering from its panic")
+	}
+
+	snap, ok := sm.GetTask(taskID)
+	if !ok {
+		t.Fatalf("task %s disappeared while the continuation ran", taskID)
+	}
+	if snap.Status != SubagentStatusRunning {
+		t.Fatalf("task status = %q after the superseded attempt panicked, want %q: a superseded panic must not clobber the running continuation", snap.Status, SubagentStatusRunning)
 	}
 
 	provider.release()

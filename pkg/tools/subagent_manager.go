@@ -69,6 +69,8 @@ type SubagentManager struct {
 	evictExcludedFromMemory    bool
 	tokenUsageReporter         func(sessionKey string, inputTokens, outputTokens int)
 	continueDeliveryWaitHook   func()
+	rewaitCheckpointHook       func()
+	panicRecoveryHook          func()
 }
 
 type SpawnOptions struct {
@@ -530,6 +532,12 @@ func (sm *SubagentManager) safeGoroutine(task *SubagentTask, fn func()) {
 				}
 				if markFailed {
 					sm.reportTerminalStatus(task)
+				}
+				sm.mu.RLock()
+				hook := sm.panicRecoveryHook
+				sm.mu.RUnlock()
+				if hook != nil {
+					hook()
 				}
 			}
 		}()

@@ -138,6 +138,12 @@ func (t *WaitForSubagentTool) waitForDoneChannel(ctx context.Context, taskID str
 			}
 			if !isSubagentTerminal(current.Status) {
 				doneCh = current.DoneChannel()
+				t.manager.mu.RLock()
+				hook := t.manager.rewaitCheckpointHook
+				t.manager.mu.RUnlock()
+				if hook != nil {
+					hook()
+				}
 				continue
 			}
 			t.manager.ClaimResult(taskID)

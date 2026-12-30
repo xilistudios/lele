@@ -133,7 +133,6 @@ func (task *SubagentTask) startAttempt() {
 	closeDoneChannel(task.doneCh)
 	task.doneCh = make(chan struct{})
 	task.resultClaimed = false
-	task.resultWaiters = 0
 }
 
 type AgentContextInfo struct {

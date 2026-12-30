@@ -175,7 +175,7 @@ func TestSealResult_IgnoresWaiters(t *testing.T) {
 	}
 }
 
-func TestContinueTask_ResetsClaimAndWaiters(t *testing.T) {
+func TestContinueTask_ResetsClaimAndPreservesWaiters(t *testing.T) {
 	provider := &scriptedSubagentProvider{responses: []string{
 		"STATUS: completed\nSUMMARY: Resumed\nDETAILS:\nResumed and finished.",
 	}}
@@ -192,9 +192,14 @@ func TestContinueTask_ResetsClaimAndWaiters(t *testing.T) {
 	if task.ResultClaimed() {
 		t.Error("ResultClaimed() = true after ContinueTask, want false (resumed runs must be injectable)")
 	}
-	if got := resultWaitersOf(t, sm, "subagent-1"); got != 0 {
-		t.Errorf("resultWaiters = %d after ContinueTask, want 0", got)
+	if got := resultWaitersOf(t, sm, "subagent-1"); got != 1 {
+		t.Errorf("resultWaiters = %d after ContinueTask, want 1: the waiter registered before the continuation keeps its registration", got)
 	}
+	if sm.ClaimResultForInjection("subagent-1") {
+		t.Error("ClaimResultForInjection = true while the registered waiter is still active, want false")
+	}
+
+	sm.ReleaseResultWaiter("subagent-1")
 
 	waitForSubagentDone(t, task)
 }
