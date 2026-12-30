@@ -511,7 +511,7 @@ func TestGatewayClientRetriesOnceAfter401(t *testing.T) {
 		t.Fatalf("seeding the token cache: %v", err)
 	}
 
-	retryArrived := make(chan struct{})
+	retryArrived := make(chan struct{}, 1)
 	g.respondWith(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "Bearer "+staleToken {
 			writeGatewayFakeError(w, http.StatusUnauthorized, "invalid token", "unauthorized")
