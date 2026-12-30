@@ -188,7 +188,7 @@ func hashToken(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (am *AuthManager) queueCredentialRevocationsLocked(next *ClientStore) {
+func (am *AuthManager) queueCredentialRevocationsLocked(next *ClientStore, revokeMissing bool) {
 	if am.store == nil || next == nil {
 		return
 	}
@@ -198,6 +198,9 @@ func (am *AuthManager) queueCredentialRevocationsLocked(next *ClientStore) {
 		}
 		updated, ok := next.Clients[id]
 		if !ok || updated == nil {
+			if revokeMissing {
+				am.markPendingRevocationLocked(id)
+			}
 			continue
 		}
 		if current.TokenHash != updated.TokenHash || current.RefreshHash != updated.RefreshHash {
@@ -242,7 +245,7 @@ func (am *AuthManager) loadStore() error {
 		}
 
 		store.LastModified = time.Now()
-		am.queueCredentialRevocationsLocked(store)
+		am.queueCredentialRevocationsLocked(store, false)
 		am.store = store
 		return nil
 	}
@@ -269,7 +272,7 @@ func (am *AuthManager) loadStore() error {
 	for clientID, client := range store.Clients {
 		normalizeStoredClient(clientID, client)
 	}
-	am.queueCredentialRevocationsLocked(&store)
+	am.queueCredentialRevocationsLocked(&store, true)
 	am.store = &store
 	am.storeModTime = modTime
 	am.removedClients = nil

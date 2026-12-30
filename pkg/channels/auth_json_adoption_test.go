@@ -9,51 +9,192 @@ import (
 	"time"
 )
 
-func TestRotationSupersedes_CreationOrderDecidesAdoption(t *testing.T) {
-	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+func stagedClient(clientID, token, refresh string, created, rotatedAt time.Time) *ClientInfo {
+	return &ClientInfo{
+		ClientID:    clientID,
+		TokenHash:   hashToken(token),
+		RefreshHash: hashToken(refresh),
+		DeviceName:  "Staged Device",
+		Created:     created,
+		Expires:     time.Now().AddDate(10, 0, 0),
+		LastSeen:    created,
+		SessionKeys: []string{clientID},
+		RotatedAt:   rotatedAt,
+	}
+}
+
+func stagePersistedClient(t *testing.T, dir string, client *ClientInfo) {
+	t.Helper()
+
+	path := filepath.Join(dir, "native_clients.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the persisted store: %v", err)
+	}
+	var store ClientStore
+	if err := json.Unmarshal(raw, &store); err != nil {
+		t.Fatalf("parsing the persisted store: %v", err)
+	}
+	if store.Clients == nil {
+		store.Clients = make(map[string]*ClientInfo)
+	}
+	store.Clients[client.ClientID] = client
+
+	encoded, err := json.MarshalIndent(&store, "", "  ")
+	if err != nil {
+		t.Fatalf("encoding the staged store: %v", err)
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatalf("staging the persisted client %s: %v", client.ClientID, err)
+	}
+}
+
+func TestStoreAdoption_PrecedenceThroughPublicAuth(t *testing.T) {
+	t.Setenv("LELE_CONFIG_DIR", t.TempDir())
+	cfg := defaultTestCfg()
 
 	tests := []struct {
-		name      string
-		memory    *ClientInfo
-		persisted *ClientInfo
-		want      bool
+		name          string
+		arrange       func(t *testing.T, dir string, gateway *AuthManager) (gatewayToken, persistedToken string)
+		persistedWins bool
 	}{
 		{
-			name:      "newer persisted registration wins over a later in-memory rotation",
-			memory:    &ClientInfo{Created: base, RotatedAt: base.Add(time.Hour)},
-			persisted: &ClientInfo{Created: base.Add(time.Minute)},
-			want:      true,
+			name: "newer persisted registration wins over a later in-memory rotation",
+			arrange: func(t *testing.T, dir string, gateway *AuthManager) (string, string) {
+				if err := gateway.RegisterDesktopClient("desktop-early", "desktop-early-refresh"); err != nil {
+					t.Fatalf("gateway RegisterDesktopClient: %v", err)
+				}
+				_, rotated, _, err := gateway.RefreshToken("desktop-early-refresh")
+				if err != nil {
+					t.Fatalf("gateway RefreshToken: %v", err)
+				}
+
+				peer := openJSONBackendAuth(t, cfg, dir)
+				if err := peer.RegisterDesktopClient("desktop-late", "desktop-late-refresh"); err != nil {
+					t.Fatalf("peer RegisterDesktopClient: %v", err)
+				}
+				return rotated, "desktop-late"
+			},
+			persistedWins: true,
 		},
 		{
-			name:      "older persisted registration loses even with a later rotation",
-			memory:    &ClientInfo{Created: base.Add(time.Minute)},
-			persisted: &ClientInfo{Created: base, RotatedAt: base.Add(2 * time.Hour)},
-			want:      false,
+			name: "older persisted registration loses even with a later rotation",
+			arrange: func(t *testing.T, dir string, gateway *AuthManager) (string, string) {
+				if err := gateway.RegisterDesktopClient("desktop-held", "desktop-held-refresh"); err != nil {
+					t.Fatalf("gateway RegisterDesktopClient: %v", err)
+				}
+				held, ok := gateway.GetClient(DesktopClientID)
+				if !ok {
+					t.Fatal("precondition: the desktop client must be in memory")
+				}
+
+				persistedCreated := held.Created.Add(-time.Hour)
+				stagePersistedClient(t, dir, stagedClient(DesktopClientID, "desktop-persisted",
+					"desktop-persisted-refresh", persistedCreated, persistedCreated.Add(30*time.Minute)))
+				return "desktop-held", "desktop-persisted"
+			},
+			persistedWins: false,
 		},
 		{
-			name:      "same registration rotated later on disk wins",
-			memory:    &ClientInfo{Created: base, RotatedAt: base.Add(time.Minute)},
-			persisted: &ClientInfo{Created: base, RotatedAt: base.Add(time.Hour)},
-			want:      true,
+			name: "same registration rotated later on disk wins",
+			arrange: func(t *testing.T, dir string, gateway *AuthManager) (string, string) {
+				if err := gateway.RegisterDesktopClient("desktop-original", "desktop-original-refresh"); err != nil {
+					t.Fatalf("gateway RegisterDesktopClient: %v", err)
+				}
+
+				peer := openJSONBackendAuth(t, cfg, dir)
+				_, rotated, _, err := peer.RefreshToken("desktop-original-refresh")
+				if err != nil {
+					t.Fatalf("peer RefreshToken: %v", err)
+				}
+				return "desktop-original", rotated
+			},
+			persistedWins: true,
 		},
 		{
-			name:      "same registration with an older persisted rotation loses",
-			memory:    &ClientInfo{Created: base, RotatedAt: base.Add(time.Hour)},
-			persisted: &ClientInfo{Created: base, RotatedAt: base.Add(time.Minute)},
-			want:      false,
+			name: "same registration with an older persisted rotation loses",
+			arrange: func(t *testing.T, dir string, gateway *AuthManager) (string, string) {
+				if err := gateway.RegisterDesktopClient("desktop-held", "desktop-held-refresh"); err != nil {
+					t.Fatalf("gateway RegisterDesktopClient: %v", err)
+				}
+				_, rotated, _, err := gateway.RefreshToken("desktop-held-refresh")
+				if err != nil {
+					t.Fatalf("gateway RefreshToken: %v", err)
+				}
+				held, ok := gateway.GetClient(DesktopClientID)
+				if !ok {
+					t.Fatal("precondition: the desktop client must be in memory")
+				}
+				if held.RotatedAt.IsZero() {
+					t.Fatal("precondition: the refresh must leave a rotation in memory")
+				}
+
+				stagePersistedClient(t, dir, stagedClient(DesktopClientID, "desktop-persisted",
+					"desktop-persisted-refresh", held.Created, held.RotatedAt.Add(-time.Minute)))
+				return rotated, "desktop-persisted"
+			},
+			persistedWins: false,
 		},
 		{
-			name:      "same registration with no persisted rotation loses",
-			memory:    &ClientInfo{Created: base},
-			persisted: &ClientInfo{Created: base},
-			want:      false,
+			name: "same registration with no persisted rotation loses",
+			arrange: func(t *testing.T, dir string, gateway *AuthManager) (string, string) {
+				if err := gateway.RegisterDesktopClient("desktop-held", "desktop-held-refresh"); err != nil {
+					t.Fatalf("gateway RegisterDesktopClient: %v", err)
+				}
+				_, rotated, _, err := gateway.RefreshToken("desktop-held-refresh")
+				if err != nil {
+					t.Fatalf("gateway RefreshToken: %v", err)
+				}
+				held, ok := gateway.GetClient(DesktopClientID)
+				if !ok {
+					t.Fatal("precondition: the desktop client must be in memory")
+				}
+				if held.RotatedAt.IsZero() {
+					t.Fatal("precondition: the refresh must leave a rotation in memory")
+				}
+
+				stagePersistedClient(t, dir, stagedClient(DesktopClientID, "desktop-persisted",
+					"desktop-persisted-refresh", held.Created, time.Time{}))
+				return rotated, "desktop-persisted"
+			},
+			persistedWins: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := rotationSupersedes(tt.memory, tt.persisted); got != tt.want {
-				t.Errorf("rotationSupersedes = %v, want %v", got, tt.want)
+			dir := t.TempDir()
+			gateway := openJSONBackendAuth(t, cfg, dir)
+			gatewayToken, persistedToken := tt.arrange(t, dir, gateway)
+
+			if _, ok := gateway.ValidateToken(gatewayToken); !ok {
+				t.Fatal("precondition: the gateway must serve the credential it holds in memory")
+			}
+
+			if _, err := gateway.GeneratePIN("adoption-probe"); err != nil {
+				t.Fatalf("GeneratePIN: %v", err)
+			}
+
+			_, gatewayAccepted := gateway.ValidateToken(gatewayToken)
+			_, persistedAccepted := gateway.ValidateToken(persistedToken)
+
+			if tt.persistedWins {
+				if !persistedAccepted {
+					t.Errorf("the persisted credential does not authenticate after the save: the gateway " +
+						"kept the credential it held over the one the store supersedes")
+				}
+				if gatewayAccepted {
+					t.Errorf("the superseded in-memory credential still authenticates after the save")
+				}
+				return
+			}
+			if !gatewayAccepted {
+				t.Errorf("the in-memory credential stopped authenticating after the save: the gateway " +
+					"adopted the persisted record it must prefer its own over")
+			}
+			if persistedAccepted {
+				t.Errorf("the persisted credential authenticates after the save: the gateway replaced " +
+					"its own credential with the stale persisted record")
 			}
 		})
 	}
@@ -170,81 +311,47 @@ func TestRegisterLocalCLIClient_SurvivesStoreAdoptionAfterRotation(t *testing.T)
 }
 
 func TestPairWithPIN_JSONQueuesRevocationOfCLITokenRotatedOnDisk(t *testing.T) {
-	t.Setenv("LELE_CONFIG_DIR", t.TempDir())
-	cfg := defaultTestCfg()
-	dir := t.TempDir()
+	f := newLiveAuthChannel(t)
 
-	channel := newLoopLifecycleChannel(t)
-	gateway := openJSONBackendAuth(t, cfg, dir)
-	channel.auth = gateway
-
-	tokenA, err := gateway.RegisterLocalCLIClient()
+	tokenA, err := f.gateway.RegisterLocalCLIClient()
 	if err != nil {
 		t.Fatalf("gateway RegisterLocalCLIClient: %v", err)
 	}
-	infoA, ok := gateway.GetClient(LocalCLIClientID)
-	if !ok {
-		t.Fatal("the registered local CLI client is missing from the gateway")
-	}
+	conn := dialNativeWS(t, f.wsURL, LocalCLIClientID, tokenA)
 
-	conn := newWSClient("conn-cli", nil, infoA, "native:sess-cli")
-	if !channel.addWSClient(conn) {
-		t.Fatal("test fixture: the channel refused the CLI connection")
-	}
-
-	pending, err := gateway.GeneratePIN("cli-phone")
+	pending, err := f.gateway.GeneratePIN("cli-phone")
 	if err != nil {
 		t.Fatalf("GeneratePIN: %v", err)
 	}
 
-	cli := openJSONBackendAuth(t, cfg, dir)
+	cli := openJSONBackendAuth(t, f.cfg, f.dir)
 	tokenB, err := cli.RegisterLocalCLIClient()
 	if err != nil {
 		t.Fatalf("cli RegisterLocalCLIClient: %v", err)
 	}
 
-	if clientTokenHash(t, gateway, LocalCLIClientID) != hashToken(tokenA) {
+	if clientTokenHash(t, f.gateway, LocalCLIClientID) != hashToken(tokenA) {
 		t.Fatal("precondition: the gateway must still hold the rotated-out credential, otherwise " +
 			"this test does not exercise the stale-snapshot path")
 	}
 
-	if _, _, _, err := gateway.PairWithPIN(pending.PIN, "cli-phone"); err != nil {
+	if _, _, _, err := f.gateway.PairWithPIN(pending.PIN, "cli-phone"); err != nil {
 		t.Fatalf("PairWithPIN: %v", err)
 	}
-	if clientTokenHash(t, gateway, LocalCLIClientID) != hashToken(tokenB) {
+	if clientTokenHash(t, f.gateway, LocalCLIClientID) != hashToken(tokenB) {
 		t.Fatal("precondition: the pairing reloads the store, so the gateway must hold the " +
 			"credential the peer persisted")
 	}
 
-	revoked, err := gateway.reconcileClientsWithStore()
-	if err != nil {
-		t.Fatalf("reconcileClientsWithStore: %v", err)
-	}
-	if !containsClientID(revoked, LocalCLIClientID) {
-		t.Errorf("reconcile reported %v, want it to include %s: the reload that pairing performs "+
-			"consumed the CLI rotation without queueing a revocation, so the connection "+
-			"authenticated with the rotated-out token stays up", revoked, LocalCLIClientID)
-	}
+	f.start(t, 20*time.Millisecond)
 
-	channel.dropClientsForAuth(revoked)
+	assertWSCloses(t, conn, 5*time.Second)
 
-	channel.mu.RLock()
-	_, stillConnected := channel.wsClients[conn.ID]
-	channel.mu.RUnlock()
-	if stillConnected {
-		t.Error("the connection authenticated with the rotated-out CLI credential survived the reconcile")
+	if _, ok := f.gateway.ValidateToken(tokenB); !ok {
+		t.Error("the CLI credential the peer persisted does not authenticate on the gateway")
 	}
-	if !conn.doneClosed() {
-		t.Error("the rotated client's WebSocket was unregistered without closing done: " +
-			"its write loop would linger")
-	}
-
-	settled, err := gateway.reconcileClientsWithStore()
-	if err != nil {
-		t.Fatalf("second reconcileClientsWithStore: %v", err)
-	}
-	if len(settled) != 0 {
-		t.Errorf("reconcile reported %v again, want nothing", settled)
+	if _, ok := f.gateway.ValidateToken(tokenA); ok {
+		t.Error("the rotated-out CLI token still authenticates on the gateway")
 	}
 }
 
