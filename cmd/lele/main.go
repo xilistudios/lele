@@ -134,12 +134,9 @@ var sessionValueFlags = map[string]bool{
 }
 
 func parseSessionFlag(args []string) (sessionID string, remaining []string) {
-	if !sessionFlagAllowed(args) {
-		return "", args
-	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "--" {
+		if arg == "--" || (!strings.HasPrefix(arg, "-") || arg == "-") {
 			return "", args
 		}
 		if strings.HasPrefix(arg, "--session=") {
@@ -159,22 +156,6 @@ func parseSessionFlag(args []string) (sessionID string, remaining []string) {
 		}
 	}
 	return "", args
-}
-
-func sessionFlagAllowed(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return false
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			return arg == "agent" || arg == "tui"
-		}
-		if arg == "-s" || arg == "--session" {
-			i++
-		}
-	}
-	return true
 }
 
 func dropArgs(args []string, at, width int) []string {

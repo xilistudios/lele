@@ -203,18 +203,20 @@ func TestAgentControlQualifierScopeForSessionTargets(t *testing.T) {
 
 func TestMainForwardsTheSessionQualifierToControlSubcommands(t *testing.T) {
 	cases := []struct {
-		argv     []string
-		wantName string
+		argv             []string
+		wantName         string
+		wantAgentSession string
+		wantLocalFlag    bool
 	}{
-		{argv: []string{"lele", "agent", "stop", "-s", "project-a", "subagent-1"}, wantName: "stop"},
-		{argv: []string{"lele", "-s", "project-a", "agent", "stop", "subagent-1"}, wantName: "stop"},
-		{argv: []string{"lele", "agent", "feedback", "--session", "project-a", "subagent-1", "keep going"}, wantName: "feedback"},
+		{argv: []string{"lele", "agent", "stop", "-s", "project-a", "subagent-1"}, wantName: "stop", wantAgentSession: "", wantLocalFlag: true},
+		{argv: []string{"lele", "-s", "project-a", "agent", "stop", "subagent-1"}, wantName: "stop", wantAgentSession: "project-a"},
+		{argv: []string{"lele", "agent", "feedback", "--session", "project-a", "subagent-1", "keep going"}, wantName: "feedback", wantAgentSession: "", wantLocalFlag: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.argv[1:], " "), func(t *testing.T) {
 			capture := captureDispatch(t, tc.argv)
-			assertCapturedSessions(t, "agentCmd", capture.agentSessions, []string{"project-a"})
+			assertCapturedSessions(t, "agentCmd", capture.agentSessions, []string{tc.wantAgentSession})
 
 			name, rest, ok := agentSubcommand(os.Args[2:])
 			if !ok {
@@ -223,11 +225,65 @@ func TestMainForwardsTheSessionQualifierToControlSubcommands(t *testing.T) {
 			if name != tc.wantName {
 				t.Fatalf("control subcommand = %q, want %q", name, tc.wantName)
 			}
+			carriesFlag := false
 			for _, arg := range rest {
 				if arg == "-s" || arg == "--session" || strings.HasPrefix(arg, "-s=") || strings.HasPrefix(arg, "--session=") {
-					t.Errorf("control arguments %v still carry the session flag; the qualifier travels as the agent session id", rest)
+					carriesFlag = true
 				}
 			}
+			if carriesFlag != tc.wantLocalFlag {
+				t.Errorf("control arguments %v carry session flag = %v, want %v", rest, carriesFlag, tc.wantLocalFlag)
+			}
+		})
+	}
+}
+
+func runDispatchedControlCommand(t *testing.T, owned map[string][]string, argv ...string) (int, string, string, *fakeGateway) {
+	t.Helper()
+
+	leleDir := newGatewayTestDir(t)
+	g := newFakeGateway(t)
+	g.respondWith(controlGatewayResponder(owned))
+	writeGatewayConfigForDir(t, leleDir, g.server.URL)
+
+	sessionID, remaining := parseSessionFlag(argv)
+	if len(remaining) == 0 || remaining[0] != "agent" {
+		t.Fatalf("parseSessionFlag(%v) left %v, want the agent subcommand first", argv, remaining)
+	}
+
+	var out, errOut bytes.Buffer
+	code := runAgentCommand(sessionID, remaining[1:], &out, &errOut)
+	return code, out.String(), errOut.String(), g
+}
+
+func TestDispatchedControlQualifierScopeForSessionTargets(t *testing.T) {
+	for _, name := range subagentControlNames {
+		t.Run(name+" with local qualifier rejects a session target", func(t *testing.T) {
+			rest := sessionControlArgv(name, "cli:default")[1:]
+			argv := append([]string{"agent", name, "-s", "native:a"}, rest...)
+			code, _, stderr, g := runDispatchedControlCommand(t, nil, argv...)
+			if code == 0 {
+				t.Fatalf("lele agent %s -s native:a cli:default exited 0, want the qualifier rejection", name)
+			}
+			if !strings.Contains(stderr, "only qualifies a subagent task id") {
+				t.Errorf("stderr = %q, want the qualifier rejection", stderr)
+			}
+			if reqs := g.recorded(); len(reqs) != 0 {
+				t.Errorf("gateway requests = %+v, want none", reqs)
+			}
+		})
+
+		t.Run(name+" with local qualifier resolves a subagent target", func(t *testing.T) {
+			argv := subagentControlArgv(name, "subagent-1")
+			argv = append([]string{"agent", name, "-s", "native:a"}, argv[1:]...)
+			code, stdout, stderr, g := runDispatchedControlCommand(t, map[string][]string{"native:a": {"subagent-1"}}, argv...)
+			if code != 0 {
+				t.Fatalf("lele agent %s -s native:a subagent-1 exited %d: %s", name, code, stderr)
+			}
+			if !strings.Contains(stdout, "subagent-1") {
+				t.Errorf("stdout = %q, want the resolved task id", stdout)
+			}
+			assertSingleControlPost(t, g, "/api/v1/chat/sessions/native:a/subagents/subagent-1/"+name)
 		})
 	}
 }

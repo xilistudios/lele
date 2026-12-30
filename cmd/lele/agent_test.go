@@ -319,10 +319,11 @@ func TestAgentSessionFlagReachesAgentCmd(t *testing.T) {
 		name string
 		argv []string
 	}{
-		{name: "short flag with a separate value", argv: []string{"agent", "-s", "project-a", "-m", "hi"}},
-		{name: "short flag with equals", argv: []string{"agent", "-s=project-a", "-m", "hi"}},
-		{name: "long flag with equals", argv: []string{"agent", "--session=project-a", "-m", "hi"}},
-		{name: "long flag with a separate value", argv: []string{"agent", "--session", "project-a", "-m", "hi"}},
+		{name: "global flag before the subcommand", argv: []string{"-s", "project-a", "agent", "-m", "hi"}},
+		{name: "short flag after the subcommand", argv: []string{"agent", "-s", "project-a", "-m", "hi"}},
+		{name: "short flag with equals after the subcommand", argv: []string{"agent", "-s=project-a", "-m", "hi"}},
+		{name: "long flag with equals after the subcommand", argv: []string{"agent", "--session=project-a", "-m", "hi"}},
+		{name: "long flag with a separate value after the subcommand", argv: []string{"agent", "--session", "project-a", "-m", "hi"}},
 	}
 
 	for _, tt := range tests {

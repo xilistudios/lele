@@ -45,16 +45,16 @@ func TestParseSessionFlag(t *testing.T) {
 			wantRemaining: []string{},
 		},
 		{
-			name:          "session flag after subcommand",
+			name:          "session flag after subcommand stays for the subcommand",
 			args:          []string{"tui", "-s", "abc-123"},
-			wantSessionID: "abc-123",
-			wantRemaining: []string{"tui"},
+			wantSessionID: "",
+			wantRemaining: []string{"tui", "-s", "abc-123"},
 		},
 		{
-			name:          "session flag equals after subcommand",
+			name:          "session flag equals after subcommand stays for the subcommand",
 			args:          []string{"tui", "--session=abc-123"},
-			wantSessionID: "abc-123",
-			wantRemaining: []string{"tui"},
+			wantSessionID: "",
+			wantRemaining: []string{"tui", "--session=abc-123"},
 		},
 		{
 			name:          "session flag before subcommand",
@@ -278,15 +278,15 @@ func TestMainDispatchesSessionToCommandHandlers(t *testing.T) {
 			wantAgentSessionKey: "project-a",
 		},
 		{
-			name:                "session flag after the subcommand reaches the agent",
+			name:                "session flag after the subcommand is parsed by the agent",
 			argv:                []string{"lele", "agent", "-s", "project-a", "-m", "hi"},
-			wantAgentSessions:   []string{"project-a"},
+			wantAgentSessions:   []string{""},
 			wantAgentSessionKey: "project-a",
 		},
 		{
-			name:                "long session flag after the subcommand reaches the agent",
+			name:                "long session flag after the subcommand is parsed by the agent",
 			argv:                []string{"lele", "agent", "--session", "project-a", "-m", "hi"},
-			wantAgentSessions:   []string{"project-a"},
+			wantAgentSessions:   []string{""},
 			wantAgentSessionKey: "project-a",
 		},
 		{
@@ -296,9 +296,9 @@ func TestMainDispatchesSessionToCommandHandlers(t *testing.T) {
 			wantAgentSessionKey: defaultCLISession,
 		},
 		{
-			name:            "tui subcommand receives the session flag",
+			name:            "tui subcommand leaves the session flag for tuiCmd",
 			argv:            []string{"lele", "tui", "-s", "project-a"},
-			wantTuiSessions: []string{"project-a"},
+			wantTuiSessions: []string{""},
 		},
 		{
 			name:            "lone session flag starts the tui",
