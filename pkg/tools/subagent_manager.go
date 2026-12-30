@@ -124,8 +124,19 @@ func (sm *SubagentManager) signalAttemptDone(task *SubagentTask, attempt uint64)
 	if sm.attemptSupersededLocked(task.ID, attempt) {
 		return
 	}
+	sm.releaseDeliveryLocked(task)
 	task.finalizing = false
 	task.SignalDone()
+}
+
+func (sm *SubagentManager) releaseDeliveryLocked(task *SubagentTask) {
+	if !task.delivering {
+		return
+	}
+	deliveryDone := task.deliveryDone
+	task.delivering = false
+	task.deliveryDone = nil
+	closeDoneChannel(deliveryDone)
 }
 
 func (sm *SubagentManager) releaseAttempt(taskID string, attempt uint64) {
@@ -489,28 +500,37 @@ func (sm *SubagentManager) safeGoroutine(task *SubagentTask, fn func()) {
 			if r := recover(); r != nil {
 				stack := debug.Stack()
 				log.Printf("subagent %s: panic in goroutine: %v\n%s", task.ID, r, stack)
+				summary := fmt.Sprintf("Subagent panic: %v", r)
+				result := fmt.Sprintf("Subagent panic: %v\n%s", r, stack)
 				locked := false
-				for attempt := 0; attempt < 3; attempt++ {
+				for try := 0; try < 3; try++ {
 					if sm.mu.TryLock() {
 						locked = true
 						break
 					}
 					time.Sleep(500 * time.Millisecond)
 				}
+				markFailed := true
 				if locked {
-					task.Status = SubagentStatusFailed
-					task.Summary = fmt.Sprintf("Subagent panic: %v", r)
-					task.Result = fmt.Sprintf("Subagent panic: %v\n%s", r, stack)
-					task.Updated = time.Now().UnixMilli()
+					if sm.attemptSupersededLocked(task.ID, attempt) {
+						markFailed = false
+					} else {
+						task.Status = SubagentStatusFailed
+						task.Summary = summary
+						task.Result = result
+						task.Updated = time.Now().UnixMilli()
+					}
 					sm.mu.Unlock()
 				} else {
 					log.Printf("subagent %s: WARNING — could not acquire sm.mu during recover; writing task state unsafely", task.ID)
 					task.Status = SubagentStatusFailed
-					task.Summary = fmt.Sprintf("Subagent panic: %v", r)
-					task.Result = fmt.Sprintf("Subagent panic: %v\n%s", r, stack)
+					task.Summary = summary
+					task.Result = result
 					task.Updated = time.Now().UnixMilli()
 				}
-				sm.reportTerminalStatus(task)
+				if markFailed {
+					sm.reportTerminalStatus(task)
+				}
 			}
 		}()
 		fn()
