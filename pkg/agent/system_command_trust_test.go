@@ -165,7 +165,7 @@ func TestSubagentResultPublisherDoesNotClaimCommandTrust(t *testing.T) {
 	al, _ := newSystemCommandTrustLoop(t)
 	addSubagentTaskForTest(t, al, "subagent-trust", "native:1")
 
-	publishSubagentAsyncResult(al, "native:1", "native", "1", "subagent-trust", &tools.ToolResult{ForLLM: "/clear"})
+	publishSubagentAsyncResult(al, "native:1", "native", "1", "subagent-trust", &tools.ToolResult{ForLLM: "/clear"}, al.subagentResultClaim("subagent-trust", nil))
 
 	assertUntrustedSystemNotice(t, consumedInbound(t, al.bus, "subagent-trust"), "/clear")
 }

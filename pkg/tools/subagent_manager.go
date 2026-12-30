@@ -16,9 +16,15 @@ import (
 	"github.com/xilistudios/lele/pkg/providers"
 )
 
+type attemptCancel struct {
+	cancel  context.CancelFunc
+	attempt uint64
+}
+
 type SubagentManager struct {
 	tasks                      map[string]*SubagentTask
-	cancels                    map[string]context.CancelFunc
+	cancels                    map[string]attemptCancel
+	attempts                   map[string]uint64
 	mu                         sync.RWMutex
 	provider                   providers.LLMProvider
 	defaultModel               string
@@ -62,6 +68,10 @@ type SubagentManager struct {
 	compactionModel            string
 	evictExcludedFromMemory    bool
 	tokenUsageReporter         func(sessionKey string, inputTokens, outputTokens int)
+	continueDeliveryWaitHook   func()
+	rewaitCheckpointHook       func()
+	waiterRegisteredHook       func()
+	panicRecoveryHook          func()
 }
 
 type SpawnOptions struct {
@@ -73,7 +83,8 @@ type SpawnOptions struct {
 func NewSubagentManager(provider providers.LLMProvider, defaultModel, workspace string, bus *bus.MessageBus, maxIterations int) *SubagentManager {
 	return &SubagentManager{
 		tasks:           make(map[string]*SubagentTask),
-		cancels:         make(map[string]context.CancelFunc),
+		cancels:         make(map[string]attemptCancel),
+		attempts:        make(map[string]uint64),
 		provider:        provider,
 		defaultModel:    defaultModel,
 		bus:             bus,
@@ -82,6 +93,66 @@ func NewSubagentManager(provider providers.LLMProvider, defaultModel, workspace 
 		maxIterations:   maxIterations,
 		nextID:          1,
 		retentionPeriod: 5 * time.Minute,
+	}
+}
+
+func (sm *SubagentManager) installAttemptLocked(task *SubagentTask, cancel context.CancelFunc) {
+	sm.attempts[task.ID]++
+	sm.cancels[task.ID] = attemptCancel{cancel: cancel, attempt: sm.attempts[task.ID]}
+}
+
+func (sm *SubagentManager) currentAttempt(taskID string) uint64 {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return sm.attempts[taskID]
+}
+
+func (sm *SubagentManager) attemptSupersededLocked(taskID string, attempt uint64) bool {
+	return sm.attempts[taskID] != attempt
+}
+
+func (sm *SubagentManager) cancelAttempt(taskID string, attempt uint64) {
+	sm.mu.Lock()
+	entry, ok := sm.cancels[taskID]
+	sm.mu.Unlock()
+	if !ok || entry.attempt != attempt || entry.cancel == nil {
+		return
+	}
+	entry.cancel()
+}
+
+func (sm *SubagentManager) signalAttemptDone(task *SubagentTask, attempt uint64) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if sm.attemptSupersededLocked(task.ID, attempt) {
+		return
+	}
+	sm.releaseDeliveryLocked(task)
+	task.finalizing = false
+	task.SignalDone()
+}
+
+func (sm *SubagentManager) releaseDeliveryLocked(task *SubagentTask) {
+	if !task.delivering {
+		return
+	}
+	deliveryDone := task.deliveryDone
+	task.delivering = false
+	task.deliveryDone = nil
+	closeDoneChannel(deliveryDone)
+}
+
+func (sm *SubagentManager) releaseAttempt(taskID string, attempt uint64) {
+	sm.mu.Lock()
+	entry, ok := sm.cancels[taskID]
+	if !ok || entry.attempt != attempt {
+		sm.mu.Unlock()
+		return
+	}
+	delete(sm.cancels, taskID)
+	sm.mu.Unlock()
+	if entry.cancel != nil {
+		entry.cancel()
 	}
 }
 
@@ -426,33 +497,49 @@ func BuildOriginSessionKey(channel, chatID string) string {
 
 func (sm *SubagentManager) safeGoroutine(task *SubagentTask, fn func()) {
 	go func() {
-		defer task.SignalDone()
+		attempt := sm.currentAttempt(task.ID)
+		defer sm.signalAttemptDone(task, attempt)
 		defer func() {
 			if r := recover(); r != nil {
 				stack := debug.Stack()
 				log.Printf("subagent %s: panic in goroutine: %v\n%s", task.ID, r, stack)
+				summary := fmt.Sprintf("Subagent panic: %v", r)
+				result := fmt.Sprintf("Subagent panic: %v\n%s", r, stack)
 				locked := false
-				for attempt := 0; attempt < 3; attempt++ {
+				for try := 0; try < 3; try++ {
 					if sm.mu.TryLock() {
 						locked = true
 						break
 					}
 					time.Sleep(500 * time.Millisecond)
 				}
+				markFailed := true
 				if locked {
-					task.Status = SubagentStatusFailed
-					task.Summary = fmt.Sprintf("Subagent panic: %v", r)
-					task.Result = fmt.Sprintf("Subagent panic: %v\n%s", r, stack)
-					task.Updated = time.Now().UnixMilli()
+					if sm.attemptSupersededLocked(task.ID, attempt) {
+						markFailed = false
+					} else {
+						task.Status = SubagentStatusFailed
+						task.Summary = summary
+						task.Result = result
+						task.Updated = time.Now().UnixMilli()
+					}
 					sm.mu.Unlock()
 				} else {
 					log.Printf("subagent %s: WARNING — could not acquire sm.mu during recover; writing task state unsafely", task.ID)
 					task.Status = SubagentStatusFailed
-					task.Summary = fmt.Sprintf("Subagent panic: %v", r)
-					task.Result = fmt.Sprintf("Subagent panic: %v\n%s", r, stack)
+					task.Summary = summary
+					task.Result = result
 					task.Updated = time.Now().UnixMilli()
 				}
-				sm.reportTerminalStatus(task)
+				if markFailed {
+					sm.reportTerminalStatus(task)
+				}
+				sm.mu.RLock()
+				hook := sm.panicRecoveryHook
+				sm.mu.RUnlock()
+				if hook != nil {
+					hook()
+				}
 			}
 		}()
 		fn()
@@ -510,7 +597,7 @@ func (sm *SubagentManager) SpawnWithOptions(ctx context.Context, task, label, ag
 	sm.tasks[taskID] = subagentTask
 
 	taskCtx, cancel := context.WithCancel(context.Background())
-	sm.cancels[taskID] = cancel
+	sm.installAttemptLocked(subagentTask, cancel)
 
 	if initialStatus == SubagentStatusPending {
 		sm.safeGoroutine(subagentTask, func() {
@@ -574,39 +661,120 @@ func (sm *SubagentManager) ContinueTask(ctx context.Context, taskID, guidance st
 	}
 
 	sm.CleanupTerminalTasks()
+	for {
+		sm.mu.Lock()
+		task, ok := sm.tasks[taskID]
+		if !ok {
+			sm.mu.Unlock()
+			return "", fmt.Errorf("subagent task not found: %s", taskID)
+		}
+		if task.Status != SubagentStatusNeedsContext {
+			status := task.Status
+			sm.mu.Unlock()
+			return "", fmt.Errorf("subagent task %s is not waiting for context (status: %s)", taskID, status)
+		}
+		if task.delivering {
+			deliveryDone := task.deliveryDone
+			hook := sm.continueDeliveryWaitHook
+			sm.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			select {
+			case <-deliveryDone:
+				continue
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+
+		task.Guidance = append(task.Guidance, guidance)
+		task.Status = SubagentStatusRunning
+		task.lastErr = nil
+		task.finalizing = false
+		task.Updated = time.Now().UnixMilli()
+		if task.mu == nil {
+			task.mu = &sync.Mutex{}
+		}
+		task.startAttempt()
+		taskCtx, cancel := context.WithCancel(context.Background())
+		sm.installAttemptLocked(task, cancel)
+		sm.mu.Unlock()
+
+		sm.safeGoroutine(task, func() {
+			sm.runTask(taskCtx, task, callback)
+		})
+
+		return fmt.Sprintf("Continuing subagent task %s with new guidance.", taskID), nil
+	}
+}
+
+func (sm *SubagentManager) QueueFeedback(taskID, content string) (string, error) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "", fmt.Errorf("feedback is required")
+	}
+
 	sm.mu.Lock()
+	defer sm.mu.Unlock()
 	task, ok := sm.tasks[taskID]
 	if !ok {
-		sm.mu.Unlock()
 		return "", fmt.Errorf("subagent task not found: %s", taskID)
 	}
-	if task.Status != SubagentStatusNeedsContext {
-		status := task.Status
-		sm.mu.Unlock()
-		return "", fmt.Errorf("subagent task %s is not waiting for context (status: %s)", taskID, status)
+
+	switch task.Status {
+	case SubagentStatusRunning:
+		task.pendingFeedback = append(task.pendingFeedback, content)
+		return "queued", nil
+	case SubagentStatusPending:
+		task.Guidance = append(task.Guidance, content)
+		return "queued", nil
+	default:
+		return "", fmt.Errorf("subagent task %s is not active (status: %s)", taskID, task.Status)
+	}
+}
+
+func (sm *SubagentManager) drainFeedback(taskID string) []string {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	task, ok := sm.tasks[taskID]
+	if !ok {
+		return nil
+	}
+	return takeFeedbackLocked(task)
+}
+
+func takeFeedbackLocked(task *SubagentTask) []string {
+	if len(task.pendingFeedback) == 0 {
+		return nil
+	}
+	feedback := task.pendingFeedback
+	task.pendingFeedback = nil
+	task.Guidance = append(task.Guidance, feedback...)
+	return feedback
+}
+
+func (sm *SubagentManager) claimCompletion(task *SubagentTask, outcome subagentOutcome, loopResult *ToolLoopResult) ([]string, bool) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	if feedback := takeFeedbackLocked(task); len(feedback) > 0 {
+		return feedback, false
 	}
 
-	task.Guidance = append(task.Guidance, guidance)
-	task.Status = SubagentStatusRunning
+	task.finalizing = true
+	task.Status = outcome.Status
+	task.Summary = outcome.Summary
+	task.Result = outcome.Details
+	task.ContextRequest = outcome.ContextRequest
+	task.Iterations = loopResult.Iterations
+	task.FinalAnswerTruncated = loopResult.FinalAnswerTruncated
 	task.lastErr = nil
 	task.Updated = time.Now().UnixMilli()
-	if task.mu == nil {
-		task.mu = &sync.Mutex{}
+	if progress := extractProgress(loopResult.Content); progress != "" {
+		task.Progress = progress
 	}
-	task.mu.Lock()
-	task.doneCh = make(chan struct{})
-	task.resultClaimed = false
-	task.resultWaiters = 0
-	task.mu.Unlock()
-	taskCtx, cancel := context.WithCancel(context.Background())
-	sm.cancels[taskID] = cancel
-	sm.mu.Unlock()
-
-	sm.safeGoroutine(task, func() {
-		sm.runTask(taskCtx, task, callback)
-	})
-
-	return fmt.Sprintf("Continuing subagent task %s with new guidance.", taskID), nil
+	return nil, true
 }
 
 func (sm *SubagentManager) GetTask(taskID string) (*SubagentTask, bool) {
@@ -658,15 +826,21 @@ func (sm *SubagentManager) ClaimResultForInjection(taskID string) bool {
 func (sm *SubagentManager) AddResultWaiter(taskID string) {
 	sm.mu.RLock()
 	task, ok := sm.tasks[taskID]
+	hook := sm.waiterRegisteredHook
 	sm.mu.RUnlock()
 	if !ok || task == nil {
 		return
 	}
 	if task.mu != nil {
 		task.mu.Lock()
-		defer task.mu.Unlock()
+		task.resultWaiters++
+		task.mu.Unlock()
+	} else {
+		task.resultWaiters++
 	}
-	task.resultWaiters++
+	if hook != nil {
+		hook()
+	}
 }
 
 func (sm *SubagentManager) ReleaseResultWaiter(taskID string) {
@@ -756,15 +930,18 @@ func (sm *SubagentManager) CleanupTerminalTasks() int {
 	var toEvict []string
 	var toCancel []context.CancelFunc
 	for taskID, task := range sm.tasks {
-		if !isSubagentTerminalStatus(task.Status) {
+		if !isSubagentTerminalStatus(task.Status) || task.finalizing || task.delivering {
 			continue
 		}
 		if now-task.Updated > thresholdMs {
 			toEvict = append(toEvict, task.OriginSessionKey+":"+taskID)
 			delete(sm.tasks, taskID)
-			if cancel, ok := sm.cancels[taskID]; ok && cancel != nil {
+			delete(sm.attempts, taskID)
+			if entry, ok := sm.cancels[taskID]; ok {
 				delete(sm.cancels, taskID)
-				toCancel = append(toCancel, cancel)
+				if entry.cancel != nil {
+					toCancel = append(toCancel, entry.cancel)
+				}
 			}
 			removed++
 		}
@@ -802,7 +979,7 @@ func (sm *SubagentManager) ListTasks() []*SubagentTask {
 func (sm *SubagentManager) StopTask(taskID string) bool {
 	sm.mu.Lock()
 	task, taskExists := sm.tasks[taskID]
-	cancel, ok := sm.cancels[taskID]
+	entry, ok := sm.cancels[taskID]
 	canStop := taskExists && task != nil && (task.Status == SubagentStatusRunning || task.Status == SubagentStatusNeedsContext || task.Status == SubagentStatusPending)
 	if ok {
 		delete(sm.cancels, taskID)
@@ -816,8 +993,8 @@ func (sm *SubagentManager) StopTask(taskID string) bool {
 		task.SignalDone()
 	}
 	sm.mu.Unlock()
-	if ok && cancel != nil {
-		cancel()
+	if ok && entry.cancel != nil {
+		entry.cancel()
 	}
 	if canStop {
 		sm.reportTerminalStatus(task)
@@ -832,9 +1009,9 @@ func (sm *SubagentManager) StopAll() int {
 	cancelled := make([]*SubagentTask, 0, len(sm.cancels))
 	handled := make(map[string]struct{}, len(sm.cancels))
 	pendingCancels := make([]context.CancelFunc, 0, len(sm.cancels))
-	for taskID, cancel := range sm.cancels {
-		if cancel != nil {
-			pendingCancels = append(pendingCancels, cancel)
+	for taskID, entry := range sm.cancels {
+		if entry.cancel != nil {
+			pendingCancels = append(pendingCancels, entry.cancel)
 			stoppedCount++
 		}
 		handled[taskID] = struct{}{}
@@ -917,6 +1094,6 @@ func (sm *SubagentManager) AddTaskForTest(task *SubagentTask, cancel context.Can
 	task.InitDoneChannel()
 	sm.tasks[task.ID] = task
 	if cancel != nil {
-		sm.cancels[task.ID] = cancel
+		sm.installAttemptLocked(task, cancel)
 	}
 }

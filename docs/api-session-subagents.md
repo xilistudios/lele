@@ -148,6 +148,27 @@ existed, from the durable spawn-time pin (`SubagentAgentPin`, a single KV lookup
 status was never persisted reads `unknown` in the ledger; this endpoint keeps its own historical `completed`
 fallback for those rows, so the two surfaces can disagree about a task that was interrupted.
 
+## Related Control Endpoints
+
+The read-only listing above is paired with the operator control endpoints (`pkg/channels/rest_agent_control.go`),
+documented in `docs/client-api.md` under "Agent Control":
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/api/v1/chat/active` | Active sessions (`processing` or with live subagent tasks) and their active tasks |
+| `POST` | `/api/v1/chat/sessions/{key}/stop` | Stop the session tree (`session`) or only the current turn (`turn`) |
+| `POST` | `/api/v1/chat/sessions/{key}/feedback` | Steer a running session (`injected`) or queue a message for an idle one (`queued`) |
+| `POST` | `/api/v1/chat/sessions/{key}/ask` | Read-only Q&A over the `btw` side channel |
+| `POST` | `/api/v1/chat/sessions/{key}/subagents/{taskID}/stop` | Cancel one subagent task |
+| `POST` | `/api/v1/chat/sessions/{key}/subagents/{taskID}/feedback` | Queue feedback for a running/pending task (`queued`) or resume a `needs_context` one (`continued`) |
+
+For the subagent routes, `{key}` must be the task's **parent session key**; a task id
+belonging to another session answers `404 subagent_not_found` without revealing its
+existence. Subagent feedback is delivered before the first provider request, between
+iterations and at the final-answer boundary — feedback accepted before the task
+completes always reaches the subagent, and drained feedback is retained in the task
+guidance for automatic retries. Terminal tasks are rejected with `409 subagent_not_active`.
+
 ## Backend Implementation
 
 ### Route Registration (native.go)

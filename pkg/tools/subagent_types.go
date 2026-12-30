@@ -32,6 +32,7 @@ type SubagentTask struct {
 	Result               string
 	ContextRequest       string
 	Guidance             []string
+	pendingFeedback      []string
 	Created              int64
 	Updated              int64
 	Iterations           int
@@ -45,6 +46,9 @@ type SubagentTask struct {
 	resultWaiters        int
 	lastErr              error
 	mu                   *sync.Mutex
+	delivering           bool
+	deliveryDone         chan struct{}
+	finalizing           bool
 }
 
 func (task *SubagentTask) DoneChannel() <-chan struct{} {
@@ -61,11 +65,23 @@ func (task *SubagentTask) Snapshot() *SubagentTask {
 		cp.Guidance = make([]string, len(task.Guidance))
 		copy(cp.Guidance, task.Guidance)
 	}
+	if task.pendingFeedback != nil {
+		cp.pendingFeedback = make([]string, len(task.pendingFeedback))
+		copy(cp.pendingFeedback, task.pendingFeedback)
+	}
 	if task.Dependencies != nil {
 		cp.Dependencies = make([]string, len(task.Dependencies))
 		copy(cp.Dependencies, task.Dependencies)
 	}
 	return &cp
+}
+
+func (task *SubagentTask) attemptSnapshot() SubagentTask {
+	if task.mu != nil {
+		task.mu.Lock()
+		defer task.mu.Unlock()
+	}
+	return *task
 }
 
 func (task *SubagentTask) IsPending() bool {
@@ -92,18 +108,31 @@ func (task *SubagentTask) InitDoneChannel() {
 	}
 }
 
+func closeDoneChannel(ch chan struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
 func (task *SubagentTask) SignalDone() {
 	if task.mu != nil {
 		task.mu.Lock()
 		defer task.mu.Unlock()
 	}
-	if task.doneCh != nil {
-		select {
-		case <-task.doneCh:
-		default:
-			close(task.doneCh)
-		}
-	}
+	closeDoneChannel(task.doneCh)
+}
+
+func (task *SubagentTask) startAttempt() {
+	task.mu.Lock()
+	defer task.mu.Unlock()
+	closeDoneChannel(task.doneCh)
+	task.doneCh = make(chan struct{})
+	task.resultClaimed = false
 }
 
 type AgentContextInfo struct {

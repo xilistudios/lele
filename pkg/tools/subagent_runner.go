@@ -163,26 +163,34 @@ func retryPendingLocked(task *SubagentTask) bool {
 		isTransientFailure(task.lastErr)
 }
 
-func (sm *SubagentManager) runTask(ctx context.Context, task *SubagentTask, callback AsyncCallback) {
+func (sm *SubagentManager) deliverResult(ctx context.Context, task *SubagentTask, callback AsyncCallback, result *ToolResult) {
+	completed := false
 	defer func() {
-		sm.mu.Lock()
-		if c, ok := sm.cancels[task.ID]; ok {
-			delete(sm.cancels, task.ID)
-			sm.mu.Unlock()
-			c()
-		} else {
-			sm.mu.Unlock()
+		if !completed {
+			return
 		}
+		sm.mu.Lock()
+		sm.releaseDeliveryLocked(task)
+		sm.mu.Unlock()
 	}()
+	callback(ctx, result)
+	completed = true
+}
+
+func (sm *SubagentManager) runTask(ctx context.Context, task *SubagentTask, callback AsyncCallback) {
+	attempt := sm.currentAttempt(task.ID)
+	defer sm.releaseAttempt(task.ID, attempt)
 
 	for {
-		sm.runTaskImpl(ctx, task, callback)
+		sm.runTaskImpl(ctx, task, callback, attempt)
 
 		sm.mu.Lock()
-		if task.Status != SubagentStatusFailed || task.MaxRetries <= 0 ||
-			task.RetryCount >= task.MaxRetries || !isTransientFailure(task.lastErr) {
+		superseded := sm.attemptSupersededLocked(task.ID, attempt)
+		if superseded || !retryPendingLocked(task) {
 			sm.mu.Unlock()
-			sm.reportTerminalStatus(task)
+			if !superseded {
+				sm.reportTerminalStatus(task)
+			}
 			return
 		}
 
@@ -223,11 +231,11 @@ func (sm *SubagentManager) runTask(ctx context.Context, task *SubagentTask, call
 	}
 }
 
-func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, callback AsyncCallback) {
+func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, callback AsyncCallback, attempt uint64) {
 	startTime := time.Now()
 
 	sm.mu.Lock()
-	previousTask := *task
+	previousTask := task.attemptSnapshot()
 	task.Status = SubagentStatusRunning
 	task.lastErr = nil
 	task.Updated = time.Now().UnixMilli()
@@ -291,8 +299,8 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 			task.Result = msg
 			task.Updated = time.Now().UnixMilli()
 			var cancel context.CancelFunc
-			if c, ok := sm.cancels[task.ID]; ok {
-				cancel = c
+			if entry, ok := sm.cancels[task.ID]; ok && entry.attempt == attempt {
+				cancel = entry.cancel
 				delete(sm.cancels, task.ID)
 			}
 			sm.mu.Unlock()
@@ -370,12 +378,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 
 	if registerCancel != nil {
 		cleanup := registerCancel(sessionKey, func() {
-			sm.mu.Lock()
-			cancelFn, ok := sm.cancels[task.ID]
-			sm.mu.Unlock()
-			if ok && cancelFn != nil {
-				cancelFn()
-			}
+			sm.cancelAttempt(task.ID, attempt)
 		})
 		defer cleanup()
 	}
@@ -392,7 +395,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		}
 	}
 
-	loopResult, err := RunToolLoop(ctx, ToolLoopConfig{
+	loopConfig := ToolLoopConfig{
 		Provider:                   agentProvider,
 		Model:                      agentModel,
 		Tools:                      tools,
@@ -415,7 +418,23 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 		SessionCompactor:        sessionCompactor,
 		EvictExcludedFromMemory: evictExcluded,
 		OnTokenUsage:            billTokens,
-	}, messages, task.OriginChannel, task.OriginChatID)
+		DrainFeedback:           func() []string { return sm.drainFeedback(task.ID) },
+	}
+
+	var loopResult *ToolLoopResult
+	var err error
+	for {
+		loopResult, err = RunToolLoop(ctx, loopConfig, messages, task.OriginChannel, task.OriginChatID)
+		if err != nil {
+			break
+		}
+		feedback, done := sm.claimCompletion(task, parseSubagentOutcome(loopResult.Content), loopResult)
+		if done {
+			break
+		}
+		messages = appendFeedbackNotices(loopConfig, loopResult.Messages, feedback)
+		loopConfig.SkipInitialUserRecord = true
+	}
 
 	duration := time.Since(startTime)
 
@@ -433,19 +452,27 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 	var result *ToolResult
 	defer func() {
 		retryPending := retryPendingLocked(task)
+		superseded := sm.attemptSupersededLocked(task.ID, attempt)
 		var cancel context.CancelFunc
-		if !retryPending {
-			if c, ok := sm.cancels[task.ID]; ok {
-				cancel = c
+		if !retryPending && !superseded {
+			if entry, ok := sm.cancels[task.ID]; ok && entry.attempt == attempt {
+				cancel = entry.cancel
 				delete(sm.cancels, task.ID)
 			}
+		}
+		deliver := callback != nil && result != nil && !retryPending && !superseded
+		var deliveryDone chan struct{}
+		if deliver {
+			deliveryDone = make(chan struct{})
+			task.delivering = true
+			task.deliveryDone = deliveryDone
 		}
 		sm.mu.Unlock()
 		if cancel != nil {
 			cancel()
 		}
-		if callback != nil && result != nil && !retryPending {
-			callback(ctx, result)
+		if deliver {
+			sm.deliverResult(ctx, task, callback, result)
 		}
 	}()
 
@@ -509,20 +536,6 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 			Metadata: map[string]string{"task_id": task.ID, "subagent_session_key": sessionKey},
 		}
 	} else {
-		outcome := parseSubagentOutcome(loopResult.Content)
-		task.Status = outcome.Status
-		task.Summary = outcome.Summary
-		task.Result = outcome.Details
-		task.ContextRequest = outcome.ContextRequest
-		task.Iterations = loopResult.Iterations
-		task.FinalAnswerTruncated = loopResult.FinalAnswerTruncated
-		task.lastErr = nil
-		task.Updated = time.Now().UnixMilli()
-
-		if progress := extractProgress(loopResult.Content); progress != "" {
-			task.Progress = progress
-		}
-
 		logger.InfoCF("subagent", "Subagent task finished",
 			map[string]interface{}{
 				"task_id":     task.ID,
@@ -530,7 +543,7 @@ func (sm *SubagentManager) runTaskImpl(ctx context.Context, task *SubagentTask, 
 				"agent_id":    task.AgentID,
 				"model":       agentModel,
 				"status":      task.Status,
-				"iterations":  loopResult.Iterations,
+				"iterations":  task.Iterations,
 				"duration":    duration.String(),
 				"duration_ms": duration.Milliseconds(),
 				"summary":     task.Summary,

@@ -17,7 +17,6 @@ import (
 	"github.com/xilistudios/lele/pkg/routing"
 	"github.com/xilistudios/lele/pkg/session"
 	"github.com/xilistudios/lele/pkg/skills"
-	"github.com/xilistudios/lele/pkg/tools"
 )
 
 type agentProvidableImpl struct {
@@ -58,6 +57,38 @@ func (ap *agentProvidableImpl) HintSessionAgent(sessionKey, agentID string) {
 			ap.SetSessionModel(resolvedKey, model)
 		}
 	}
+}
+
+func (ap *agentProvidableImpl) PinSessionAgent(sessionKey, agentID string) {
+	if agentID == "" {
+		return
+	}
+	resolvedKey := ap.al.ResolveSessionKey(sessionKey)
+	if pinned, pinnedOk := ap.al.sessionAgentOverride(resolvedKey); pinnedOk && pinned == agentID {
+		return
+	}
+	currentAgentID := ap.GetSessionAgent(sessionKey)
+	preservedModel := ap.sessionModelForAgent(resolvedKey, currentAgentID)
+	migrationSource := currentAgentID
+	if migrationSource == agentID {
+		migrationSource = ""
+	}
+	ap.assignSessionAgent(resolvedKey, migrationSource, agentID)
+	if preservedModel != "" {
+		ap.SetSessionModel(resolvedKey, preservedModel)
+	}
+}
+
+func (ap *agentProvidableImpl) sessionModelForAgent(resolvedKey, agentID string) string {
+	if model, ok := ap.al.sessionModels.Load(resolvedKey); ok {
+		if selected, isString := model.(string); isString && selected != "" {
+			return selected
+		}
+	}
+	if agent, ok := ap.al.registry.GetAgent(agentID); ok && agent != nil && agent.Sessions != nil {
+		return agent.Sessions.GetModel(resolvedKey)
+	}
+	return ""
 }
 
 func (ap *agentProvidableImpl) assignSessionAgent(resolvedKey, currentAgentID, agentID string) {
@@ -652,73 +683,27 @@ func (ap *agentProvidableImpl) GetSubagents() string {
 }
 
 func (ap *agentProvidableImpl) GetSessionSubagents(sessionKey string) []channels.SubagentTaskInfo {
-	resolvedKey := ap.al.ResolveSessionKey(sessionKey)
-	var result []channels.SubagentTaskInfo
+	return ap.al.subagentTasksBySessionKey()[ap.al.ResolveSessionKey(sessionKey)]
+}
 
-	seen := make(map[string]bool)
+func (ap *agentProvidableImpl) SendSessionFeedback(sessionKey, content string) (string, error) {
+	return ap.al.SendFeedback(sessionKey, content)
+}
 
-	for _, manager := range ap.al.toolCoordinator.GetSubagents() {
-		for _, task := range manager.ListTasks() {
-			resolvedOrigin := ap.al.ResolveSessionKey(task.OriginSessionKey)
-			if resolvedOrigin != resolvedKey {
-				continue
-			}
-			seen[task.ID] = true
-			result = append(result, channels.SubagentTaskInfo{
-				TaskID:     task.ID,
-				SessionKey: resolvedKey + ":" + task.ID,
-				Label:      task.Label,
-				AgentID:    task.AgentID,
-				Status:     task.Status,
-				Summary:    task.Summary,
-				Created:    task.Created,
-				Updated:    task.Updated,
-				Iterations: task.Iterations,
-			})
-		}
-	}
+func (ap *agentProvidableImpl) SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error) {
+	return ap.al.SendSubagentFeedback(ctx, sessionKey, taskID, content)
+}
 
-	for _, agentID := range ap.al.registry.ListAgentIDs() {
-		agent, ok := ap.al.registry.GetAgent(agentID)
-		if !ok || agent == nil || agent.Sessions == nil {
-			continue
-		}
-		for _, past := range agent.Sessions.FindSubagentSessions(resolvedKey) {
-			if seen[past.TaskID] {
-				continue
-			}
-			seen[past.TaskID] = true
+func (ap *agentProvidableImpl) StopSubagentTask(sessionKey, taskID string) bool {
+	return ap.al.StopSubagentTask(sessionKey, taskID)
+}
 
-			summary := past.Summary
+func (ap *agentProvidableImpl) ActiveSessions() []channels.ActiveSessionInfo {
+	return ap.al.ActiveSessions()
+}
 
-			status := past.Status
-			if status == "" {
-				status = tools.SubagentStatusCompleted
-			}
-
-			executor := past.AgentID
-			if executor == "" {
-				executor = ap.al.subagentSessionPin(past.Key)
-			}
-			if executor == "" {
-				executor = agentID
-			}
-
-			result = append(result, channels.SubagentTaskInfo{
-				TaskID:     past.TaskID,
-				SessionKey: past.Key,
-				Label:      past.Name,
-				AgentID:    executor,
-				Status:     status,
-				Summary:    summary,
-				Created:    past.Created.UnixMilli(),
-				Updated:    past.Updated.UnixMilli(),
-				Iterations: past.Iterations,
-			})
-		}
-	}
-
-	return result
+func (ap *agentProvidableImpl) AskAboutSession(ctx context.Context, sessionKey, question string) (string, error) {
+	return ap.al.AskAboutSession(ctx, sessionKey, question)
 }
 
 func (ap *agentProvidableImpl) ClearSession(sessionKey string) string {

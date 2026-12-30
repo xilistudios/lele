@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -124,7 +123,7 @@ func TestCleanupTerminalTasks_ReapsCancels(t *testing.T) {
 
 	sm.mu.Lock()
 	sm.tasks[task.ID] = task
-	sm.cancels[task.ID] = cancel
+	sm.cancels[task.ID] = attemptCancel{cancel: cancel, attempt: 1}
 	sm.mu.Unlock()
 
 	removed := sm.CleanupTerminalTasks()
@@ -173,16 +172,16 @@ func TestCleanupTerminalTasks_DoesNotTouchActiveCancels(t *testing.T) {
 	}
 	fresh.InitDoneChannel()
 
-	cancels := map[string]context.CancelFunc{
-		"subagent-1": func() {},
-		"subagent-2": func() {},
+	cancels := map[string]attemptCancel{
+		"subagent-1": {cancel: func() {}, attempt: 1},
+		"subagent-2": {cancel: func() {}, attempt: 1},
 	}
 
 	sm.mu.Lock()
 	sm.tasks[running.ID] = running
 	sm.tasks[fresh.ID] = fresh
-	for id, c := range cancels {
-		sm.cancels[id] = c
+	for id, entry := range cancels {
+		sm.cancels[id] = entry
 	}
 	sm.mu.Unlock()
 

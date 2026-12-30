@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"github.com/xilistudios/lele/pkg/security"
 	"github.com/xilistudios/lele/pkg/session"
 	"github.com/xilistudios/lele/pkg/skills"
+	"github.com/xilistudios/lele/pkg/tools"
 )
 
 type nativeTestAgentLoop struct {
@@ -60,6 +62,14 @@ type nativeTestAgentLoop struct {
 
 	hintedAgents []hintCall
 	hintMu       sync.Mutex
+
+	sessionFeedback  []sessionFeedbackCall
+	subagentFeedback []subagentFeedbackCall
+	feedbackMu       sync.Mutex
+
+	sessionAsk []sessionAskCall
+	askAnswer  string
+	askMu      sync.Mutex
 }
 
 type hintCall struct {
@@ -103,6 +113,10 @@ func (m *nativeTestAgentLoop) HintSessionAgent(sessionKey, agentID string) {
 	if m.GetSessionAgent(sessionKey) == agentID {
 		return
 	}
+	m.sessionAgents[sessionKey] = agentID
+}
+
+func (m *nativeTestAgentLoop) PinSessionAgent(sessionKey, agentID string) {
 	m.sessionAgents[sessionKey] = agentID
 }
 
@@ -351,6 +365,158 @@ func (m *nativeTestAgentLoop) GetSessionSubagents(sessionKey string) []SubagentT
 		return result
 	}
 	return nil
+}
+
+type sessionFeedbackCall struct {
+	sessionKey string
+	content    string
+}
+
+type subagentFeedbackCall struct {
+	sessionKey string
+	taskID     string
+	content    string
+}
+
+func (m *nativeTestAgentLoop) SendSessionFeedback(sessionKey, content string) (string, error) {
+	if strings.TrimSpace(content) == "" {
+		return "", fmt.Errorf("feedback content is required")
+	}
+	m.feedbackMu.Lock()
+	m.sessionFeedback = append(m.sessionFeedback, sessionFeedbackCall{sessionKey: sessionKey, content: content})
+	m.feedbackMu.Unlock()
+	if m.IsSessionProcessing(sessionKey) {
+		return "injected", nil
+	}
+	return "queued", nil
+}
+
+func (m *nativeTestAgentLoop) SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error) {
+	if strings.TrimSpace(content) == "" {
+		return "", fmt.Errorf("feedback content is required")
+	}
+	task, ok := m.findSubagentTask(sessionKey, taskID)
+	if !ok {
+		return "", fmt.Errorf("subagent task not found: %s", taskID)
+	}
+	m.feedbackMu.Lock()
+	m.subagentFeedback = append(m.subagentFeedback, subagentFeedbackCall{sessionKey: sessionKey, taskID: taskID, content: content})
+	m.feedbackMu.Unlock()
+	switch task.Status {
+	case tools.SubagentStatusNeedsContext:
+		return "continued", nil
+	case tools.SubagentStatusRunning, tools.SubagentStatusPending:
+		return "queued", nil
+	default:
+		return "", fmt.Errorf("subagent task %s is not active (status: %s)", taskID, task.Status)
+	}
+}
+
+func (m *nativeTestAgentLoop) findSubagentTask(sessionKey, taskID string) (SubagentTaskInfo, bool) {
+	for _, task := range m.GetSessionSubagents(sessionKey) {
+		if task.TaskID == taskID {
+			return task, true
+		}
+	}
+	return SubagentTaskInfo{}, false
+}
+
+func (m *nativeTestAgentLoop) StopSubagentTask(sessionKey, taskID string) bool {
+	tasks := m.sessionSubagents[sessionKey]
+	for i := range tasks {
+		if tasks[i].TaskID != taskID {
+			continue
+		}
+		if !subagentTaskIsActiveForTest(tasks[i].Status) {
+			return false
+		}
+		tasks[i].Status = tools.SubagentStatusCancelled
+		m.sessionSubagents[sessionKey] = tasks
+		return true
+	}
+	return false
+}
+
+func (m *nativeTestAgentLoop) ActiveSessions() []ActiveSessionInfo {
+	var result []ActiveSessionInfo
+	for _, entry := range m.ListAllSessions() {
+		processing := m.IsSessionProcessing(entry.Key)
+		subagents := activeSubagentsForTest(m.GetSessionSubagents(entry.Key))
+		if !processing && len(subagents) == 0 {
+			continue
+		}
+		result = append(result, ActiveSessionInfo{
+			SessionKey: entry.Key,
+			Name:       m.GetName(entry.Key),
+			AgentID:    m.GetSessionAgent(entry.Key),
+			Model:      m.GetSessionModel(entry.Key),
+			Processing: processing,
+			Updated:    m.GetUpdated(entry.Key),
+			Subagents:  subagents,
+		})
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		return result[i].Updated.After(result[j].Updated)
+	})
+	return result
+}
+
+func activeSubagentsForTest(tasks []SubagentTaskInfo) []SubagentTaskInfo {
+	active := make([]SubagentTaskInfo, 0, len(tasks))
+	for _, task := range tasks {
+		if subagentTaskIsActiveForTest(task.Status) {
+			active = append(active, task)
+		}
+	}
+	return active
+}
+
+func subagentTaskIsActiveForTest(status string) bool {
+	switch status {
+	case tools.SubagentStatusRunning, tools.SubagentStatusPending, tools.SubagentStatusNeedsContext:
+		return true
+	}
+	return false
+}
+
+func (m *nativeTestAgentLoop) sessionFeedbackCalls() []sessionFeedbackCall {
+	m.feedbackMu.Lock()
+	defer m.feedbackMu.Unlock()
+	return append([]sessionFeedbackCall(nil), m.sessionFeedback...)
+}
+
+func (m *nativeTestAgentLoop) subagentFeedbackCalls() []subagentFeedbackCall {
+	m.feedbackMu.Lock()
+	defer m.feedbackMu.Unlock()
+	return append([]subagentFeedbackCall(nil), m.subagentFeedback...)
+}
+
+type sessionAskCall struct {
+	sessionKey string
+	question   string
+}
+
+func (m *nativeTestAgentLoop) AskAboutSession(ctx context.Context, sessionKey, question string) (string, error) {
+	if strings.TrimSpace(question) == "" {
+		return "", fmt.Errorf("question is required")
+	}
+	if !m.HasMessages(sessionKey) {
+		return "", fmt.Errorf("session %s not found or has no history", sessionKey)
+	}
+	m.askMu.Lock()
+	m.sessionAsk = append(m.sessionAsk, sessionAskCall{sessionKey: sessionKey, question: question})
+	answer := m.askAnswer
+	m.askMu.Unlock()
+	if answer != "" {
+		return answer, nil
+	}
+	return fmt.Sprintf("%s has %d messages; question: %s", sessionKey, m.GetTotalMessageCount(sessionKey), strings.TrimSpace(question)), nil
+}
+
+func (m *nativeTestAgentLoop) sessionAskCalls() []sessionAskCall {
+	m.askMu.Lock()
+	defer m.askMu.Unlock()
+	return append([]sessionAskCall(nil), m.sessionAsk...)
 }
 
 func (m *nativeTestAgentLoop) ClearSession(sessionKey string) string {

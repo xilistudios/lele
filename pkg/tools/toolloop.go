@@ -79,6 +79,28 @@ type ToolLoopConfig struct {
 	OwnerAgentID               string
 	OwnerSessionKey            string
 	OnTokenUsage               func(inputTokens, outputTokens int)
+	DrainFeedback              func() []string
+	SkipInitialUserRecord      bool
+}
+
+func appendFeedbackNotices(config ToolLoopConfig, messages []providers.Message, feedback []string) []providers.Message {
+	for _, item := range feedback {
+		notice := providers.Message{Role: "user", Content: notices.SystemNotice("feedback", item)}
+		messages = append(messages, notice)
+		recordMessage(config, notice)
+	}
+	return messages
+}
+
+func appendFeedback(messages []providers.Message, config ToolLoopConfig) ([]providers.Message, bool) {
+	if config.DrainFeedback == nil {
+		return messages, false
+	}
+	feedback := config.DrainFeedback()
+	if len(feedback) == 0 {
+		return messages, false
+	}
+	return appendFeedbackNotices(config, messages, feedback), true
 }
 
 func syncCompactionToSession(config ToolLoopConfig, summary string) {
@@ -113,6 +135,7 @@ type ToolLoopResult struct {
 	Content              string
 	Iterations           int
 	FinalAnswerTruncated bool
+	Messages             []providers.Message
 }
 
 func EstimateLoopTokens(messages []providers.Message) int {
@@ -279,7 +302,7 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 		wireSessionKey = config.OwnerSessionKey
 	}
 
-	if config.SessionRecorder != nil && config.SessionKey != "" {
+	if config.SessionRecorder != nil && config.SessionKey != "" && !config.SkipInitialUserRecord {
 		for _, m := range messages {
 			if m.Role == "user" {
 				config.SessionRecorder.AddFullMessage(config.SessionKey, m)
@@ -302,6 +325,8 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 				"iteration": iteration,
 				"max":       maxIterations,
 			})
+
+		messages, _ = appendFeedback(messages, config)
 
 		var providerToolDefs []providers.ToolDefinition
 		if config.Tools != nil {
@@ -449,8 +474,14 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 				Content:          response.Content,
 				ReasoningContent: response.ReasoningContent,
 			}
-			if config.SessionRecorder != nil && config.SessionKey != "" {
-				config.SessionRecorder.AddFullMessage(config.SessionKey, assistantMsg)
+			recordMessage(config, assistantMsg)
+			messages = append(messages, assistantMsg)
+
+			if withFeedback, ok := appendFeedback(messages, config); ok {
+				messages = withFeedback
+				finalContent = ""
+				iteration--
+				continue
 			}
 
 			if response.Truncated() {
@@ -641,6 +672,10 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 			recordMessage(config, guidanceMsg)
 		}
 
+		if maxIterations < 0 || iteration < maxIterations {
+			messages, _ = appendFeedback(messages, config)
+		}
+
 		if reduced, evicted := EnforceImageBudget(messages); evicted > 0 {
 			messages = reduced
 			logger.InfoCF("toolloop", "Request image budget enforced", map[string]any{
@@ -689,23 +724,20 @@ func RunToolLoop(ctx context.Context, config ToolLoopConfig, messages []provider
 
 	if finalContent == "" {
 		finalContent = toolLoopMaxIterationsContent
+		finalMsg := providers.Message{Role: "assistant", Content: finalContent}
+		messages = append(messages, finalMsg)
+		recordMessage(config, finalMsg)
 		logger.WarnCF("toolloop", "Max iterations reached without final response",
 			map[string]any{
 				"iterations": iteration,
 				"max":        maxIterations,
 			})
-
-		if config.SessionRecorder != nil && config.SessionKey != "" {
-			config.SessionRecorder.AddFullMessage(config.SessionKey, providers.Message{
-				Role:    "assistant",
-				Content: finalContent,
-			})
-		}
 	}
 
 	return &ToolLoopResult{
 		Content:              finalContent,
 		Iterations:           iteration,
 		FinalAnswerTruncated: finalAnswerTruncated,
+		Messages:             messages,
 	}, nil
 }

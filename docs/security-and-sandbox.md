@@ -168,6 +168,11 @@ of letting it act on the host. Two consequences to plan for:
 - a task can also be executed **twice**: once by the CLI's own tool loop and once by lele after it parses the
   emitted tool calls.
 
+The read-only `btw` observer (`lele agent ask`, `POST …/ask`) never runs through `codex-cli`: when the
+selected provider is the CLI transport, the observer falls back to the configured default API provider, or
+fails with `ask is not available with CLI-subprocess providers; configure an API provider`
+(`pkg/agent/btw_ask.go`).
+
 If that surface is not acceptable, do not configure `codex-cli`: an API-key provider, the Codex OAuth
 transport (`auth_method: oauth`/`token`, which is plain HTTP to the Codex backend) or `claude-code` all keep
 command execution inside lele.

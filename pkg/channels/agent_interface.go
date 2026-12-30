@@ -14,6 +14,7 @@ type AgentSessionManager interface {
 	GetSessionAgent(sessionKey string) string
 	SetSessionAgent(sessionKey, agentID string)
 	HintSessionAgent(sessionKey, agentID string)
+	PinSessionAgent(sessionKey, agentID string)
 	ListAvailableAgentIDs() []string
 	GetDefaultAgentID() string
 }
@@ -51,6 +52,11 @@ type AgentProvidable interface {
 	SetThinkLevel(sessionKey string, level string) bool
 	GetSubagents() string
 	GetSessionSubagents(sessionKey string) []SubagentTaskInfo
+	SendSessionFeedback(sessionKey, content string) (string, error)
+	SendSubagentFeedback(ctx context.Context, sessionKey, taskID, content string) (string, error)
+	StopSubagentTask(sessionKey, taskID string) bool
+	ActiveSessions() []ActiveSessionInfo
+	AskAboutSession(ctx context.Context, sessionKey, question string) (string, error)
 	ClearSession(sessionKey string) string
 	GetName(sessionKey string) string
 	GetSessionSummary(sessionKey string) string
@@ -109,15 +115,25 @@ type AgentToolInfo struct {
 }
 
 type SubagentTaskInfo struct {
-	TaskID     string
-	SessionKey string
-	Label      string
-	AgentID    string
-	Status     string
-	Summary    string
-	Created    int64
-	Updated    int64
-	Iterations int
+	TaskID     string `json:"task_id"`
+	SessionKey string `json:"session_key"`
+	Label      string `json:"label"`
+	AgentID    string `json:"agent_id"`
+	Status     string `json:"status"`
+	Summary    string `json:"summary"`
+	Created    int64  `json:"created"`
+	Updated    int64  `json:"updated"`
+	Iterations int    `json:"iterations"`
+}
+
+type ActiveSessionInfo struct {
+	SessionKey string             `json:"session_key"`
+	Name       string             `json:"name"`
+	AgentID    string             `json:"agent_id"`
+	Model      string             `json:"model"`
+	Processing bool               `json:"processing"`
+	Updated    time.Time          `json:"updated"`
+	Subagents  []SubagentTaskInfo `json:"subagents"`
 }
 
 type BackgroundExecInfo struct {

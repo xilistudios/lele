@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/xilistudios/lele/pkg/config"
 	"github.com/xilistudios/lele/pkg/logger"
 	"github.com/xilistudios/lele/pkg/store"
+	"github.com/xilistudios/lele/pkg/utils/filelock"
 )
 
 type AuthManager struct {
@@ -28,12 +31,20 @@ type AuthManager struct {
 
 	lastSlowReload time.Time
 
+	storeModTime time.Time
+
 	storeUnavailable string
+
+	pendingRevocations map[string]struct{}
+
+	removedClients map[string]struct{}
 }
 
 var ErrPairingUnavailable = errors.New("pairing unavailable")
 
 const DesktopClientID = "desktop-local"
+
+const LocalCLIClientID = "cli-local"
 
 func NewAuthManager(cfg *config.NativeConfig, leleDir string) (*AuthManager, error) {
 	secret, err := generateSecret()
@@ -177,6 +188,27 @@ func hashToken(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
+func (am *AuthManager) queueCredentialRevocationsLocked(next *ClientStore, revokeMissing bool) {
+	if am.store == nil || next == nil {
+		return
+	}
+	for id, current := range am.store.Clients {
+		if current == nil {
+			continue
+		}
+		updated, ok := next.Clients[id]
+		if !ok || updated == nil {
+			if revokeMissing {
+				am.markPendingRevocationLocked(id)
+			}
+			continue
+		}
+		if current.TokenHash != updated.TokenHash || current.RefreshHash != updated.RefreshHash {
+			am.markPendingRevocationLocked(id)
+		}
+	}
+}
+
 func (am *AuthManager) loadStore() error {
 	if am.repo != nil {
 		clients, err := am.repo.ListClients()
@@ -188,16 +220,12 @@ func (am *AuthManager) loadStore() error {
 			PendingPINs: make(map[string]*PendingPIN),
 		}
 		for id, clientJSON := range clients {
-			var info ClientInfo
-			if err := json.Unmarshal([]byte(clientJSON), &info); err != nil {
+			info, err := parseStoredClient(id, clientJSON)
+			if err != nil {
 				logger.WarnCF("native", fmt.Sprintf("loadStore: unmarshal client %s: %v", id, err), nil)
 				continue
 			}
-			if len(info.SessionKeys) == 0 {
-				info.SessionKeys = []string{id}
-			}
-			info.ClientID = id
-			store.Clients[id] = &info
+			store.Clients[id] = info
 		}
 
 		pinRows, err := am.repo.ListPendingPINs(time.Now().UnixNano())
@@ -217,10 +245,12 @@ func (am *AuthManager) loadStore() error {
 		}
 
 		store.LastModified = time.Now()
+		am.queueCredentialRevocationsLocked(store, false)
 		am.store = store
 		return nil
 	}
 
+	modTime := am.diskStoreModTime()
 	data, err := os.ReadFile(am.storePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -228,6 +258,7 @@ func (am *AuthManager) loadStore() error {
 				Clients:     make(map[string]*ClientInfo),
 				PendingPINs: make(map[string]*PendingPIN),
 			}
+			am.storeModTime = time.Time{}
 			return nil
 		}
 		return err
@@ -238,15 +269,42 @@ func (am *AuthManager) loadStore() error {
 		return err
 	}
 
-	am.store = &store
-	for clientID, client := range am.store.Clients {
-		if len(client.SessionKeys) == 0 {
-			client.SessionKeys = []string{clientID}
-		}
-		client.ClientID = clientID
+	for clientID, client := range store.Clients {
+		normalizeStoredClient(clientID, client)
 	}
+	am.queueCredentialRevocationsLocked(&store, true)
+	am.store = &store
+	am.storeModTime = modTime
+	am.removedClients = nil
 	am.cleanupExpired()
 	return nil
+}
+
+func parseStoredClient(id, raw string) (*ClientInfo, error) {
+	var info ClientInfo
+	if err := json.Unmarshal([]byte(raw), &info); err != nil {
+		return nil, err
+	}
+	return normalizeStoredClient(id, &info), nil
+}
+
+func normalizeStoredClient(id string, info *ClientInfo) *ClientInfo {
+	if len(info.SessionKeys) == 0 {
+		info.SessionKeys = []string{id}
+	}
+	info.ClientID = id
+	return info
+}
+
+func (am *AuthManager) diskStoreModTime() time.Time {
+	if am.storePath == "" {
+		return time.Time{}
+	}
+	info, err := os.Stat(am.storePath)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 func (am *AuthManager) saveStore() error {
@@ -304,13 +362,23 @@ func (am *AuthManager) saveStoreUnlocked() error {
 		return nil
 	}
 
-	data, err := json.MarshalIndent(am.store, "", "  ")
-	if err != nil {
+	dir := filepath.Dir(am.storePath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 
-	dir := filepath.Dir(am.storePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	release, err := filelock.Acquire(am.storePath)
+	if err != nil {
+		return fmt.Errorf("lock client store: %w", err)
+	}
+	defer release()
+
+	if err := am.adoptPersistedClientsLocked(); err != nil {
+		return err
+	}
+
+	data, err := json.MarshalIndent(am.store, "", "  ")
+	if err != nil {
 		return err
 	}
 
@@ -319,7 +387,67 @@ func (am *AuthManager) saveStoreUnlocked() error {
 		return err
 	}
 
-	return os.Rename(tmpPath, am.storePath)
+	tmpInfo, err := os.Stat(tmpPath)
+	if err != nil {
+		return fmt.Errorf("stat client store temp file: %w", err)
+	}
+	if err := os.Rename(tmpPath, am.storePath); err != nil {
+		return err
+	}
+	am.storeModTime = tmpInfo.ModTime()
+	am.removedClients = nil
+	return nil
+}
+
+func (am *AuthManager) adoptPersistedClientsLocked() error {
+	data, err := os.ReadFile(am.storePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read persisted client store: %w", err)
+	}
+
+	var persisted ClientStore
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		quarantined := am.storePath + ".corrupt-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		if renameErr := os.Rename(am.storePath, quarantined); renameErr != nil {
+			return fmt.Errorf("move aside unparsable client store: %w", renameErr)
+		}
+		logger.ErrorCF("native", "Client store could not be parsed, moved aside", map[string]interface{}{
+			"error":      err.Error(),
+			"quarantine": quarantined,
+		})
+		return nil
+	}
+	if am.store.Clients == nil {
+		am.store.Clients = make(map[string]*ClientInfo)
+	}
+
+	for id, stored := range persisted.Clients {
+		if stored == nil {
+			continue
+		}
+		if _, removed := am.removedClients[id]; removed {
+			continue
+		}
+		normalizeStoredClient(id, stored)
+
+		memory, ok := am.store.Clients[id]
+		if !ok {
+			am.store.Clients[id] = stored
+			continue
+		}
+		if !rotationSupersedes(memory, stored) {
+			continue
+		}
+		adoptPersistedClient(memory, stored)
+		if stored.TokenHash != memory.TokenHash || stored.RefreshHash != memory.RefreshHash {
+			am.markPendingRevocationLocked(id)
+		}
+		am.store.Clients[id] = stored
+	}
+	return nil
 }
 
 func (am *AuthManager) cleanupExpired() {
@@ -754,9 +882,9 @@ func (am *AuthManager) pairWithPINJSONLocked(pin, deviceName string) (*ClientInf
 	delete(am.store.PendingPINs, pin)
 
 	if err := am.saveStoreUnlocked(); err != nil {
-		logger.ErrorCF("native", "Failed to save store after pairing", map[string]interface{}{
-			"error": err.Error(),
-		})
+		delete(am.store.Clients, clientID)
+		am.store.PendingPINs[pin] = pending
+		return nil, "", "", fmt.Errorf("save client store after pairing: %w", err)
 	}
 
 	return client, token, refreshToken, nil
@@ -796,26 +924,86 @@ func (am *AuthManager) RegisterDesktopClient(token, refreshToken string) error {
 	return nil
 }
 
+func (am *AuthManager) RegisterLocalCLIClient() (string, error) {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+
+	if am.store == nil {
+		return "", fmt.Errorf("client store not initialized")
+	}
+
+	token, err := generateToken()
+	if err != nil {
+		return "", fmt.Errorf("generating access token: %w", err)
+	}
+	refreshToken, err := generateToken()
+	if err != nil {
+		return "", fmt.Errorf("generating refresh token: %w", err)
+	}
+
+	now := time.Now()
+	client := &ClientInfo{
+		ClientID:    LocalCLIClientID,
+		TokenHash:   hashToken(token),
+		RefreshHash: hashToken(refreshToken),
+		DeviceName:  "Lele CLI",
+		Created:     now,
+		LastSeen:    now,
+		Expires:     now.AddDate(10, 0, 0),
+		SessionKeys: []string{LocalCLIClientID},
+	}
+
+	previous, hadPrevious := am.store.Clients[LocalCLIClientID]
+	am.store.Clients[LocalCLIClientID] = client
+
+	if err := am.persistClientLocked(LocalCLIClientID); err != nil {
+		if hadPrevious {
+			am.store.Clients[LocalCLIClientID] = previous
+		} else {
+			delete(am.store.Clients, LocalCLIClientID)
+		}
+		logger.ErrorCF("native", "Failed to save store after registering local CLI client", map[string]interface{}{
+			"error": err.Error(),
+		})
+		return "", fmt.Errorf("persisting local CLI registration: %w", err)
+	}
+
+	return token, nil
+}
+
 func (am *AuthManager) ValidateToken(token string) (*ClientInfo, bool) {
 	tokenHash := hashToken(token)
 
 	am.mu.RLock()
 	client := am.findClientByTokenHash(tokenHash)
-	hasRepo := am.repo != nil
+	stale := client != nil && am.cliCredentialsStaleLocked(client)
 	am.mu.RUnlock()
 
-	if client != nil {
+	if client != nil && !stale {
 		return client, true
-	}
-	if !hasRepo {
-		return nil, false
 	}
 
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
+	if client := am.findClientByTokenHash(tokenHash); client != nil && !am.cliCredentialsStaleLocked(client) {
+		return client, true
+	}
+
 	if !am.allowSlowReloadLocked(time.Now()) {
 		return nil, false
+	}
+
+	if cliLocal, ok := am.store.Clients[LocalCLIClientID]; ok && am.cliCredentialsStaleLocked(cliLocal) {
+		if err := am.refreshLocalCLIClientLocked(cliLocal); err != nil {
+			logger.WarnCF("native", "ValidateToken: could not refresh the local CLI credential", map[string]interface{}{
+				"error": err.Error(),
+			})
+			return nil, false
+		}
+		if client := am.findClientByTokenHash(tokenHash); client != nil {
+			return client, true
+		}
 	}
 
 	if err := am.loadStore(); err != nil {
@@ -829,6 +1017,101 @@ func (am *AuthManager) ValidateToken(token string) (*ClientInfo, bool) {
 		return client, true
 	}
 	return nil, false
+}
+
+func (am *AuthManager) refreshLocalCLIClientLocked(memory *ClientInfo) error {
+	persisted, err := am.fetchPersistedCLIClientLocked()
+	if err != nil {
+		return err
+	}
+
+	adoptPersistedClient(memory, persisted)
+	am.store.Clients[LocalCLIClientID] = persisted
+
+	if persisted.TokenHash != memory.TokenHash || persisted.RefreshHash != memory.RefreshHash {
+		am.markPendingRevocationLocked(LocalCLIClientID)
+	}
+	return nil
+}
+
+var errCLIClientNotPersisted = errors.New("is no longer persisted")
+
+func (am *AuthManager) fetchPersistedCLIClientLocked() (*ClientInfo, error) {
+	if am.repo != nil {
+		raw, found, err := am.repo.GetClient(LocalCLIClientID)
+		if err != nil {
+			return nil, fmt.Errorf("read local CLI client from sqlite: %w", err)
+		}
+		if !found {
+			return nil, fmt.Errorf("local CLI client %s %w", LocalCLIClientID, errCLIClientNotPersisted)
+		}
+		return parseStoredClient(LocalCLIClientID, raw)
+	}
+
+	modTime := am.diskStoreModTime()
+	data, err := os.ReadFile(am.storePath)
+	if err != nil {
+		return nil, fmt.Errorf("read client store: %w", err)
+	}
+
+	var stored ClientStore
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return nil, fmt.Errorf("parse client store: %w", err)
+	}
+
+	persisted, ok := stored.Clients[LocalCLIClientID]
+	if !ok || persisted == nil {
+		return nil, fmt.Errorf("local CLI client %s %w", LocalCLIClientID, errCLIClientNotPersisted)
+	}
+
+	am.storeModTime = modTime
+	return normalizeStoredClient(LocalCLIClientID, persisted), nil
+}
+
+func (am *AuthManager) markPendingRevocationLocked(clientID string) {
+	if am.pendingRevocations == nil {
+		am.pendingRevocations = make(map[string]struct{})
+	}
+	am.pendingRevocations[clientID] = struct{}{}
+}
+
+func (am *AuthManager) takePendingRevocationsLocked() []string {
+	if len(am.pendingRevocations) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(am.pendingRevocations))
+	for id := range am.pendingRevocations {
+		ids = append(ids, id)
+	}
+	am.pendingRevocations = nil
+	return ids
+}
+
+func (am *AuthManager) cliCredentialsStaleLocked(client *ClientInfo) bool {
+	if client.ClientID != LocalCLIClientID {
+		return false
+	}
+
+	if am.repo != nil {
+		raw, found, err := am.repo.GetClient(LocalCLIClientID)
+		if err != nil {
+			return true
+		}
+		if !found {
+			return true
+		}
+		persisted, err := parseStoredClient(LocalCLIClientID, raw)
+		if err != nil {
+			return true
+		}
+		return persisted.TokenHash != client.TokenHash || persisted.RefreshHash != client.RefreshHash
+	}
+
+	diskModTime := am.diskStoreModTime()
+	if diskModTime.IsZero() {
+		return !am.storeModTime.IsZero()
+	}
+	return !diskModTime.Equal(am.storeModTime)
 }
 
 func (am *AuthManager) findClientByTokenHash(hash string) *ClientInfo {
@@ -865,7 +1148,9 @@ func (am *AuthManager) reconcileClientsWithStore() ([]string, error) {
 	am.mu.RUnlock()
 
 	if repo == nil {
-		return nil, nil
+		am.mu.Lock()
+		defer am.mu.Unlock()
+		return am.reconcileJSONClientsLocked(), nil
 	}
 
 	rows, err := repo.ListClients()
@@ -877,12 +1162,24 @@ func (am *AuthManager) reconcileClientsWithStore() ([]string, error) {
 	defer am.mu.Unlock()
 
 	var dropped []string
+	var rotated []string
 	for id, client := range am.store.Clients {
-		if _, ok := rows[id]; ok {
+		raw, ok := rows[id]
+		if !ok {
+			delete(am.store.Clients, id)
+			dropped = append(dropped, client.ClientID)
 			continue
 		}
-		delete(am.store.Clients, id)
-		dropped = append(dropped, client.ClientID)
+		persisted, err := parseStoredClient(id, raw)
+		if err != nil {
+			continue
+		}
+		if !rotationSupersedes(client, persisted) {
+			continue
+		}
+		adoptPersistedClient(client, persisted)
+		am.store.Clients[id] = persisted
+		rotated = append(rotated, id)
 	}
 	if len(dropped) > 0 {
 		logger.WarnCF("native", "auth: dropped clients revoked by another process", map[string]interface{}{
@@ -890,7 +1187,78 @@ func (am *AuthManager) reconcileClientsWithStore() ([]string, error) {
 			"client_ids": dropped,
 		})
 	}
-	return dropped, nil
+	if len(rotated) > 0 {
+		logger.WarnCF("native", "auth: adopted credentials rotated by another process", map[string]interface{}{
+			"count":      len(rotated),
+			"client_ids": rotated,
+		})
+	}
+
+	changed := append(dropped, rotated...)
+	return am.appendPendingRevocationsLocked(changed), nil
+}
+
+func (am *AuthManager) reconcileJSONClientsLocked() []string {
+	memory, inMemory := am.store.Clients[LocalCLIClientID]
+	persisted, err := am.fetchPersistedCLIClientLocked()
+
+	if errors.Is(err, errCLIClientNotPersisted) {
+		if !inMemory {
+			return am.takePendingRevocationsLocked()
+		}
+		delete(am.store.Clients, LocalCLIClientID)
+		logger.WarnCF("native", "auth: dropped the local CLI client revoked by another process", map[string]interface{}{
+			"client_id": LocalCLIClientID,
+		})
+		return am.appendPendingRevocationsLocked([]string{LocalCLIClientID})
+	}
+	if err != nil {
+		logger.WarnCF("native", "auth: could not reconcile the local CLI credential", map[string]interface{}{
+			"error": err.Error(),
+		})
+		return am.takePendingRevocationsLocked()
+	}
+	if !inMemory || !rotationSupersedes(memory, persisted) {
+		return am.takePendingRevocationsLocked()
+	}
+
+	adoptPersistedClient(memory, persisted)
+	am.store.Clients[LocalCLIClientID] = persisted
+	logger.WarnCF("native", "auth: adopted credentials rotated by another process", map[string]interface{}{
+		"client_ids": []string{LocalCLIClientID},
+	})
+	return am.appendPendingRevocationsLocked([]string{LocalCLIClientID})
+}
+
+func (am *AuthManager) appendPendingRevocationsLocked(changed []string) []string {
+	for _, id := range am.takePendingRevocationsLocked() {
+		if !slices.Contains(changed, id) {
+			changed = append(changed, id)
+		}
+	}
+	return changed
+}
+
+func rotationSupersedes(memory, persisted *ClientInfo) bool {
+	if persisted.Created.After(memory.Created) {
+		return true
+	}
+	if memory.Created.After(persisted.Created) {
+		return false
+	}
+	return persisted.RotatedAt.After(memory.RotatedAt)
+}
+
+func adoptPersistedClient(memory, persisted *ClientInfo) {
+	if seen := memory.effectiveLastSeen(); seen.After(persisted.effectiveLastSeen()) {
+		persisted.touchLastSeen(seen)
+	}
+	for _, key := range memory.SessionKeys {
+		if key == "" || slices.Contains(persisted.SessionKeys, key) {
+			continue
+		}
+		persisted.SessionKeys = append(persisted.SessionKeys, key)
+	}
 }
 
 const rotationGrace = 60 * time.Second
@@ -1159,6 +1527,10 @@ func (am *AuthManager) RemoveClient(clientID string) error {
 	if am.repo != nil {
 		err = am.repo.DeleteClient(clientID)
 	} else {
+		if am.removedClients == nil {
+			am.removedClients = make(map[string]struct{})
+		}
+		am.removedClients[clientID] = struct{}{}
 		err = am.saveStoreUnlocked()
 	}
 	if err != nil {

@@ -162,6 +162,8 @@ lele tui -s <id>      # セッションの再開
 | `lele client pin` / `lele client list` | ネイティブクライアントのペアリング |
 | `lele version` | バージョン情報 |
 
+**エージェント実行モードのオプション:** `--agent <id>` は設定済みのエージェントでセッションを実行します。`--model <model>` は最初のターンの前にセッションモデルを設定します。`--path <dir>`（別名 `--cwd`）は `<dir>` でセッションを開始します。値を取るオプションは `--flag=value` 形式も受け付けます。完全な CLI リファレンスは [docs/cli-reference.md](docs/cli-reference.md) を参照してください。
+
 ## 開発
 
 Go 1.25+、[Bun](https://bun.sh/)（Web UI）、Makeが必要です。

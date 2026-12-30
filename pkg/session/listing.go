@@ -401,6 +401,105 @@ func subagentInfoFromSession(key, parentPrefix string, session *Session) Subagen
 	}
 }
 
+func subagentParentPrefixes(key string) []string {
+	var parents []string
+	for offset := 0; offset < len(key); {
+		i := strings.Index(key[offset:], subagentSessionMarker)
+		if i < 0 {
+			break
+		}
+		at := offset + i
+		if at > 0 {
+			parents = append(parents, key[:at])
+		}
+		offset = at + len(subagentSessionMarker)
+	}
+	return parents
+}
+
+func sortSubagentInfosByKey(infos []SubagentSessionInfo) {
+	sort.Slice(infos, func(i, j int) bool { return infos[i].Key < infos[j].Key })
+}
+
+func (sm *SessionManager) SubagentSessionsByParent() map[string][]SubagentSessionInfo {
+	sm.ensureLoaded()
+
+	residents := make(map[string][]SubagentSessionInfo)
+	cold := make(map[string][]SubagentSessionInfo)
+	var coldKeys []string
+
+	sm.mu.RLock()
+	for key, session := range sm.sessions {
+		if session == nil {
+			continue
+		}
+		for _, parent := range subagentParentPrefixes(key) {
+			residents[parent] = append(residents[parent], subagentInfoFromSession(key, parent, session))
+		}
+	}
+	for key, meta := range sm.sessionMeta {
+		if meta == nil {
+			continue
+		}
+		if _, resident := sm.sessions[key]; resident {
+			continue
+		}
+		parents := subagentParentPrefixes(key)
+		if len(parents) == 0 {
+			continue
+		}
+		coldKeys = append(coldKeys, key)
+		for _, parent := range parents {
+			cold[parent] = append(cold[parent], SubagentSessionInfo{
+				Key:     key,
+				TaskID:  key[len(parent)+1:],
+				Created: meta.Created,
+				Updated: meta.Updated,
+				Name:    meta.Name,
+				AgentID: meta.AgentID,
+				Status:  meta.SubagentStatus,
+			})
+		}
+	}
+	repo := sm.sessionRepo
+	sm.mu.RUnlock()
+
+	grouped := make(map[string][]SubagentSessionInfo, len(residents))
+	for parent, infos := range residents {
+		sortSubagentInfosByKey(infos)
+		grouped[parent] = infos
+	}
+
+	if len(coldKeys) == 0 || repo == nil {
+		return grouped
+	}
+
+	sort.Strings(coldKeys)
+	stats, err := repo.SessionListingStats(coldKeys)
+	if err != nil {
+		logger.WarnCF("session", "Failed to read subagent listing stats; omitting metadata-only subagents", map[string]interface{}{
+			"error": err.Error(),
+			"count": len(coldKeys),
+		})
+		return grouped
+	}
+
+	for parent, infos := range cold {
+		sortSubagentInfosByKey(infos)
+		for _, info := range infos {
+			stat, ok := stats[info.Key]
+			if !ok {
+				continue
+			}
+			info.Iterations = stat.AssistantCount
+			info.Summary = subagentSummary(stat.Summary, decodeLastAssistantContent(stat.LastAssistantJSON))
+			grouped[parent] = append(grouped[parent], info)
+		}
+	}
+
+	return grouped
+}
+
 func (sm *SessionManager) FindSubagentSessions(parentPrefix string) []SubagentSessionInfo {
 	sm.ensureLoaded()
 

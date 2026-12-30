@@ -162,6 +162,8 @@ Các section chính: `agents.defaults`, `session`, `channels`, `providers`, `too
 | `lele client pin` / `lele client list` | Ghép cặp client gốc |
 | `lele version` | Thông tin phiên bản |
 
+**Tùy chọn chế độ chạy của agent:** `--agent <id>` chạy phiên với một agent đã cấu hình; `--model <model>` đặt mô hình phiên trước lượt đầu tiên; `--path <dir>` (bí danh `--cwd`) bắt đầu phiên trong `<dir>`. Các tùy chọn nhận giá trị cũng chấp nhận dạng `--flag=value`. Xem [docs/cli-reference.md](docs/cli-reference.md) để biết tham chiếu CLI đầy đủ.
+
 ## Phát triển
 
 Cần Go 1.25+, [Bun](https://bun.sh/) (web UI), và Make.

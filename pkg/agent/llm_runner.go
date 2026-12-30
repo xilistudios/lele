@@ -87,18 +87,22 @@ func (lr *llmRunnerImpl) runAgentLoop(ctx context.Context, agent *AgentInstance,
 	noticeQueue := lr.al.activateMidTurnNotices(opts.SessionKey)
 	defer func() {
 		for _, n := range noticeQueue.deactivate() {
-			if !lr.al.bus.PublishInbound(bus.InboundMessage{
+			inbound := bus.InboundMessage{
 				Channel:    "system",
-				SenderID:   midTurnNoticeSender,
+				SenderID:   n.sender,
 				ChatID:     fmt.Sprintf("%s:%s", opts.Channel, opts.ChatID),
 				Content:    n.content,
 				SessionKey: opts.SessionKey,
-				Metadata:   map[string]string{"task_id": n.taskID},
-			}) {
-				logger.ErrorCF("agent", "Mid-turn subagent notice lost: inbound bus rejected publish", map[string]interface{}{
+			}
+			if n.taskID != "" {
+				inbound.Metadata = map[string]string{"task_id": n.taskID}
+			}
+			if !lr.al.bus.PublishInbound(inbound) {
+				logger.ErrorCF("agent", "Mid-turn notice rejected by the inbound bus; retaining it for the next turn", map[string]interface{}{
 					"session_key": opts.SessionKey,
 					"task_id":     n.taskID,
 				})
+				lr.al.retainMidTurnNotice(opts.SessionKey, n)
 			}
 		}
 	}()
@@ -910,11 +914,7 @@ func (lr *llmRunnerImpl) injectMidTurnNotices(agent *AgentInstance, messages []p
 		return messages
 	}
 
-	raw := make([]string, 0, len(notices))
-	for _, n := range notices {
-		raw = append(raw, n.content)
-	}
-	content := midTurnNoticePrefix + strings.Join(raw, midTurnNoticeSeparator)
+	content := midTurnNoticesContent(notices)
 
 	messages = append(messages, providers.Message{Role: "user", Content: content})
 	agent.Sessions.AddMessage(opts.SessionKey, "user", content)

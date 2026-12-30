@@ -115,6 +115,7 @@ func newDurableInboundTestLoop(t *testing.T, provider providers.LLMProvider) (*A
 
 	msgBus := bus.NewMessageBus()
 	al := NewAgentLoop(cfg, msgBus)
+	t.Cleanup(al.Stop)
 	agent := al.registry.GetDefaultAgent()
 	if agent == nil {
 		t.Fatal("registry returned no default agent")

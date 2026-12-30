@@ -90,23 +90,9 @@ func (t *WaitForSubagentTool) Execute(ctx context.Context, args map[string]inter
 
 	doneCh := task.DoneChannel()
 	if doneCh != nil {
-		for {
-			select {
-			case <-ctx.Done():
-				return ErrorResult(fmt.Sprintf("Wait for subagent %s interrupted", taskID))
-			case <-timer.C:
-				return ErrorResult(fmt.Sprintf(
-					"Timed out waiting for subagent %s after %d seconds (current status: %s)",
-					taskID, timeoutSeconds, currentSubagentStatus(t.manager, taskID),
-				))
-			case <-doneCh:
-				task, ok := t.manager.GetTask(taskID)
-				if !ok {
-					return ErrorResult(fmt.Sprintf("Subagent task disappeared: %s", taskID))
-				}
-				t.manager.ClaimResult(taskID)
-				return SilentResult(formatSubagentTaskResult(task))
-			}
+		res := t.waitForDoneChannel(ctx, taskID, doneCh, timer, timeoutSeconds)
+		if res != nil {
+			return res
 		}
 	}
 
@@ -133,6 +119,38 @@ func (t *WaitForSubagentTool) Execute(ctx context.Context, args map[string]inter
 			}
 		}
 	}
+}
+
+func (t *WaitForSubagentTool) waitForDoneChannel(ctx context.Context, taskID string, doneCh <-chan struct{}, timer *time.Timer, timeoutSeconds int) *ToolResult {
+	for doneCh != nil {
+		select {
+		case <-ctx.Done():
+			return ErrorResult(fmt.Sprintf("Wait for subagent %s interrupted", taskID))
+		case <-timer.C:
+			return ErrorResult(fmt.Sprintf(
+				"Timed out waiting for subagent %s after %d seconds (current status: %s)",
+				taskID, timeoutSeconds, currentSubagentStatus(t.manager, taskID),
+			))
+		case <-doneCh:
+			current, ok := t.manager.GetTask(taskID)
+			if !ok {
+				return ErrorResult(fmt.Sprintf("Subagent task disappeared: %s", taskID))
+			}
+			if !isSubagentTerminal(current.Status) {
+				doneCh = current.DoneChannel()
+				t.manager.mu.RLock()
+				hook := t.manager.rewaitCheckpointHook
+				t.manager.mu.RUnlock()
+				if hook != nil {
+					hook()
+				}
+				continue
+			}
+			t.manager.ClaimResult(taskID)
+			return SilentResult(formatSubagentTaskResult(current))
+		}
+	}
+	return nil
 }
 
 func currentSubagentStatus(manager *SubagentManager, taskID string) string {
