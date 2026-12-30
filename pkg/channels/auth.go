@@ -224,6 +224,7 @@ func (am *AuthManager) loadStore() error {
 		return nil
 	}
 
+	modTime := am.diskStoreModTime()
 	data, err := os.ReadFile(am.storePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -246,7 +247,7 @@ func (am *AuthManager) loadStore() error {
 	for clientID, client := range am.store.Clients {
 		normalizeStoredClient(clientID, client)
 	}
-	am.storeModTime = am.diskStoreModTime()
+	am.storeModTime = modTime
 	am.cleanupExpired()
 	return nil
 }
