@@ -138,14 +138,15 @@ describe('ChatPage layout contract', () => {
     contains(listWrapperOf(container), 'flex-1', 'min-h-0', 'overflow-hidden')
   })
 
-  test('the message list wrapper is capped at 60% and anchored to the column bottom', () => {
+  test('the message list wrapper starts right under the header with no gap', () => {
     const container = renderChatPage()
-    contains(listWrapperOf(container), 'max-h-[60%]', 'mt-auto')
-  })
-
-  test('the message list wrapper drops the height cap on mobile', () => {
-    const container = renderChatPage()
-    contains(listWrapperOf(container), 'max-md:max-h-none')
+    const wrapper = listWrapperOf(container)
+    contains(wrapper, 'flex-1', 'min-h-0', 'overflow-hidden')
+    const classes = classesOf(wrapper)
+    expect(classes).not.toContain('mt-auto')
+    expect(classes.some((token) => token.startsWith('max-h-') || token.startsWith('max-md:'))).toBe(
+      false,
+    )
   })
 
   test('the composer wrapper is pinned', () => {
