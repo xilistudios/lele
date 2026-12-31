@@ -76,15 +76,33 @@ func TestStopAgent_ResponseMessageFormatting(t *testing.T) {
 		groupCount     int
 		procCount      int
 		goalPaused     bool
+		cancelled      int
+		sessionKey     string
 		wantContains   []string
 		wantNotContain []string
+		exact          string
 	}{
 		{
-			name:          "all zero",
-			subagentCount: 0,
-			groupCount:    0,
-			procCount:     0,
-			wantContains:  []string{"Agente detenido"},
+			name:           "all zero is an honest no-op (A2)",
+			subagentCount:  0,
+			groupCount:     0,
+			procCount:      0,
+			cancelled:      0,
+			sessionKey:     "cli:default",
+			wantContains:   []string{"No active turn to stop", "cli:default"},
+			wantNotContain: []string{"Agente detenido"},
+			exact:          "⏹️ No active turn to stop for cli:default.",
+		},
+		{
+			name:           "cancelled turn only still reports stopped",
+			subagentCount:  0,
+			groupCount:     0,
+			procCount:      0,
+			cancelled:      1,
+			sessionKey:     "cli:default",
+			wantContains:   []string{"Agente detenido"},
+			wantNotContain: []string{"No active turn"},
+			exact:          "⏹️ Agente detenido.",
 		},
 		{
 			name:           "subagents only",
@@ -131,10 +149,7 @@ func TestStopAgent_ResponseMessageFormatting(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := formatStopAgentResponse(tc.subagentCount, tc.groupCount, tc.procCount, tc.goalPaused)
-			if !strings.Contains(result, "Agente detenido") {
-				t.Errorf("response should contain 'Agente detenido', got: %s", result)
-			}
+			result := formatStopAgentResponse(tc.subagentCount, tc.groupCount, tc.procCount, tc.goalPaused, tc.cancelled, tc.sessionKey)
 			for _, want := range tc.wantContains {
 				if !strings.Contains(result, want) {
 					t.Errorf("response should contain %q, got: %s", want, result)
@@ -145,14 +160,24 @@ func TestStopAgent_ResponseMessageFormatting(t *testing.T) {
 					t.Errorf("response should NOT contain %q, got: %s", avoid, result)
 				}
 			}
-			if tc.subagentCount == 0 && tc.groupCount == 0 && tc.procCount == 0 && !tc.goalPaused {
-				if result != "⏹️ Agente detenido." {
-					t.Errorf("exact response = %q, want %q", result, "⏹️ Agente detenido.")
-				}
+			if tc.exact != "" && result != tc.exact {
+				t.Errorf("exact response = %q, want %q", result, tc.exact)
 			}
 			if !tc.goalPaused && strings.Contains(result, "Objetivo pausado") {
 				t.Errorf("response should NOT claim a paused goal, got: %s", result)
 			}
 		})
+	}
+}
+
+func TestFormatInterruptAgentResponse_HonestNoOp(t *testing.T) {
+	if got := formatInterruptAgentResponse(0, "cli:default"); got != "⏹️ No active turn to interrupt for cli:default." {
+		t.Errorf("cancelled=0: got %q", got)
+	}
+	if got := formatInterruptAgentResponse(0, ""); got != "⏹️ No active turn to interrupt." {
+		t.Errorf("cancelled=0, empty key: got %q", got)
+	}
+	if got := formatInterruptAgentResponse(1, "cli:default"); got != "⏹️ Turno interrumpido." {
+		t.Errorf("cancelled=1: got %q", got)
 	}
 }

@@ -20,6 +20,12 @@ type SessionStopRequest struct {
 
 type SessionStopResponse struct {
 	Result string `json:"result"`
+	// Cancelled reports whether the stop actually cancelled something.
+	// It is a pointer so a gateway that does not know (older builds
+	// implementing only StopAgent/InterruptAgent) omits the field
+	// instead of claiming a false no-op. A2: never let a caller infer
+	// success from Result alone.
+	Cancelled *bool `json:"cancelled,omitempty"`
 }
 
 type SessionFeedbackRequest struct {
@@ -86,20 +92,52 @@ func (n *NativeChannel) handleSessionStop(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var result string
-	if scope == CancelScopeTurn {
-		result = n.agentLoop.InterruptAgent(sessionKey)
-	} else {
-		result = n.agentLoop.StopAgent(sessionKey)
-	}
+	// A2: prefer the honest variant so the response distinguishes
+	// "cancelled something" from "no active turn" (cancelled=0).
+	result, cancelled, ackStatus := stopSessionHonest(n.agentLoop, sessionKey, scope)
 
 	n.emitNativeEvent(sessionKey, "cancel.ack", map[string]interface{}{
-		"status":      "cancelled",
+		"status":      ackStatus,
 		"session_key": sessionKey,
 		"scope":       scope,
 	}, "")
 
-	writeJSON(w, http.StatusOK, SessionStopResponse{Result: result})
+	writeJSON(w, http.StatusOK, SessionStopResponse{Result: result, Cancelled: cancelled})
+}
+
+// honestStopper is the optional AgentProvidable extension that reports
+// whether a stop/interrupt actually cancelled something. Gateways built
+// on a loop implementing it expose SessionStopResponse.Cancelled; loops
+// that only implement StopAgent/InterruptAgent fall back to the plain
+// string result with Cancelled omitted.
+type honestStopper interface {
+	StopAgentHonest(sessionKey string) (string, bool)
+	InterruptAgentHonest(sessionKey string) (string, bool)
+}
+
+func stopSessionHonest(loop AgentProvidable, sessionKey, scope string) (result string, cancelled *bool, ackStatus string) {
+	if honest, ok := loop.(honestStopper); ok {
+		var didCancel bool
+		if scope == CancelScopeTurn {
+			result, didCancel = honest.InterruptAgentHonest(sessionKey)
+		} else {
+			result, didCancel = honest.StopAgentHonest(sessionKey)
+		}
+		cancelled = new(bool)
+		*cancelled = didCancel
+		if didCancel {
+			ackStatus = "cancelled"
+		} else {
+			ackStatus = "no_active_turn"
+		}
+		return result, cancelled, ackStatus
+	}
+	if scope == CancelScopeTurn {
+		result = loop.InterruptAgent(sessionKey)
+	} else {
+		result = loop.StopAgent(sessionKey)
+	}
+	return result, nil, "cancelled"
 }
 
 func (n *NativeChannel) handleSessionFeedback(w http.ResponseWriter, r *http.Request) {

@@ -26,7 +26,7 @@ type toolCoordinator interface {
 	stopSessionSubagents(sessionKey string) int
 	cancelSessionTree(sessionKey string) (subagents, groups, procs int)
 	cancelRemovedSubagents(liveAgentIDs []string) int
-	cancelSession(sessionKey string)
+	cancelSession(sessionKey string) int
 	listRunningSubagentTasks() []*tools.SubagentTask
 	snapshotRunningSubagents(sessionKey string) []*tools.SubagentTask
 	getSubagentTask(taskID string) (*tools.SubagentTask, bool)
@@ -255,8 +255,8 @@ func (tc *toolCoordinatorImpl) cancelRemovedSubagents(liveAgentIDs []string) int
 	return stopped
 }
 
-func (tc *toolCoordinatorImpl) cancelSession(sessionKey string) {
-	tc.al.cancelSession(sessionKey)
+func (tc *toolCoordinatorImpl) cancelSession(sessionKey string) int {
+	return tc.al.cancelSession(sessionKey)
 }
 
 func (tc *toolCoordinatorImpl) listRunningSubagentTasks() []*tools.SubagentTask {
