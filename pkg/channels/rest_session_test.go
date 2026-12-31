@@ -345,21 +345,35 @@ func TestHandleSessionCompact(t *testing.T) {
 	}
 }
 
-func TestHandleSession_Forbidden(t *testing.T) {
+func TestHandleSession_AnyKnownClientReachesEverySession(t *testing.T) {
 	ts := newNativeTestServer(t)
+	_, tokenB := pairNativeTestClient(t, ts, "Second Device")
 
 	sessionKey := "native:other-client-id"
-	req, _ := http.NewRequest(http.MethodGet, ts.server.URL+"/api/v1/chat/sessions/"+url.PathEscape(sessionKey)+"/model", nil)
-	req.Header.Set("Authorization", "Bearer "+ts.token)
+	for name, token := range map[string]string{"paired_owner": ts.token, "paired_other_device": tokenB} {
+		req, _ := http.NewRequest(http.MethodGet, ts.server.URL+"/api/v1/chat/sessions/"+url.PathEscape(sessionKey)+"/model", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := http.DefaultClient.Do(req)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s Do() error = %v", name, err)
+		}
+		resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d, want %d", name, resp.StatusCode, http.StatusOK)
+		}
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, ts.server.URL+"/api/v1/chat/sessions/"+url.PathEscape(sessionKey)+"/model", nil)
+	req.Header.Set("Authorization", "Bearer not-a-real-token")
+	unauthResp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("Do() error = %v", err)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d for a session the caller does not own", resp.StatusCode, http.StatusForbidden)
+	defer unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unknown token status = %d, want %d", unauthResp.StatusCode, http.StatusUnauthorized)
 	}
 }
 
