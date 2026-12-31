@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,5 +245,93 @@ func TestFilesystemTool_ReadFile_RejectsSymlinkEscape(t *testing.T) {
 	}
 	if !strings.Contains(result.ForLLM, "symlink resolves outside workspace") {
 		t.Fatalf("expected symlink escape error, got: %s", result.ForLLM)
+	}
+}
+
+// writeM4RegressionFile creates a file with 701 lines: 350 short lines, one
+// ~200 KiB line (inside the first 64 KiB sample the old estimator used),
+// then 350 more short lines. The file ends with a newline.
+func writeM4RegressionFile(t *testing.T, path string) int64 {
+	t.Helper()
+
+	var sb strings.Builder
+	for i := 1; i <= 350; i++ {
+		fmt.Fprintf(&sb, "line %04d\n", i)
+	}
+	sb.WriteString(strings.Repeat("x", 200*1024))
+	sb.WriteString("\n")
+	for i := 351; i <= 700; i++ {
+		fmt.Fprintf(&sb, "line %04d\n", i)
+	}
+
+	if err := os.WriteFile(path, []byte(sb.String()), 0644); err != nil {
+		t.Fatalf("failed to write regression file: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("failed to stat regression file: %v", err)
+	}
+	return info.Size()
+}
+
+func TestEstimateLineCount_LongLineInSample(t *testing.T) {
+	tmpDir := t.TempDir()
+	testFile := filepath.Join(tmpDir, "longline.txt")
+	fileSize := writeM4RegressionFile(t, testFile)
+
+	if got := estimateLineCount(testFile, fileSize); got != 701 {
+		t.Errorf("estimateLineCount() = %d, want 701 (exact line count)", got)
+	}
+}
+
+func TestFilesystemTool_ReadFile_AutoLimitedHeaderShowsExactTotal(t *testing.T) {
+	tmpDir := t.TempDir()
+	testFile := filepath.Join(tmpDir, "longline.txt")
+	writeM4RegressionFile(t, testFile)
+
+	tool := NewReadFileTool(tmpDir, false, 500)
+	result := tool.Execute(context.Background(), map[string]interface{}{
+		"path": testFile,
+	})
+
+	if result.IsError {
+		t.Fatalf("Expected success, got IsError=true: %s", result.ForLLM)
+	}
+	want := "(showing lines 1-500 of 701 - file is large, use from/to to read specific lines)"
+	if !strings.Contains(result.ForLLM, want) {
+		t.Errorf("Expected header %q, got ForLLM prefix: %.200s", want, result.ForLLM)
+	}
+}
+
+func TestEstimateLineCount_EdgeCases(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    int
+	}{
+		{name: "empty", content: "", want: 1},
+		{name: "single line no trailing newline", content: "hello", want: 1},
+		{name: "single line with trailing newline", content: "hello\n", want: 1},
+		{name: "two lines no trailing newline", content: "a\nb", want: 2},
+		{name: "two lines with trailing newline", content: "a\nb\n", want: 2},
+		{name: "only newline", content: "\n", want: 1},
+		{name: "two empty lines", content: "\n\n", want: 2},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			testFile := filepath.Join(tmpDir, "case.txt")
+			if err := os.WriteFile(testFile, []byte(tc.content), 0644); err != nil {
+				t.Fatalf("failed to write case file: %v", err)
+			}
+			info, err := os.Stat(testFile)
+			if err != nil {
+				t.Fatalf("failed to stat case file: %v", err)
+			}
+			if got := estimateLineCount(testFile, info.Size()); got != tc.want {
+				t.Errorf("estimateLineCount(%q) = %d, want %d", tc.content, got, tc.want)
+			}
+		})
 	}
 }
