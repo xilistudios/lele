@@ -1,6 +1,6 @@
 {
   "id": "xai",
-  "name": "xAI",
+  "name": "SpaceXSI",
   "type": "openai",
   "api_base": "https://api.x.ai/v1",
   "models": [
@@ -102,12 +102,6 @@
       "vision": true
     },
     {
-      "id": "grok-imagine-video",
-      "name": "Grok Imagine Video",
-      "context_window": 1024,
-      "vision": true
-    },
-    {
       "id": "grok-imagine-video-1.5",
       "name": "Grok Imagine Video 1.5",
       "context_window": 1024,
@@ -117,6 +111,11 @@
       "id": "grok-imagine-video-1.5-lite",
       "name": "Grok Imagine Video 1.5 Lite",
       "context_window": 1024,
+      "vision": true
+    },
+    {
+      "id": "grok-imagine-video",
+      "name": "Grok Imagine Video",
       "vision": true
     }
   ]

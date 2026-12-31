@@ -41,18 +41,6 @@
       ],
       "reasoning": true,
       "tool_call": true
-    },
-    {
-      "id": "glm-5.3-highspeed",
-      "name": "GLM-5.3 Highspeed",
-      "context_window": 1000000,
-      "max_output": 131072,
-      "thinking_levels": [
-        "low",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
     }
   ]
 }

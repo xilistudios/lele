@@ -6,7 +6,7 @@
   "models": [
     {
       "id": "deepseek-flash",
-      "name": "DeepSeek V4.1 Flash 1017",
+      "name": "DeepSeek V4.1 Flash 1214",
       "context_window": 1048576,
       "max_output": 393216,
       "vision": true,

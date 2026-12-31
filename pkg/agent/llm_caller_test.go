@@ -724,7 +724,7 @@ func TestClampEffortToCatalog(t *testing.T) {
 		{name: "max clamps to high", effort: "max", provider: "anthropic", model: "claude-sonnet-4-6", want: "high", wantClamp: true},
 		{name: "supported level is unchanged", effort: "high", provider: "anthropic", model: "claude-sonnet-4-6", want: "high"},
 		{name: "lowest supported level is unchanged", effort: "low", provider: "anthropic", model: "claude-sonnet-4-6", want: "low"},
-		{name: "second catalog model clamps", effort: "xhigh", provider: "anthropic", model: "claude-opus-4-5", want: "high", wantClamp: true},
+		{name: "second catalog model clamps", effort: "xhigh", provider: "anthropic", model: "claude-opus-4-6", want: "high", wantClamp: true},
 		{name: "unknown model passes through", effort: "xhigh", provider: "anthropic", model: "claude-not-in-catalog", want: "xhigh"},
 		{name: "unknown provider passes through", effort: "xhigh", provider: "nope", model: "claude-sonnet-4-6", want: "xhigh"},
 		{name: "empty thinking levels pass through", effort: "xhigh", provider: "level-less", model: "plain-model", want: "xhigh"},
@@ -922,7 +922,7 @@ func TestBuildLLMOptions_ClampWarnsOncePerState(t *testing.T) {
 		t.Fatalf("clamp warning fields = %v, want anthropic/claude-sonnet-4-6 max->high", fields)
 	}
 
-	build("anthropic:claude-opus-4-5")
+	build("anthropic:claude-opus-4-6")
 	if len(*warnings) != 2 {
 		t.Fatalf("clamp warnings after a different model = %d, want 2 (%v)", len(*warnings), *warnings)
 	}

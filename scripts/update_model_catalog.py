@@ -110,13 +110,13 @@ EXCLUDED_ID_SUFFIXES: dict[str, list[str]] = {
     "opencode_go": ["-free"],
 }
 
-# Ids measured live on the gateway that models.dev's mirror does not list yet
-# (issue #405, 2026-10-22). They lead the model list so the picker's default entry
-# is a verified id. They bypass the deprecation and the EXCLUDED_ID_SUFFIXES
-# filters — the gateway is authoritative for what it serves — but they DO consume
-# MODEL_LIMITS slots, which is why that cap has to cover pins plus the scored
-# tail. A pin the source cannot resolve aborts the run instead of shipping a
-# catalog whose leading entry silently stopped being verified.
+# Ids measured live on the gateway (issue #405, 2026-10-22). They lead the model
+# list so the picker's default entry is a verified id. They bypass the deprecation
+# and the EXCLUDED_ID_SUFFIXES filters — the gateway is authoritative for what it
+# serves — and they consume MODEL_LIMITS slots before the scored tail, so the cap
+# cannot evict them when models.dev grows or marks one deprecated. A pin the
+# source cannot resolve aborts the run instead of shipping a catalog whose
+# leading entry silently stopped being verified.
 PINNED_MODEL_IDS: dict[str, list[str]] = {
     "opencode_go": [
         "glm-5.1",
@@ -128,6 +128,11 @@ PINNED_MODEL_IDS: dict[str, list[str]] = {
         "omen-alpha",
         "qwen3.6-plus",
         "qwen3.7-max",
+        "deepseek-v4-pro",
+        "glm-5.3",
+        "hy3",
+        "hy4-preview",
+        "step-5-preview",
     ],
 }
 
