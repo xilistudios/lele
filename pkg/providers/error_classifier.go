@@ -100,6 +100,15 @@ var (
 		substr("unexpected end of json input"),
 	}
 
+	modelNotFoundPatterns = []errorPattern{
+		substr("model_not_found"),
+		substr("model not found"),
+		substr("no provider available"),
+		rxp(`unknown model`),
+		rxp(`model.*does not exist`),
+		rxp(`model.*not found`),
+	}
+
 	formatPatterns = []errorPattern{
 		substr("string should match pattern"),
 		substr("tool_use.id"),
@@ -287,6 +296,8 @@ func classifyByStatus(status int) FailoverReason {
 		return FailoverTimeout
 	case status == 429:
 		return FailoverRateLimit
+	case status == 404:
+		return FailoverModelNotFound
 	case status == 400:
 		return FailoverFormat
 	case status == 413:
@@ -298,6 +309,13 @@ func classifyByStatus(status int) FailoverReason {
 }
 
 func classifyByMessage(msg string) FailoverReason {
+	// Model-not-found is permanent: check it first so a message such as
+	// "no provider available for model X" (or a 404 body mentioning a
+	// timeout) cannot fall through to the retriable timeout/network
+	// patterns and be retried with backoff forever.
+	if matchesAny(msg, modelNotFoundPatterns) {
+		return FailoverModelNotFound
+	}
 	if matchesAny(msg, rateLimitPatterns) {
 		return FailoverRateLimit
 	}

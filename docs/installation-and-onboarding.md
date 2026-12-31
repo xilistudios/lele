@@ -39,7 +39,10 @@ Default install path:
 `install.sh` requires `sha256sum` or `shasum` (the checksum is mandatory) and
 verifies the release's ed25519 signature before downloading the archive when
 `openssl` ≥ 3.0 is available; an older or non-OpenSSL build downgrades to the
-checksum-only path with a loud warning. See `docs/release-signing.md`.
+checksum-only path with a loud warning. A release with no signature (`.sig`)
+is refused by default; pass `--allow-unsigned` (or set
+`LELE_ALLOW_UNSIGNED=1`) to install it on the checksum alone. See
+`docs/release-signing.md`.
 
 ## First-Time Setup
 

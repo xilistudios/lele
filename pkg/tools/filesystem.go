@@ -143,8 +143,9 @@ func (t *ReadFileTool) Execute(ctx context.Context, args map[string]interface{})
 	}
 
 	autoLimited := false
+	lineCount := 0
 	if fromLine == 0 && toLine == 0 {
-		lineCount := estimateLineCount(resolvedPath, fileInfo.Size())
+		lineCount = estimateLineCount(resolvedPath, fileInfo.Size())
 		if lineCount > t.maxReadLines {
 			fromLine = 1
 			toLine = t.maxReadLines
@@ -159,7 +160,7 @@ func (t *ReadFileTool) Execute(ctx context.Context, args map[string]interface{})
 
 	var result strings.Builder
 	if autoLimited {
-		result.WriteString(fmt.Sprintf("(showing lines %d-%d of %d - file is large, use from/to to read specific lines)\n\n", actualFrom, actualTo, estimateLineCount(resolvedPath, fileInfo.Size())))
+		result.WriteString(fmt.Sprintf("(showing lines %d-%d of %d - file is large, use from/to to read specific lines)\n\n", actualFrom, actualTo, lineCount))
 	} else if fromLine > 0 || toLine > 0 {
 		result.WriteString(fmt.Sprintf("(showing lines %d-%d)\n\n", actualFrom, actualTo))
 	}
@@ -168,34 +169,55 @@ func (t *ReadFileTool) Execute(ctx context.Context, args map[string]interface{})
 	return NewToolResult(result.String())
 }
 
-func estimateLineCount(path string, fileSize int64) int {
+// estimateLineCount returns the exact number of lines in the file at path.
+//
+// It streams the file in fixed-size chunks, counting '\n' bytes with
+// constant memory, instead of extrapolating from the average line length
+// of a 64 KiB sample (which a single long line in that sample badly
+// skewed). A file with content that does not end in '\n' has one final
+// unterminated line, so the total is newlines+1; an empty file counts
+// as 1 line, preserving the previous behaviour. fileSize is retained
+// for signature compatibility with existing callers; the exact count
+// no longer depends on it.
+func estimateLineCount(path string, _ int64) int {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0
 	}
 	defer file.Close()
 
-	const sampleSize = 64 * 1024
-	buf := make([]byte, sampleSize)
-	n, err := file.Read(buf)
-	if err != nil && err.Error() != "EOF" {
-		return 0
-	}
-	buf = buf[:n]
+	const chunkSize = 32 * 1024
+	buf := make([]byte, chunkSize)
 
 	newlines := 0
-	for _, b := range buf {
-		if b == '\n' {
-			newlines++
+	var totalBytes int64
+	var lastByte byte
+	for {
+		n, readErr := file.Read(buf)
+		if n > 0 {
+			totalBytes += int64(n)
+			lastByte = buf[n-1]
+			for _, b := range buf[:n] {
+				if b == '\n' {
+					newlines++
+				}
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return 0
 		}
 	}
 
-	if newlines == 0 {
+	if totalBytes == 0 {
 		return 1
 	}
-
-	avgLineLength := float64(len(buf)) / float64(newlines)
-	return int(float64(fileSize) / avgLineLength)
+	if lastByte != '\n' {
+		return newlines + 1
+	}
+	return newlines
 }
 
 const maxReadFileLineBytes = 1 << 20

@@ -1065,7 +1065,7 @@ func (m *commandHandlerSubagentCoordinatorStub) sessionTools(agent *AgentInstanc
 
 func (m *commandHandlerSubagentCoordinatorStub) dropSessionTools(sessionKey string) {}
 
-func (m *commandHandlerSubagentCoordinatorStub) cancelSession(sessionKey string) {}
+func (m *commandHandlerSubagentCoordinatorStub) cancelSession(sessionKey string) int { return 0 }
 
 func (m *commandHandlerSubagentCoordinatorStub) listRunningSubagentTasks() []*tools.SubagentTask {
 	return nil
@@ -1260,8 +1260,10 @@ func TestHandleStopCommand(t *testing.T) {
 	if !handled {
 		t.Error("Expected /stop to be handled")
 	}
-	if result != "⏹️ Agente detenido." {
-		t.Errorf("Expected stop message, got: %s", result)
+	// A2: an idle loop has no cancel group, so /stop must report an
+	// honest no-op instead of claiming the agent was stopped.
+	if result != "⏹️ No active turn to stop for agent:main:main." {
+		t.Errorf("Expected honest no-op stop message, got: %s", result)
 	}
 }
 

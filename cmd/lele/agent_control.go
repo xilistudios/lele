@@ -270,8 +270,22 @@ func runAgentStop(cfg *config.Config, args []string, globalSession string, out i
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, resp.Result)
+	fmt.Fprintln(out, formatStopSessionResult(resp, target, scope))
 	return nil
+}
+
+// formatStopSessionResult keeps `agent stop` honest (A2): when the
+// gateway reports cancelled=false, the session had no active turn, so
+// say so instead of echoing a success string. Gateways that do not
+// report the flag (older builds) keep the legacy passthrough.
+func formatStopSessionResult(resp channels.SessionStopResponse, target, scope string) string {
+	if resp.Cancelled != nil && !*resp.Cancelled {
+		if scope == "turn" {
+			return fmt.Sprintf("No active turn to interrupt for %s.", target)
+		}
+		return fmt.Sprintf("No active turn to stop for %s.", target)
+	}
+	return resp.Result
 }
 
 func runAgentFeedback(cfg *config.Config, args []string, globalSession string, out io.Writer) error {

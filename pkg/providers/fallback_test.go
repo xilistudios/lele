@@ -156,6 +156,62 @@ func TestFallback_NonRetriableError(t *testing.T) {
 	}
 }
 
+// Regression A1: a 404 model_not_found (or the plain "no provider
+// available" error) is permanent. Execute must return after exactly one
+// run() call, with no backoff sleep, instead of retrying up to
+// maxRetries with exponential backoff.
+func TestFallback_ModelNotFoundReturnsAfterOneAttempt(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"404 model_not_found", errors.New("API error: status: 404 model_not_found: The model nonexistent-xyz-123 does not exist")},
+		{"no provider available", errors.New("no provider available for model muse")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ct := NewCooldownTracker()
+			fc := NewFallbackChain(ct).WithRetryConfig(10, time.Second)
+			fixedNow := time.Now()
+			fc.nowFn = func() time.Time { return fixedNow }
+			var sleeps []time.Duration
+			fc.sleepFn = func(ctx context.Context, d time.Duration) error {
+				sleeps = append(sleeps, d)
+				return nil
+			}
+			fc.randFn = func() float64 { return 0 }
+
+			calls := 0
+			run := func(ctx context.Context, provider, model string) (*LLMResponse, error) {
+				calls++
+				return nil, tc.err
+			}
+
+			_, err := fc.Execute(context.Background(), []FallbackCandidate{makeCandidate("openai", "nonexistent-xyz-123")}, run)
+			if err == nil {
+				t.Fatal("expected error for model_not_found")
+			}
+			var fe *FailoverError
+			if !errors.As(err, &fe) {
+				t.Fatalf("expected *FailoverError, got %T: %v", err, err)
+			}
+			if fe.Reason != FailoverModelNotFound {
+				t.Errorf("reason = %q, want %q", fe.Reason, FailoverModelNotFound)
+			}
+			if !fe.IsTerminal() || fe.IsRetriable() || fe.ShouldBackoff() {
+				t.Errorf("terminal=%v retriable=%v backoff=%v, want true/false/false",
+					fe.IsTerminal(), fe.IsRetriable(), fe.ShouldBackoff())
+			}
+			if calls != 1 {
+				t.Errorf("calls = %d, want 1 (no retry loop for a permanent error)", calls)
+			}
+			if len(sleeps) != 0 {
+				t.Errorf("sleeps = %v, want none", sleeps)
+			}
+		})
+	}
+}
+
 func TestFallback_RetryWithBackoff(t *testing.T) {
 	ct := NewCooldownTracker()
 	fc := NewFallbackChain(ct).WithRetryConfig(5, 50*time.Millisecond)

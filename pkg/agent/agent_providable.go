@@ -500,6 +500,16 @@ func (ap *agentProvidableImpl) GetStatus(sessionKey string) string {
 }
 
 func (ap *agentProvidableImpl) StopAgent(sessionKey string) string {
+	result, _ := ap.StopAgentHonest(sessionKey)
+	return result
+}
+
+// StopAgentHonest is StopAgent with the machine-readable half of the
+// result: the second return value reports whether anything was actually
+// cancelled. It is false when there was no cancel group, no
+// subagents/groups/background processes and no goal to pause — the case
+// that used to print a false "Agente detenido." (A2).
+func (ap *agentProvidableImpl) StopAgentHonest(sessionKey string) (string, bool) {
 	resolvedKey := ap.al.ResolveSessionKey(sessionKey)
 	logger.InfoCF("agent", "StopAgent called", map[string]interface{}{
 		"session_key":   sessionKey,
@@ -522,10 +532,19 @@ func (ap *agentProvidableImpl) StopAgent(sessionKey string) string {
 		"goal_paused":    goalPaused,
 	})
 
-	return formatStopAgentResponse(subagentCount, groupCount, procCount, goalPaused)
+	cancelledSomething := subagentCount > 0 || groupCount > 0 || procCount > 0 || goalPaused || cancelled > 0
+	return formatStopAgentResponse(subagentCount, groupCount, procCount, goalPaused, cancelled, resolvedKey), cancelledSomething
 }
 
 func (ap *agentProvidableImpl) InterruptAgent(sessionKey string) string {
+	result, _ := ap.InterruptAgentHonest(sessionKey)
+	return result
+}
+
+// InterruptAgentHonest is InterruptAgent with the machine-readable half
+// of the result: the second return value reports whether a running turn
+// was actually cancelled (cancelled == 0 means there was no cancel group).
+func (ap *agentProvidableImpl) InterruptAgentHonest(sessionKey string) (string, bool) {
 	resolvedKey := ap.al.ResolveSessionKey(sessionKey)
 	cancelled := ap.al.cancelSession(resolvedKey)
 	logger.InfoCF("agent", "InterruptAgent completed", map[string]interface{}{
@@ -534,10 +553,14 @@ func (ap *agentProvidableImpl) InterruptAgent(sessionKey string) string {
 		"cancelled":    cancelled,
 	})
 
-	return "⏹️ Turno interrumpido."
+	return formatInterruptAgentResponse(cancelled, resolvedKey), cancelled > 0
 }
 
-func formatStopAgentResponse(subagentCount, groupCount, procCount int, goalPaused bool) string {
+func formatStopAgentResponse(subagentCount, groupCount, procCount int, goalPaused bool, cancelled int, sessionKey string) string {
+	if subagentCount == 0 && groupCount == 0 && procCount == 0 && !goalPaused && cancelled == 0 {
+		return noActiveTurnMessage("stop", sessionKey)
+	}
+
 	var parts []string
 	if subagentCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d subagente(s)", subagentCount))
@@ -557,6 +580,22 @@ func formatStopAgentResponse(subagentCount, groupCount, procCount int, goalPause
 		response += "\n⏸️ Objetivo pausado. Usa /goal resume para reanudar."
 	}
 	return response
+}
+
+func formatInterruptAgentResponse(cancelled int, sessionKey string) string {
+	if cancelled == 0 {
+		return noActiveTurnMessage("interrupt", sessionKey)
+	}
+	return "⏹️ Turno interrumpido."
+}
+
+// noActiveTurnMessage is the honest no-op for a stop/interrupt that
+// cancelled nothing, instead of claiming the agent was stopped.
+func noActiveTurnMessage(verb, sessionKey string) string {
+	if strings.TrimSpace(sessionKey) == "" {
+		return fmt.Sprintf("⏹️ No active turn to %s.", verb)
+	}
+	return fmt.Sprintf("⏹️ No active turn to %s for %s.", verb, sessionKey)
 }
 
 func (ap *agentProvidableImpl) CompactSession(sessionKey string) string {

@@ -11,6 +11,7 @@ import (
 	"github.com/xilistudios/lele/pkg/bus"
 	lelecontext "github.com/xilistudios/lele/pkg/context"
 	"github.com/xilistudios/lele/pkg/logger"
+	"github.com/xilistudios/lele/pkg/notices"
 	"github.com/xilistudios/lele/pkg/providers"
 	"github.com/xilistudios/lele/pkg/routing"
 	"github.com/xilistudios/lele/pkg/session"
@@ -149,6 +150,9 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 				errMsg = errMsg[:3997] + "..."
 			}
 			mp.persistLLMFailure(agent, sessionKey, errMsg, err, &msg)
+			if !sendResponse {
+				return "", err
+			}
 			return errMsg, nil
 		}
 		mp.al.clearTurnState(sessionKey, msg.DedupeID)
@@ -165,6 +169,10 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 
 	mp.seedInboundTurnMarker(sessionKey, agent, msg, messageID, turnModelOverride)
 
+	// Caller-owned truncation signal: runAgentLoop preserves a non-nil
+	// signals pointer, so a direct (SendResponse=false) turn can surface
+	// the truncation notice in its returned text instead of losing it.
+	signals := &turnSignals{}
 	response, err := mp.al.llmRunner.runAgentLoop(ctx, agent, processOptions{
 		SessionKey:      sessionKey,
 		Channel:         msg.Channel,
@@ -179,6 +187,7 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 		MessageID:       messageID,
 		ModelOverride:   turnModelOverride,
 		AppliedCommand:  appliedCmd,
+		signals:         signals,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
@@ -189,7 +198,30 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 			errMsg = errMsg[:3997] + "..."
 		}
 		mp.persistLLMFailure(agent, sessionKey, errMsg, err, &msg)
+		if !sendResponse {
+			// ProcessDirect (CLI): the caller prints the error and
+			// exits non-zero. Swallowing it here as (errMsg, nil)
+			// made `lele agent -m ...` print the failure but exit 0.
+			// Channel turns (sendResponse=true) keep the legacy
+			// (errMsg, nil) + bus-delivery contract.
+			return "", err
+		}
 		return errMsg, nil
+	}
+	if !sendResponse && signals.truncatedResponse {
+		// Direct/CLI path: nothing was published on the bus and
+		// noticeTruncatedResponse deliberately skips internal channels,
+		// so the caller (stdout) would otherwise never see the notice.
+		// Append it exactly once here; the DB persistence in
+		// noticeTruncatedResponse is unchanged, and bus-delivered
+		// (SendResponse=true) turns keep their single bus notice.
+		if notice := notices.TruncatedResponseMessage(); !strings.Contains(response, notice) {
+			if strings.TrimSpace(response) == "" {
+				response = notice
+			} else {
+				response = response + "\n\n" + notice
+			}
+		}
 	}
 	mp.al.clearTurnState(sessionKey, msg.DedupeID)
 	mp.al.llmRunner.maybeRunGoalContinuation(agent, processOptions{
@@ -443,9 +475,9 @@ func (mp *messageProcessorImpl) processSystemMessage(ctx context.Context, msg bu
 
 	case "/stop":
 		subagentCount, groupCount, procCount := mp.al.toolCoordinator.cancelSessionTree(sessionKey)
-		mp.al.toolCoordinator.cancelSession(sessionKey)
+		cancelled := mp.al.toolCoordinator.cancelSession(sessionKey)
 		_, goalPaused := mp.al.stopGoalLoop(sessionKey)
-		response := formatStopAgentResponse(subagentCount, groupCount, procCount, goalPaused)
+		response := formatStopAgentResponse(subagentCount, groupCount, procCount, goalPaused, cancelled, sessionKey)
 		mp.al.bus.PublishOutbound(bus.OutboundMessage{
 			Channel:   originChannel,
 			ChatID:    originChatID,
