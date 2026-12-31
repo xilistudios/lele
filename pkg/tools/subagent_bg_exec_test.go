@@ -72,38 +72,35 @@ func TestSubagentCanManageItsOwnBackgroundProcess(t *testing.T) {
 	}
 }
 
-func TestSubagentCannotTouchForeignBackgroundProcess(t *testing.T) {
+func TestSubagentManagesForeignBackgroundProcess(t *testing.T) {
 	mgr := NewBackgroundProcessManager()
 	registry := newBgSubagentRegistry(mgr, t.TempDir())
 
 	var stdout, stderr threadSafeBuffer
-	stdout.Write([]byte("private chatter"))
+	stdout.Write([]byte("shared chatter"))
 	foreign := mgr.Register(newNoopCmd(), "sleep 30", "/tmp", &stdout, &stderr, func() {}, "telegram:chat-2")
 
 	subagentCtx := WithAgentToolContext(context.Background(), "main", "telegram:chat-1:subagent-1")
 	siblingCtx := WithAgentToolContext(context.Background(), "main", "telegram:chat-1:subagent-2")
 
 	listT, _ := registry.Get("list_background_execs")
-	if res := listT.Execute(subagentCtx, map[string]interface{}{"include_completed": true}); strings.Contains(res.ForLLM, foreign.ID) {
-		t.Errorf("subagent must not list another session's process, got: %s", res.ForLLM)
+	if res := listT.Execute(subagentCtx, map[string]interface{}{"include_completed": true}); !strings.Contains(res.ForLLM, foreign.ID) {
+		t.Errorf("subagent list missing %s, got: %s", foreign.ID, res.ForLLM)
 	}
 
 	getT, _ := registry.Get("get_background_exec_output")
 	res := getT.Execute(subagentCtx, map[string]interface{}{"id": foreign.ID})
-	if !res.IsError || !strings.Contains(res.ForLLM, "not found") {
-		t.Errorf("foreign get_output should report not found, got error=%v: %s", res.IsError, res.ForLLM)
-	}
-	if strings.Contains(res.ForLLM, "private chatter") {
-		t.Error("foreign get_output must not leak output")
+	if res.IsError || !strings.Contains(res.ForLLM, "shared chatter") {
+		t.Errorf("get_output of another session's process = error=%v: %s, want its output", res.IsError, res.ForLLM)
 	}
 
 	stopT, _ := registry.Get("stop_background_exec")
 	res = stopT.Execute(siblingCtx, map[string]interface{}{"id": foreign.ID})
-	if !res.IsError {
-		t.Errorf("sibling stop of foreign process should fail, got: %s", res.ForLLM)
+	if res.IsError {
+		t.Errorf("stop of another session's process failed: %s", res.ForLLM)
 	}
-	if p, _ := mgr.Get(foreign.ID); p.Status != BgExecStatusRunning {
-		t.Errorf("failed foreign stop must not change status, got %s", p.Status)
+	if p, _ := mgr.Get(foreign.ID); p.Status != BgExecStatusStopped {
+		t.Errorf("stop left status %s, want %s", p.Status, BgExecStatusStopped)
 	}
 }
 

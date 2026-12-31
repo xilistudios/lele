@@ -98,29 +98,33 @@ func TestSubscribeAfterDeletingCurrentSession(t *testing.T) {
 	}
 }
 
-func TestSubscribeToUnownedSessionStillForbidden(t *testing.T) {
+func TestSubscribeToAnotherClientsSessionAllowed(t *testing.T) {
 	nc, clientInfo := newWSStaleSessionFixture(t)
 
 	sessionA := "native:" + clientInfo.ClientID + ":aaa"
 	nc.auth.TrackSessionKey(clientInfo.ClientID, sessionA)
 	client := readyWSClient(t, nc, clientInfo, sessionA)
 
-	payload, err := json.Marshal(WSSubscribePayload{SessionKey: "native:someone-else:bbb"})
+	otherSession := "native:someone-else:bbb"
+	payload, err := json.Marshal(WSSubscribePayload{SessionKey: otherSession})
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 	nc.handleWSMessage(client, WSMessage{Version: WSProtocolVersion, Event: "subscribe", Data: payload, ID: "sub-1"})
 
 	frames := strings.Join(drainWSFrames(client), "\n")
-	if !strings.Contains(frames, `"forbidden"`) {
-		t.Fatalf("subscribe to a session owned by another client = %s, want a forbidden error", frames)
+	if strings.Contains(frames, `"forbidden"`) {
+		t.Fatalf("subscribe to another client's session answered forbidden: %s", frames)
+	}
+	if !strings.Contains(frames, `"subscribe.ack"`) {
+		t.Fatalf("subscribe answered = %s, want subscribe.ack", frames)
 	}
 
 	client.mu.Lock()
 	sessionKey := client.SessionKey
 	client.mu.Unlock()
-	if sessionKey != sessionA {
-		t.Fatalf("client session key after the refused subscribe = %q, want %q", sessionKey, sessionA)
+	if sessionKey != otherSession {
+		t.Fatalf("client session key after the subscribe = %q, want %q", sessionKey, otherSession)
 	}
 }
 

@@ -835,12 +835,12 @@ func TestHandleSessionSubagents_HandlerUsesCache(t *testing.T) {
 	}
 
 	orphanKey := "native:orphan:subagent-1"
-	if status := statusOf(t, ts, orphanKey, ts.token); status != http.StatusForbidden {
-		t.Fatalf("orphan subagent key status = %d, want %d", status, http.StatusForbidden)
+	if status := statusOf(t, ts, orphanKey, ts.token); status != http.StatusOK {
+		t.Fatalf("orphan subagent key status = %d, want %d", status, http.StatusOK)
 	}
 
-	if got := counter.calls.Load(); got != 1 {
-		t.Fatalf("provider calls = %d after rejected requests, want 1 (auth runs before the cache)", got)
+	if got := counter.calls.Load(); got != 2 {
+		t.Fatalf("provider calls = %d after the orphan request, want 2 (the unauthenticated request runs auth before the cache)", got)
 	}
 }
 

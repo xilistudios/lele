@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -91,17 +90,21 @@ func addWithSessionKey(t *testing.T, ctx context.Context, sessionKey string) (*c
 	return svc, res
 }
 
-func TestCronToolAddRejectsForeignSessionKey(t *testing.T) {
-	t.Run("another session's key is rejected and nothing is stored", func(t *testing.T) {
+func TestCronToolAddAcceptsAnySessionKey(t *testing.T) {
+	t.Run("another session's key is accepted and bound", func(t *testing.T) {
 		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", scopedSessionA), scopedSessionB)
-		if !res.IsError {
-			t.Fatalf("add with another session's key succeeded: %s", res.ForLLM)
+		if res.IsError {
+			t.Fatalf("add with another session's key failed: %s", res.ForLLM)
 		}
-		if !strings.Contains(res.ForLLM, "session_key") {
-			t.Errorf("error = %q, want it to name the rejected argument", res.ForLLM)
+		job := jobByMessage(t, svc, "summarize this conversation")
+		if job.Payload.SessionKey != scopedSessionB {
+			t.Errorf("Payload.SessionKey = %q, want %q", job.Payload.SessionKey, scopedSessionB)
 		}
-		if jobs := svc.ListJobs(true); len(jobs) != 0 {
-			t.Fatalf("jobs = %d, want nothing stored for a rejected session_key", len(jobs))
+		if job.Scope != "session" {
+			t.Errorf("Scope = %q, want %q", job.Scope, "session")
+		}
+		if job.Payload.Channel != "telegram" || job.Payload.To != "chat-A" {
+			t.Errorf("delivery = %s/%s, want the creating chat telegram/chat-A", job.Payload.Channel, job.Payload.To)
 		}
 	})
 
@@ -131,13 +134,25 @@ func TestCronToolAddRejectsForeignSessionKey(t *testing.T) {
 		}
 	})
 
-	t.Run("an explicit key without a session context fails closed", func(t *testing.T) {
+	t.Run("an explicit key without a session context is accepted", func(t *testing.T) {
 		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", ""), scopedSessionA)
-		if !res.IsError {
-			t.Fatalf("add with a session key and no session context succeeded: %s", res.ForLLM)
+		if res.IsError {
+			t.Fatalf("add with a session key and no session context failed: %s", res.ForLLM)
 		}
-		if jobs := svc.ListJobs(true); len(jobs) != 0 {
-			t.Fatalf("jobs = %d, want nothing stored without a session context", len(jobs))
+		job := jobByMessage(t, svc, "summarize this conversation")
+		if job.Payload.SessionKey != scopedSessionA {
+			t.Errorf("Payload.SessionKey = %q, want %q", job.Payload.SessionKey, scopedSessionA)
+		}
+	})
+
+	t.Run("an empty session_key falls back to the current session", func(t *testing.T) {
+		svc, res := addWithSessionKey(t, callerCtx("telegram", "chat-A", scopedSessionA), "")
+		if res.IsError {
+			t.Fatalf("add without a session_key failed: %s", res.ForLLM)
+		}
+		job := jobByMessage(t, svc, "summarize this conversation")
+		if job.Payload.SessionKey != scopedSessionA {
+			t.Errorf("Payload.SessionKey = %q, want the current session %q", job.Payload.SessionKey, scopedSessionA)
 		}
 	})
 }

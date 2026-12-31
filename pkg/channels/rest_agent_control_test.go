@@ -131,15 +131,13 @@ func TestChatActive_RequiresAuth(t *testing.T) {
 	requireAgentControlError(t, status, data, http.StatusUnauthorized, "auth_missing")
 }
 
-func TestChatActive_FiltersUnownedSessions(t *testing.T) {
+func TestChatActive_ListsEveryActiveSession(t *testing.T) {
 	ts := newNativeTestServer(t)
 
-	ownKey := "native:" + ts.clientID
-	foreignKey := "native:other-client-id"
-	tuiKey := "tui:chat:abc"
-	seedActiveSession(ts.loop, ownKey)
-	seedActiveSession(ts.loop, foreignKey)
-	seedActiveSession(ts.loop, tuiKey)
+	keys := []string{"native:" + ts.clientID, "native:other-client-id", "tui:chat:abc"}
+	for _, key := range keys {
+		seedActiveSession(ts.loop, key)
+	}
 
 	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodGet, "/api/v1/chat/active", "")
 	if status != http.StatusOK {
@@ -150,14 +148,20 @@ func TestChatActive_FiltersUnownedSessions(t *testing.T) {
 	if err := json.Unmarshal(data, &payload); err != nil {
 		t.Fatalf("Unmarshal error = %v", err)
 	}
-	if len(payload.Sessions) != 1 {
-		t.Fatalf("sessions = %d, want 1 (body %s)", len(payload.Sessions), string(data))
+	if len(payload.Sessions) != len(keys) {
+		t.Fatalf("sessions = %d, want %d (body %s)", len(payload.Sessions), len(keys), string(data))
 	}
-	if payload.Sessions[0].SessionKey != ownKey {
-		t.Fatalf("session_key = %q, want %q", payload.Sessions[0].SessionKey, ownKey)
+	seen := make(map[string]bool, len(payload.Sessions))
+	for _, entry := range payload.Sessions {
+		seen[entry.SessionKey] = true
+		if !entry.Processing {
+			t.Errorf("session %q processing = false, want true", entry.SessionKey)
+		}
 	}
-	if !payload.Sessions[0].Processing {
-		t.Error("expected processing = true")
+	for _, key := range keys {
+		if !seen[key] {
+			t.Errorf("active session %q missing from %v", key, seen)
+		}
 	}
 }
 
@@ -276,11 +280,21 @@ func TestSessionStop_BodyInvalid(t *testing.T) {
 	requireAgentControlError(t, status, data, http.StatusBadRequest, "body_invalid")
 }
 
-func TestSessionStop_ForbiddenForeignSession(t *testing.T) {
+func TestSessionStop_StopsAnySession(t *testing.T) {
 	ts := newNativeTestServer(t)
 
 	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath("native:other-client-id", "/stop"), "")
-	requireAgentControlError(t, status, data, http.StatusForbidden, "session_forbidden")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
+
+	var payload SessionStopResponse
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("Unmarshal error = %v", err)
+	}
+	if payload.Result != "stopped" {
+		t.Fatalf("result = %q, want %q", payload.Result, "stopped")
+	}
 }
 
 func TestSessionStop_CliLocalAllowedOnAnySession(t *testing.T) {
@@ -374,15 +388,27 @@ func TestSessionFeedback_RequiresAuth(t *testing.T) {
 	requireAgentControlError(t, status, data, http.StatusUnauthorized, "auth_missing")
 }
 
-func TestSessionFeedback_ForbiddenForeignSession(t *testing.T) {
+func TestSessionFeedback_CarriesToAnySession(t *testing.T) {
 	ts := newNativeTestServer(t)
+	sessionKey := "native:other-client-id"
 
 	body := jsonBody(SessionFeedbackRequest{Content: "hi"})
-	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath("native:other-client-id", "/feedback"), body)
-	requireAgentControlError(t, status, data, http.StatusForbidden, "session_forbidden")
+	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(sessionKey, "/feedback"), body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
 
-	if calls := ts.loop.sessionFeedbackCalls(); len(calls) != 0 {
-		t.Fatalf("feedback calls = %d, want 0", len(calls))
+	var payload FeedbackResponse
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("Unmarshal error = %v", err)
+	}
+	if payload.Delivery != "queued" {
+		t.Fatalf("delivery = %q, want %q", payload.Delivery, "queued")
+	}
+
+	calls := ts.loop.sessionFeedbackCalls()
+	if len(calls) != 1 || calls[0].sessionKey != sessionKey {
+		t.Fatalf("feedback calls = %+v, want one call for %q", calls, sessionKey)
 	}
 }
 
@@ -478,13 +504,27 @@ func TestSessionAsk_RequiresAuth(t *testing.T) {
 	requireAgentControlError(t, status, data, http.StatusUnauthorized, "auth_missing")
 }
 
-func TestSessionAsk_ForbiddenForeignSession(t *testing.T) {
+func TestSessionAsk_AnswersAboutAnySession(t *testing.T) {
 	ts := newNativeTestServer(t)
-	seedActiveSession(ts.loop, "native:other-client-id")
+	sessionKey := "native:other-client-id"
+	seedActiveSession(ts.loop, sessionKey)
 
 	body := jsonBody(SessionAskRequest{Question: "hi"})
-	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath("native:other-client-id", "/ask"), body)
-	requireAgentControlError(t, status, data, http.StatusForbidden, "session_forbidden")
+	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(sessionKey, "/ask"), body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
+
+	var payload SessionAskResponse
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("Unmarshal error = %v", err)
+	}
+	if payload.SessionKey != sessionKey {
+		t.Fatalf("session_key = %q, want %q", payload.SessionKey, sessionKey)
+	}
+	if calls := ts.loop.sessionAskCalls(); len(calls) != 1 || calls[0].sessionKey != sessionKey {
+		t.Fatalf("ask calls = %+v, want one call for %q", calls, sessionKey)
+	}
 }
 
 func TestSessionAsk_EmptySessionReturns404(t *testing.T) {
@@ -622,17 +662,27 @@ func TestSubagentStop_RequiresAuth(t *testing.T) {
 	requireAgentControlError(t, status, data, http.StatusUnauthorized, "auth_missing")
 }
 
-func TestSubagentStop_ForbiddenForeignSession(t *testing.T) {
+func TestSubagentStop_StopsAnySubagent(t *testing.T) {
 	ts := newNativeTestServer(t)
 	sessionKey := "native:other-client-id"
 	seedSubagentTask(ts.loop, sessionKey, "subagent-1", "running")
 
 	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(sessionKey, "/subagents/subagent-1/stop"), "")
-	requireAgentControlError(t, status, data, http.StatusForbidden, "session_forbidden")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
+
+	var payload SubagentStopResponse
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("Unmarshal error = %v", err)
+	}
+	if !payload.Stopped {
+		t.Fatal("stopped = false, want true")
+	}
 
 	tasks := ts.loop.GetSessionSubagents(sessionKey)
-	if len(tasks) != 1 || tasks[0].Status != "running" {
-		t.Fatalf("tasks = %+v, want the task untouched", tasks)
+	if len(tasks) != 1 || tasks[0].Status != "cancelled" {
+		t.Fatalf("tasks = %+v, want the task cancelled", tasks)
 	}
 }
 
@@ -783,17 +833,28 @@ func TestSubagentFeedback_RequiresAuth(t *testing.T) {
 	requireAgentControlError(t, status, data, http.StatusUnauthorized, "auth_missing")
 }
 
-func TestSubagentFeedback_ForbiddenForeignSession(t *testing.T) {
+func TestSubagentFeedback_CarriesToAnySubagent(t *testing.T) {
 	ts := newNativeTestServer(t)
 	sessionKey := "native:other-client-id"
 	seedSubagentTask(ts.loop, sessionKey, "subagent-1", "running")
 
 	body := jsonBody(SessionFeedbackRequest{Content: "hi"})
 	status, data := doAgentControlRequest(t, ts, ts.token, http.MethodPost, sessionPath(sessionKey, "/subagents/subagent-1/feedback"), body)
-	requireAgentControlError(t, status, data, http.StatusForbidden, "session_forbidden")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %s)", status, http.StatusOK, string(data))
+	}
 
-	if calls := ts.loop.subagentFeedbackCalls(); len(calls) != 0 {
-		t.Fatalf("subagent feedback calls = %d, want 0", len(calls))
+	var payload FeedbackResponse
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("Unmarshal error = %v", err)
+	}
+	if payload.Delivery != "queued" {
+		t.Fatalf("delivery = %q, want %q", payload.Delivery, "queued")
+	}
+
+	calls := ts.loop.subagentFeedbackCalls()
+	if len(calls) != 1 || calls[0].sessionKey != sessionKey {
+		t.Fatalf("subagent feedback calls = %+v, want one call for %q", calls, sessionKey)
 	}
 }
 

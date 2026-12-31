@@ -1476,63 +1476,14 @@ func (n *NativeChannel) processAttachments(paths []string, sessionKey string) []
 	return attachments
 }
 
-const maxSubagentOwnershipDepth = 8
-
+// Single-user runtime: every client known to the AuthManager may read and drive any
+// session. Authentication is the security boundary; session ownership is routing metadata.
 func (n *NativeChannel) validateSessionOwnership(clientID, sessionKey string) bool {
 	if n.auth == nil {
 		return false
 	}
-
-	client, ok := n.auth.GetClient(clientID)
-	if !ok {
-		return false
-	}
-	if client.ClientID == LocalCLIClientID {
-		return true
-	}
-	if n.clientOwnsKey(client, sessionKey) {
-		return true
-	}
-
-	// Trust model: per-client isolation protects user-attributed native chat sessions
-	// (bare UUIDs and native:<clientID>:... keys). Installation-scoped sessions carry no
-	// user attribution — heartbeat/cron automation and channel conversations such as
-	// agent:main:telegram:direct:<id> — so every paired client reads and drives them;
-	// the console lists them, replies into them, approves their tool calls and rebinds
-	// their agent/model.
-	if isInstallationScopedKey(sessionKey) {
-		return true
-	}
-
-	for depth := 0; depth < maxSubagentOwnershipDepth && isSubagentKey(sessionKey); depth++ {
-		if n.agentLoop == nil {
-			return false
-		}
-		parent := n.agentLoop.GetSubagentParentSessionKey(sessionKey)
-		if parent == "" {
-			return false
-		}
-		if n.clientOwnsKey(client, parent) {
-			return true
-		}
-		sessionKey = parent
-	}
-
-	return false
-}
-
-func (n *NativeChannel) clientOwnsKey(client *ClientInfo, key string) bool {
-	if client == nil || key == "" {
-		return false
-	}
-
-	for _, owned := range client.SessionKeys {
-		if n.keysShareSession(owned, key) {
-			return true
-		}
-	}
-
-	return false
+	_, ok := n.auth.GetClient(clientID)
+	return ok
 }
 
 func (n *NativeChannel) keysShareSession(owned, requested string) bool {
@@ -1548,13 +1499,6 @@ func (n *NativeChannel) resolveSessionAlias(sessionKey string) string {
 		return sessionKey
 	}
 	return n.agentLoop.ResolveSessionKey(sessionKey)
-}
-
-func isSubagentKey(sessionKey string) bool {
-	if strings.HasPrefix(sessionKey, "subagent:") {
-		return true
-	}
-	return strings.LastIndex(sessionKey, ":subagent-") > 0
 }
 
 func (c *WSClient) Send(data []byte) error {

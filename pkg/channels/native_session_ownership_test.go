@@ -73,7 +73,7 @@ func containsKey(keys []string, key string) bool {
 	return false
 }
 
-func TestValidateSessionOwnership_RejectsUntrackedKey(t *testing.T) {
+func TestValidateSessionOwnership_AllowsAnyKnownClient(t *testing.T) {
 	ts := newNativeTestServer(t)
 	clientB, _ := pairNativeTestClient(t, ts, "Second Device")
 
@@ -87,10 +87,15 @@ func TestValidateSessionOwnership_RejectsUntrackedKey(t *testing.T) {
 		want       bool
 	}{
 		{"owner_reaches_tracked_key", ts.clientID, ownedKey, true},
-		{"foreign_client_cannot_reach_tracked_key", clientB, ownedKey, false},
+		{"foreign_client_reaches_tracked_key", clientB, ownedKey, true},
 		{"owner_reaches_default_key", ts.clientID, ts.clientID, true},
-		{"foreign_client_cannot_reach_default_key", clientB, ts.clientID, false},
-		{"unknown_key_rejected_for_owner", ts.clientID, "untracked-session", false},
+		{"foreign_client_reaches_default_key", clientB, ts.clientID, true},
+		{"untracked_key_reached_by_owner", ts.clientID, "untracked-session", true},
+		{"untracked_key_reached_by_foreign_client", clientB, "untracked-session", true},
+		{"system_key_reached_by_foreign_client", clientB, "heartbeat", true},
+		{"subagent_key_reached_by_foreign_client", clientB, ownedKey + ":subagent-1", true},
+		{"unknown_client_rejected", "not-a-paired-client", ownedKey, false},
+		{"empty_client_rejected", "", ownedKey, false},
 	}
 
 	for _, tc := range cases {
@@ -100,9 +105,58 @@ func TestValidateSessionOwnership_RejectsUntrackedKey(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("revoked_client_rejected", func(t *testing.T) {
+		if err := ts.channel.auth.RemoveClient(clientB); err != nil {
+			t.Fatalf("RemoveClient() error = %v", err)
+		}
+		if ts.channel.validateSessionOwnership(clientB, ownedKey) {
+			t.Fatal("revoked client still passed the session gate")
+		}
+	})
+
+	t.Run("missing_auth_rejected", func(t *testing.T) {
+		channel := &NativeChannel{}
+		if channel.validateSessionOwnership(ts.clientID, ownedKey) {
+			t.Fatal("channel without an AuthManager admitted a client")
+		}
+	})
 }
 
-func TestNativeChannelChatSessionsScopedToCaller(t *testing.T) {
+func TestNativeChannelRejectsUnauthenticatedAndRevokedCallers(t *testing.T) {
+	ts := newNativeTestServer(t)
+	clientB, tokenB := pairNativeTestClient(t, ts, "Second Device")
+
+	ownedKey := "native:" + ts.clientID + ":a-only"
+	ts.channel.auth.TrackSessionKey(ts.clientID, ownedKey)
+	ts.loop.histories[ownedKey] = []providers.Message{{Role: "user", Content: "hi"}}
+
+	historyURL := ts.server.URL + "/api/v1/chat/sessions/" + url.PathEscape(ownedKey) + "/history"
+
+	unknown := nativeAuthedRequest(t, http.MethodGet, historyURL, "not-a-real-token", nil)
+	defer unknown.Body.Close()
+	if unknown.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unknown token status = %d, want %d", unknown.StatusCode, http.StatusUnauthorized)
+	}
+
+	paired := nativeAuthedRequest(t, http.MethodGet, historyURL, tokenB, nil)
+	defer paired.Body.Close()
+	if paired.StatusCode != http.StatusOK {
+		t.Fatalf("paired client status = %d, want %d", paired.StatusCode, http.StatusOK)
+	}
+
+	if err := ts.channel.auth.RemoveClient(clientB); err != nil {
+		t.Fatalf("RemoveClient() error = %v", err)
+	}
+
+	revoked := nativeAuthedRequest(t, http.MethodGet, historyURL, tokenB, nil)
+	defer revoked.Body.Close()
+	if revoked.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked client status = %d, want %d", revoked.StatusCode, http.StatusUnauthorized)
+	}
+}
+
+func TestNativeChannelChatSessionsCoverEverySession(t *testing.T) {
 	ts := newNativeTestServer(t)
 	clientB, _ := pairNativeTestClient(t, ts, "Second Device")
 
@@ -136,56 +190,47 @@ func TestNativeChannelChatSessionsScopedToCaller(t *testing.T) {
 		return keys
 	}
 
-	t.Run("own_sessions_only", func(t *testing.T) {
+	t.Run("default_listing_shows_the_caller_subscriptions", func(t *testing.T) {
 		keys := listKeys(t, "")
 		if !keys[ownedKey] {
 			t.Fatalf("caller's own session %q missing from %v", ownedKey, keys)
-		}
-		if keys[foreignKey] {
-			t.Fatalf("listing leaked another client's session %q: %v", foreignKey, keys)
 		}
 		if keys["heartbeat"] || keys["cron-1"] {
 			t.Fatalf("system sessions leaked into the default listing: %v", keys)
 		}
 	})
 
-	t.Run("include_system_adds_system_but_not_foreign", func(t *testing.T) {
+	t.Run("include_system_lists_every_session", func(t *testing.T) {
 		keys := listKeys(t, "?include_system=true")
-		if !keys[ownedKey] || !keys["heartbeat"] || !keys["cron-1"] {
-			t.Fatalf("system merge dropped expected sessions: %v", keys)
-		}
-		if keys[foreignKey] {
-			t.Fatalf("system merge leaked another client's session %q: %v", foreignKey, keys)
+		for _, key := range []string{ownedKey, foreignKey, "heartbeat", "cron-1"} {
+			if !keys[key] {
+				t.Fatalf("session %q missing from the system listing: %v", key, keys)
+			}
 		}
 	})
 }
 
-func TestNativeChannelChatSendCannotAdoptForeignSession(t *testing.T) {
+func TestNativeChannelChatSendReachesForeignSession(t *testing.T) {
 	ts := newNativeTestServer(t)
 	clientB, tokenB := pairNativeTestClient(t, ts, "Second Device")
 
 	foreignKey := "native:" + ts.clientID + ":a-only"
 	ts.channel.auth.TrackSessionKey(ts.clientID, foreignKey)
-	before := clientSessionKeys(t, ts, clientB)
 
-	body, _ := json.Marshal(ChatSendRequest{SessionKey: foreignKey, Content: "hijack"})
+	body, _ := json.Marshal(ChatSendRequest{SessionKey: foreignKey, Content: "hello from another device"})
 	resp := nativeAuthedRequest(t, http.MethodPost, ts.server.URL+"/api/v1/chat/send", tokenB, body)
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusForbidden)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusCreated)
 	}
 
-	after := clientSessionKeys(t, ts, clientB)
-	if containsKey(after, foreignKey) {
-		t.Fatalf("rejected send still adopted %q: before=%v after=%v", foreignKey, before, after)
-	}
-	if len(after) != len(before) {
-		t.Fatalf("rejected send changed the caller's session keys: before=%v after=%v", before, after)
+	if keys := clientSessionKeys(t, ts, clientB); !containsKey(keys, foreignKey) {
+		t.Fatalf("send to %q did not subscribe the caller: %v", foreignKey, keys)
 	}
 }
 
-func TestNativeChannelWSSubscribeCannotAdoptForeignSession(t *testing.T) {
+func TestNativeChannelWSSubscribeReachesForeignSession(t *testing.T) {
 	ts := newNativeTestServer(t)
 	clientB, tokenB := pairNativeTestClient(t, ts, "Second Device")
 
@@ -211,22 +256,16 @@ func TestNativeChannelWSSubscribeCannotAdoptForeignSession(t *testing.T) {
 	}
 
 	event := readWSMessage(t, conn)
-	if event.Event != "error" {
-		t.Fatalf("event = %q, want error", event.Event)
+	if event.Event != "subscribe.ack" {
+		t.Fatalf("event = %q, want subscribe.ack", event.Event)
 	}
 
-	var payload WSErrorPayload
-	decodeWSData(t, event.Data, &payload)
-	if payload.Code != "forbidden" {
-		t.Fatalf("error code = %q, want forbidden", payload.Code)
-	}
-
-	if keys := clientSessionKeys(t, ts, clientB); containsKey(keys, foreignKey) {
-		t.Fatalf("rejected subscribe still adopted %q: %v", foreignKey, keys)
+	if keys := clientSessionKeys(t, ts, clientB); !containsKey(keys, foreignKey) {
+		t.Fatalf("subscribe to %q did not subscribe the caller: %v", foreignKey, keys)
 	}
 }
 
-func TestNativeChannelSubagentHistoryRequiresOwnedParent(t *testing.T) {
+func TestNativeChannelSubagentHistoryOpenToAnyClient(t *testing.T) {
 	ts := newNativeTestServer(t)
 	_, tokenB := pairNativeTestClient(t, ts, "Second Device")
 
@@ -241,16 +280,13 @@ func TestNativeChannelSubagentHistoryRequiresOwnedParent(t *testing.T) {
 
 	historyURL := ts.server.URL + "/api/v1/chat/sessions/" + url.PathEscape(parentKey) + "/history/subagent-1"
 
-	foreignResp := nativeAuthedRequest(t, http.MethodGet, historyURL, tokenB, nil)
-	defer foreignResp.Body.Close()
-	if foreignResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("foreign client status = %d, want %d", foreignResp.StatusCode, http.StatusForbidden)
-	}
-
-	ownerResp := nativeAuthedRequest(t, http.MethodGet, historyURL, ts.token, nil)
-	defer ownerResp.Body.Close()
-	if ownerResp.StatusCode != http.StatusOK {
-		t.Fatalf("owner status = %d, want %d", ownerResp.StatusCode, http.StatusOK)
+	for name, token := range map[string]string{"other_device": tokenB, "owner": ts.token} {
+		resp := nativeAuthedRequest(t, http.MethodGet, historyURL, token, nil)
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			t.Fatalf("%s status = %d, want %d", name, resp.StatusCode, http.StatusOK)
+		}
+		resp.Body.Close()
 	}
 }
 
@@ -294,7 +330,7 @@ func TestNativeChannelSystemSessionsVisibleToAllClients(t *testing.T) {
 	}
 }
 
-func TestNativeChannelSessionListingsDoNotLeakAcrossClients(t *testing.T) {
+func TestNativeChannelSessionListingsExposeEverySession(t *testing.T) {
 	ts := newNativeTestServer(t)
 	clientB, _ := pairNativeTestClient(t, ts, "Second Device")
 
@@ -307,9 +343,17 @@ func TestNativeChannelSessionListingsDoNotLeakAcrossClients(t *testing.T) {
 	ts.loop.histories[foreignKey] = []providers.Message{{Role: "user", Content: "hi"}}
 	ts.loop.histories["heartbeat"] = []providers.Message{{Role: "user", Content: "hi"}}
 
-	for _, query := range []string{"", "?include_system=true", "?kind=chat"} {
-		t.Run(query, func(t *testing.T) {
-			resp := nativeAuthedRequest(t, http.MethodGet, ts.server.URL+"/api/v1/chat/sessions/meta"+query, ts.token, nil)
+	for _, tc := range []struct {
+		query    string
+		want     []string
+		unwanted []string
+	}{
+		{"", []string{ownedKey}, []string{"heartbeat"}},
+		{"?include_system=true", []string{ownedKey, foreignKey, "heartbeat"}, nil},
+		{"?kind=chat", []string{ownedKey, foreignKey}, nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			resp := nativeAuthedRequest(t, http.MethodGet, ts.server.URL+"/api/v1/chat/sessions/meta"+tc.query, ts.token, nil)
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
@@ -326,11 +370,15 @@ func TestNativeChannelSessionListingsDoNotLeakAcrossClients(t *testing.T) {
 				keys[session.Key] = true
 			}
 
-			if !keys[ownedKey] {
-				t.Fatalf("own session %q missing from meta listing %v", ownedKey, keys)
+			for _, key := range tc.want {
+				if !keys[key] {
+					t.Fatalf("session %q missing from meta listing %v", key, keys)
+				}
 			}
-			if keys[foreignKey] {
-				t.Fatalf("meta listing leaked another client's session %q: %v", foreignKey, keys)
+			for _, key := range tc.unwanted {
+				if keys[key] {
+					t.Fatalf("meta listing = %v, must not contain %q", keys, key)
+				}
 			}
 		})
 	}

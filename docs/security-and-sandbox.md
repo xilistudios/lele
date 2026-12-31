@@ -248,9 +248,10 @@ differently:
   session — the callbacks carry the user id, so the username part is never what grants authority and a
   username change does not lock the requester out. Anything else gets a requester-mismatch notice and the
   request stays pending for its owner.
-- **Session surfaces** (native/WebUI, REST, WebSocket, TUI, CLI) have no per-user requester: the client that
-  owns the session key approves its own tool calls. Such a turn records an **empty** requester, so the
-  requester check cannot lock the card out; the session-ownership check is the whole authority.
+- **Session surfaces** (native/WebUI, REST, WebSocket, TUI, CLI) have no per-user requester: the approval is
+  resolved by any authenticated client of the session it belongs to. Such a turn records an **empty**
+  requester, so the requester check cannot lock the card out; the session-key check of the approval is the
+  whole authority.
 
 A callback also has to match the approval's session: the key is built with the same route builder the turn
 used, and a key that is empty on either side matches nothing (fail closed). Anonymous group admins all arrive
@@ -263,26 +264,33 @@ The native channel includes:
 - PIN-based pairing
 - bearer-token auth
 - refresh tokens
-- session ownership checks
 - CORS origin filtering
 - upload limits and TTL cleanup
 
-Clients can only access session keys within their own namespace.
+## Trust Model: One User, Many Sessions
+
+Lele's runtime is **single-user**: every session belongs to the same owner, so sessions are not security
+domains and there is no authorization *between* sessions. The security boundary is **authentication**:
+
+- an unknown, revoked or invalid token is rejected before any handler runs;
+- a client known to the `AuthManager` may read and drive **any** session of this runtime (its chats,
+  history, approvals, cron jobs and background processes), whichever client paired for that session;
+- channel-level boundaries stay where they are: the Telegram allowlist, pairing PINs, bearer tokens and
+  the upload/CORS rules are the real access control.
+
+What still depends on the session key is **lifecycle and routing**, never authority: stopping a session
+stops its own background processes and subagents, a session snapshot belongs to the turn that produced it,
+and outbound messages are delivered to the session/channel that owns them.
 
 ## Background Process Visibility
 
 Background processes started with `exec` (and the subagent work attached to a session) carry the session key
-that started them, and the `list_background_execs` / `get_background_exec_output` / `stop_background_exec`
-tools refuse to touch a process from another session:
+that started them (`OwnerSessionKey`), but that key is **lifecycle metadata, not an access check**:
+`list_background_execs`, `get_background_exec_output` and `stop_background_exec` operate on any process of
+the runtime, from any session, including a caller with no session key at all.
 
-- a process whose owner key matches the caller, or whose owner is a **descendant** of the caller
-  (`telegram:chat-1:subagent-2` is visible to `telegram:chat-1`), is visible — the `:`-separated
-  hierarchy is what lets a parent session reach its subagents;
-- sibling subagents are separate sessions and cannot see each other;
-- a process with **no** owner key is system-global (started by a cron job that names no session, for example)
-  and is visible to every caller;
-- a caller with **no** session key sees only the system-global processes. A keyless caller is not a privileged
-  caller: it cannot reach a session-owned process, and it cannot read or stop it.
+The owner key is still used for cleanup: when a session is stopped, the processes it started are stopped
+with it (`StopForSession`), which is why the key keeps being recorded.
 
 ## Upload Safety
 

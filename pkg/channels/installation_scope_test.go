@@ -67,33 +67,6 @@ func installationScopedSessionKeys() []string {
 	}
 }
 
-func TestInstallationScopedKeyClassification(t *testing.T) {
-	cases := map[string]bool{
-		"heartbeat":                            true,
-		"cron-1":                               true,
-		"cron-spawn-1":                         true,
-		"telegram:777001":                      true,
-		"discord:4242":                         true,
-		"agent:main:telegram:direct:777001":    true,
-		"agent:main:telegram:group:-100200":    true,
-		"agent:main:telegram:default:direct:1": true,
-		"agent:main:main":                      false,
-		"agent:main:direct:777001":             false,
-		"7f2f8a54-9c31-4ff2-8a1b-6f7f0f5b1c11": false,
-		"native:abc:chat":                      false,
-		"native:abc:telegram:777001":           false,
-		"abc":                                  false,
-	}
-
-	for sessionKey, want := range cases {
-		t.Run(sessionKey, func(t *testing.T) {
-			if got := isInstallationScopedKey(sessionKey); got != want {
-				t.Fatalf("isInstallationScopedKey(%q) = %v, want %v", sessionKey, got, want)
-			}
-		})
-	}
-}
-
 func TestNativeChannelInstallationScopedSessionsStayReachable(t *testing.T) {
 	ts := newNativeTestServer(t)
 	_, tokenB := pairNativeTestClient(t, ts, "Second Device")
@@ -125,7 +98,7 @@ func TestNativeChannelInstallationScopedSessionsStayReachable(t *testing.T) {
 	})
 }
 
-func TestNativeChannelNativeChatSessionsStayPrivate(t *testing.T) {
+func TestNativeChannelNativeChatSessionsOpenToEveryClient(t *testing.T) {
 	ts := newNativeTestServer(t)
 	_, tokenB := pairNativeTestClient(t, ts, "Second Device")
 
@@ -136,43 +109,40 @@ func TestNativeChannelNativeChatSessionsStayPrivate(t *testing.T) {
 	escaped := url.PathEscape(ownedKey)
 	agentBody, _ := json.Marshal(SessionAgentUpdateRequest{AgentID: "research"})
 	modelBody, _ := json.Marshal(SessionModelUpdateRequest{Model: "gpt-4o"})
-	sendBody, _ := json.Marshal(ChatSendRequest{SessionKey: ownedKey, Content: "hijack"})
+	sendBody, _ := json.Marshal(ChatSendRequest{SessionKey: ownedKey, Content: "message from another device"})
 
 	cases := []struct {
-		name   string
-		method string
-		path   string
-		body   []byte
+		name       string
+		method     string
+		path       string
+		body       []byte
+		wantStatus int
 	}{
-		{"read_history", http.MethodGet, "/api/v1/chat/sessions/" + escaped + "/history", nil},
-		{"send", http.MethodPost, "/api/v1/chat/send", sendBody},
-		{"clear", http.MethodPost, "/api/v1/chat/sessions/" + escaped + "/clear", nil},
-		{"delete", http.MethodDelete, "/api/v1/chat/sessions/" + escaped + "/", nil},
-		{"patch_agent", http.MethodPatch, "/api/v1/chat/sessions/" + escaped + "/agent", agentBody},
-		{"patch_model", http.MethodPatch, "/api/v1/chat/sessions/" + escaped + "/model", modelBody},
-		{"tools", http.MethodGet, "/api/v1/tools?session_key=" + escaped, nil},
-		{"models", http.MethodGet, "/api/v1/models?session_key=" + escaped, nil},
+		{"read_history", http.MethodGet, "/api/v1/chat/sessions/" + escaped + "/history", nil, http.StatusOK},
+		{"send", http.MethodPost, "/api/v1/chat/send", sendBody, http.StatusCreated},
+		{"patch_agent", http.MethodPatch, "/api/v1/chat/sessions/" + escaped + "/agent", agentBody, http.StatusOK},
+		{"patch_model", http.MethodPatch, "/api/v1/chat/sessions/" + escaped + "/model", modelBody, http.StatusOK},
+		{"tools", http.MethodGet, "/api/v1/tools?session_key=" + escaped, nil, http.StatusOK},
+		{"models", http.MethodGet, "/api/v1/models?session_key=" + escaped, nil, http.StatusOK},
+		{"clear", http.MethodPost, "/api/v1/chat/sessions/" + escaped + "/clear", nil, http.StatusOK},
+		{"delete", http.MethodDelete, "/api/v1/chat/sessions/" + escaped + "/", nil, http.StatusOK},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := nativeAuthedRequest(t, tc.method, ts.server.URL+tc.path, tokenB, tc.body)
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusForbidden {
-				t.Fatalf("foreign client status = %d, want %d", resp.StatusCode, http.StatusForbidden)
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
 			}
 		})
 	}
 
-	if agent := ts.loop.GetSessionAgent(ownedKey); agent != "main" {
-		t.Fatalf("foreign client rebound the agent to %q", agent)
+	if agent := ts.loop.GetSessionAgent(ownedKey); agent != "research" {
+		t.Fatalf("agent rebinding by another device = %q, want %q", agent, "research")
 	}
-	if model, pinned := ts.loop.sessionModels[ownedKey]; pinned {
-		t.Fatalf("foreign client rebound the model to %q", model)
-	}
-
-	if status := sessionHistoryStatus(t, ts, ts.token, ownedKey); status != http.StatusOK {
-		t.Fatalf("owner history status = %d, want %d", status, http.StatusOK)
+	if model, pinned := ts.loop.sessionModels[ownedKey]; !pinned || model != "gpt-4o" {
+		t.Fatalf("model rebinding by another device = %q (pinned=%v), want %q", model, pinned, "gpt-4o")
 	}
 }
 
@@ -193,7 +163,7 @@ func TestNativeChannelToolsAndModelsAllowInstallationScope(t *testing.T) {
 	}
 }
 
-func TestNativeChannelListingsExposeInstallationScopedSessions(t *testing.T) {
+func TestNativeChannelListingsExposeEverySessionOfTheRuntime(t *testing.T) {
 	ts := newNativeTestServer(t)
 	clientB, _ := pairNativeTestClient(t, ts, "Second Device")
 
@@ -220,16 +190,10 @@ func TestNativeChannelListingsExposeInstallationScopedSessions(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			keys := listedSessionKeys(t, ts, ts.token, path, "?include_system=true")
 
-			for _, key := range shared {
+			for _, key := range append(shared, callerSubagent, foreignKey, foreignSubagent) {
 				if !keys[key] {
-					t.Fatalf("installation-scoped session %q missing from %s: %v", key, path, keys)
+					t.Fatalf("session %q missing from %s: %v", key, path, keys)
 				}
-			}
-			if !keys[callerSubagent] {
-				t.Fatalf("owned-parent subagent %q missing from %s: %v", callerSubagent, path, keys)
-			}
-			if keys[foreignKey] || keys[foreignSubagent] {
-				t.Fatalf("%s leaked another client's sessions %q/%q: %v", path, foreignKey, foreignSubagent, keys)
 			}
 		})
 	}
@@ -238,9 +202,6 @@ func TestNativeChannelListingsExposeInstallationScopedSessions(t *testing.T) {
 		keys := listedSessionKeys(t, ts, ts.token, "/api/v1/chat/sessions", "?kind=heartbeat")
 		if !keys["heartbeat"] {
 			t.Fatalf("heartbeat kind tab lost the heartbeat session: %v", keys)
-		}
-		if keys[foreignKey] {
-			t.Fatalf("heartbeat kind tab leaked another client's session: %v", keys)
 		}
 	})
 }

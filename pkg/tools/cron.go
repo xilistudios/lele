@@ -88,11 +88,11 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"scope": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"global", "session"},
-				"description": "Optional: Job scope. 'global' (default) jobs deliver to this chat and are listed and changed here only from this chat; they remain visible on the WebUI cron page and in 'lele cron list'. 'session' jobs are tied to a session (this one, or the subagent session named by session_key) and notify it when completed.",
+				"description": "Optional: Job scope. 'global' (default) jobs deliver to the chat that created them; they are also visible on the WebUI cron page and in 'lele cron list'. 'session' jobs are tied to a session and notify it when completed.",
 			},
 			"session_key": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional: Session key to bind a session-scoped job to. It must be the current session or one of its subagent sessions; any other session key is rejected.",
+				"description": "Optional: Session key to bind a session-scoped job to. Defaults to the current session; any session of the runtime is accepted.",
 			},
 			"spawn": map[string]interface{}{
 				"type":        "object",
@@ -293,9 +293,6 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 
 	sessionKey := currentSessionKey
 	if sk, ok := args["session_key"].(string); ok && sk != "" {
-		if currentSessionKey == "" || !SessionKeysRelated(sk, currentSessionKey) {
-			return ErrorResult("session_key must be the current session or one of its subagent sessions")
-		}
 		sessionKey = sk
 	}
 
@@ -349,14 +346,7 @@ func (t *CronTool) addJob(ctx context.Context, args map[string]interface{}) *Too
 }
 
 func (t *CronTool) listJobs(ctx context.Context) *ToolResult {
-	channel, chatID, sessionKey := t.turnContext(ctx)
-
-	var visible []cron.CronJob
-	for _, j := range t.cronService.ListJobs(false) {
-		if jobBelongsToCaller(&j, channel, chatID, sessionKey) {
-			visible = append(visible, j)
-		}
-	}
+	visible := t.cronService.ListJobs(false)
 
 	if len(visible) == 0 {
 		return SilentResult("No scheduled jobs")
@@ -392,10 +382,6 @@ func (t *CronTool) removeJob(ctx context.Context, args map[string]interface{}) *
 		return ErrorResult("job_id is required for remove")
 	}
 
-	if !t.callerOwnsJob(ctx, jobID) {
-		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
-	}
-
 	if t.cronService.RemoveJob(jobID) {
 		return SilentResult(fmt.Sprintf("Cron job removed: %s", jobID))
 	}
@@ -408,10 +394,6 @@ func (t *CronTool) enableJob(ctx context.Context, args map[string]interface{}, e
 		return ErrorResult("job_id is required for enable/disable")
 	}
 
-	if !t.callerOwnsJob(ctx, jobID) {
-		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
-	}
-
 	job := t.cronService.EnableJob(jobID, enable)
 	if job == nil {
 		return ErrorResult(fmt.Sprintf("Job %s not found", jobID))
@@ -422,35 +404,6 @@ func (t *CronTool) enableJob(ctx context.Context, args map[string]interface{}, e
 		status = "disabled"
 	}
 	return SilentResult(fmt.Sprintf("Cron job '%s' %s", job.Name, status))
-}
-
-func (t *CronTool) callerOwnsJob(ctx context.Context, jobID string) bool {
-	job := t.cronService.GetJob(jobID)
-	if job == nil {
-		return false
-	}
-	channel, chatID, sessionKey := t.turnContext(ctx)
-	return jobBelongsToCaller(job, channel, chatID, sessionKey)
-}
-
-func jobBelongsToCaller(job *cron.CronJob, callerChannel, callerChatID, callerSessionKey string) bool {
-	if callerSessionKey == "" {
-		return true
-	}
-	if owner := job.Payload.SessionKey; owner != "" {
-		return SessionKeysRelated(owner, callerSessionKey)
-	}
-	if job.Payload.To == "" {
-		return true
-	}
-	if callerChatID != "" && job.Payload.To == callerChatID && job.Payload.Channel == callerChannel {
-		return true
-	}
-	origin := job.Payload.To
-	if job.Payload.Channel != "" && !strings.Contains(origin, ":") {
-		origin = job.Payload.Channel + ":" + origin
-	}
-	return SessionKeysRelated(origin, callerSessionKey)
 }
 
 func (t *CronTool) ExecuteJob(ctx context.Context, job *cron.CronJob) string {

@@ -204,12 +204,12 @@ Typical causes:
 
 ## Native Session Access Denied
 
-The native API enforces session ownership.
+The native API rejects a caller the `AuthManager` does not know, so `403 session_forbidden`
+means the client behind the token is no longer paired (revoked, or paired by another process
+whose store has not been reloaded yet). Re-pair the device and retry.
 
-Make sure you only use session keys in your own namespace, for example:
-
-- `native:<client_id>`
-- `native:<client_id>:<suffix>`
+Sessions themselves are not restricted: the runtime is single-user, and any paired client may
+read and drive any session key.
 
 ## Web Server Not Starting
 

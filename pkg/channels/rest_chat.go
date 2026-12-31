@@ -685,41 +685,6 @@ func classifySessionKeyKind(sessionKey string) string {
 	return "chat"
 }
 
-var channelSessionKeyChannels = map[string]bool{
-	"telegram": true,
-	"discord":  true,
-	"slack":    true,
-	"whatsapp": true,
-	"feishu":   true,
-	"dingtalk": true,
-	"onebot":   true,
-	"qq":       true,
-	"line":     true,
-	"maixcam":  true,
-}
-
-func isInstallationScopedKey(sessionKey string) bool {
-	switch classifySessionKeyKind(sessionKey) {
-	case "heartbeat", "cron", "cron-spawn":
-		return true
-	}
-	return isChannelScopedSessionKey(sessionKey)
-}
-
-func isChannelScopedSessionKey(sessionKey string) bool {
-	parts := strings.Split(sessionKey, ":")
-	if len(parts) < 2 {
-		return false
-	}
-	if parts[0] == "agent" {
-		if len(parts) < 4 {
-			return false
-		}
-		return channelSessionKeyChannels[parts[2]]
-	}
-	return channelSessionKeyChannels[parts[0]]
-}
-
 func (n *NativeChannel) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	var req CreateSessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
