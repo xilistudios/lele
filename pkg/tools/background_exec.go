@@ -69,20 +69,6 @@ type BackgroundProcess struct {
 	mu              sync.RWMutex
 }
 
-func (p *BackgroundProcess) VisibleTo(callerSessionKey string) bool {
-	p.mu.RLock()
-	owner := p.OwnerSessionKey
-	p.mu.RUnlock()
-
-	if owner == "" {
-		return true
-	}
-	if callerSessionKey == "" {
-		return false
-	}
-	return SessionKeysRelated(owner, callerSessionKey)
-}
-
 func (p *BackgroundProcess) Output() string {
 	out := p.stdout.String()
 	errOut := p.stderr.String()
@@ -242,36 +228,6 @@ func (m *BackgroundProcessManager) ListRunning() []*BackgroundProcess {
 		result = append(result, m.processes[id])
 	}
 	return result
-}
-
-func (m *BackgroundProcessManager) ListForSession(sessionKey string) []*BackgroundProcess {
-	all := m.List()
-	result := make([]*BackgroundProcess, 0, len(all))
-	for _, p := range all {
-		if p.VisibleTo(sessionKey) {
-			result = append(result, p)
-		}
-	}
-	return result
-}
-
-func (m *BackgroundProcessManager) ListRunningForSession(sessionKey string) []*BackgroundProcess {
-	all := m.ListRunning()
-	result := make([]*BackgroundProcess, 0, len(all))
-	for _, p := range all {
-		if p.VisibleTo(sessionKey) {
-			result = append(result, p)
-		}
-	}
-	return result
-}
-
-func (m *BackgroundProcessManager) GetForSession(id, sessionKey string) (*BackgroundProcess, bool) {
-	p, ok := m.Get(id)
-	if !ok || !p.VisibleTo(sessionKey) {
-		return nil, false
-	}
-	return p, true
 }
 
 func (m *BackgroundProcessManager) Stop(id string) bool {
@@ -441,13 +397,12 @@ func (t *ListBackgroundExecsTool) Parameters() map[string]interface{} {
 
 func (t *ListBackgroundExecsTool) Execute(ctx context.Context, args map[string]interface{}) *ToolResult {
 	includeCompleted, _ := args["include_completed"].(bool)
-	_, sessionKey := AgentToolContextFromCtx(ctx)
 
 	var procs []*BackgroundProcess
 	if includeCompleted {
-		procs = t.manager.ListForSession(sessionKey)
+		procs = t.manager.List()
 	} else {
-		procs = t.manager.ListRunningForSession(sessionKey)
+		procs = t.manager.ListRunning()
 	}
 
 	if len(procs) == 0 {
@@ -502,9 +457,7 @@ func (t *GetBackgroundExecOutputTool) Execute(ctx context.Context, args map[stri
 	if !ok || id == "" {
 		return ErrorResult("id is required")
 	}
-	_, sessionKey := AgentToolContextFromCtx(ctx)
-
-	p, ok := t.manager.GetForSession(id, sessionKey)
+	p, ok := t.manager.Get(id)
 	if !ok {
 		return ErrorResult(fmt.Sprintf("background process not found: %s", id))
 	}
@@ -577,9 +530,7 @@ func (t *StopBackgroundExecTool) Execute(ctx context.Context, args map[string]in
 	if !ok || id == "" {
 		return ErrorResult("id is required")
 	}
-	_, sessionKey := AgentToolContextFromCtx(ctx)
-
-	p, exists := t.manager.GetForSession(id, sessionKey)
+	p, exists := t.manager.Get(id)
 	if !exists {
 		return ErrorResult(fmt.Sprintf("background process not found: %s", id))
 	}

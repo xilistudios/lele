@@ -486,34 +486,6 @@ func TestBackgroundProcessManager_StopForSession(t *testing.T) {
 	}
 }
 
-func TestBackgroundProcessVisibleTo_SessionFamily(t *testing.T) {
-	tests := []struct {
-		name    string
-		owner   string
-		caller  string
-		wantVis bool
-	}{
-		{"exact", "telegram:123", "telegram:123", true},
-		{"ancestor prefix", "telegram:123:subagent-1", "telegram:123", true},
-		{"descendant sees parent-owned", "telegram:123", "telegram:123:subagent-1", true},
-		{"qualified vs bare (issue #230)", "native:uuid", "uuid", true},
-		{"agent runtime vs origin", "agent:main:telegram:123", "telegram:123", true},
-		{"sibling isolated", "telegram:123:chat:1", "telegram:123:chat:2", false},
-		{"cross-channel isolated", "native:uuid", "telegram:uuid", false},
-		{"unowned visible", "", "telegram:123", true},
-		{"unowned visible to a keyless caller", "", "", true},
-		{"keyless caller denied an owned process", "telegram:123", "", false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			p := &BackgroundProcess{ID: "bg-1", OwnerSessionKey: tc.owner}
-			if got := p.VisibleTo(tc.caller); got != tc.wantVis {
-				t.Errorf("VisibleTo(%q) for owner %q = %v, want %v", tc.caller, tc.owner, got, tc.wantVis)
-			}
-		})
-	}
-}
-
 func TestBackgroundProcessManager_MarkCompletedKeepsTerminal(t *testing.T) {
 	tests := []struct {
 		name       string
