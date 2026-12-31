@@ -215,7 +215,12 @@ func (lr *llmRunnerImpl) runAgentLoop(ctx context.Context, agent *AgentInstance,
 	}
 
 	opts.midTurnQueue = noticeQueue
-	opts.signals = &turnSignals{}
+	// Preserve a caller-owned signals pointer (e.g. processMessageWith's
+	// direct/CLI path) so the caller can observe responseTruncated() after
+	// runAgentLoop returns; only allocate a fresh one when none was given.
+	if opts.signals == nil {
+		opts.signals = &turnSignals{}
+	}
 	finalContent, iteration, err := lr.runLLMIteration(runCtx, agent, messages, opts)
 	if err != nil {
 		if agent.LLMLoopTimeoutMinutes > 0 && errors.Is(err, context.DeadlineExceeded) {
