@@ -119,6 +119,66 @@
       "tool_call": true
     },
     {
+      "id": "deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "context_window": 1000000,
+      "max_output": 384000,
+      "thinking_levels": [
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "glm-5.3",
+      "name": "GLM-5.3",
+      "context_window": 1000000,
+      "max_output": 131072,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "hy3",
+      "name": "Hy3",
+      "context_window": 256000,
+      "max_output": 128000,
+      "thinking_levels": [
+        "low",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "hy4-preview",
+      "name": "Hy4 preview",
+      "context_window": 1048576,
+      "max_output": 65536,
+      "thinking_levels": [
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
+      "id": "step-5-preview",
+      "name": "Step 5 Preview",
+      "context_window": 1000000,
+      "max_output": 65536,
+      "vision": true,
+      "thinking_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "reasoning": true,
+      "tool_call": true
+    },
+    {
       "id": "gpt-5.6-luna",
       "protocol": "responses",
       "name": "GPT-5.6 Luna",
@@ -362,19 +422,6 @@
       "tool_call": true
     },
     {
-      "id": "kimi-k3.1-pro-fast",
-      "name": "Kimi K3.1 Pro Fast",
-      "context_window": 1048576,
-      "max_output": 1048576,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
       "id": "kimi-k3.2-flash",
       "name": "Kimi K3.2 Flash",
       "context_window": 1048576,
@@ -406,61 +453,6 @@
       "name": "MiMo-V2.6-Flash",
       "context_window": 1048576,
       "max_output": 131072,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "mimo-v2.6-pro",
-      "name": "MiMo-V2.6-Pro",
-      "context_window": 1048576,
-      "max_output": 131072,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "muse-ember-1.1",
-      "name": "Muse Ember 1.1",
-      "context_window": 1048576,
-      "max_output": 270000,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "qwen4-max",
-      "name": "Qwen4 Max",
-      "context_window": 1000000,
-      "max_output": 262144,
-      "vision": true,
-      "thinking_levels": [
-        "low",
-        "high"
-      ],
-      "reasoning": true,
-      "tool_call": true
-    },
-    {
-      "id": "step-5",
-      "name": "Step 5",
-      "context_window": 1000000,
-      "max_output": 65536,
       "vision": true,
       "thinking_levels": [
         "low",
