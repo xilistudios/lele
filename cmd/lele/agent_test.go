@@ -16,7 +16,10 @@ import (
 )
 
 func TestParseCLIArgs_Default(t *testing.T) {
-	args := parseCLIArgs([]string{}, "")
+	args, err := parseCLIArgs([]string{}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "" {
 		t.Errorf("message = %q, want %q", args.message, "")
 	}
@@ -32,7 +35,10 @@ func TestParseCLIArgs_Default(t *testing.T) {
 }
 
 func TestParseCLIArgs_MessageShort(t *testing.T) {
-	args := parseCLIArgs([]string{"-m", "hello world"}, "")
+	args, err := parseCLIArgs([]string{"-m", "hello world"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "hello world" {
 		t.Errorf("message = %q, want %q", args.message, "hello world")
 	}
@@ -42,7 +48,10 @@ func TestParseCLIArgs_MessageShort(t *testing.T) {
 }
 
 func TestParseCLIArgs_MessageLong(t *testing.T) {
-	args := parseCLIArgs([]string{"--message", "test message"}, "")
+	args, err := parseCLIArgs([]string{"--message", "test message"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "test message" {
 		t.Errorf("message = %q, want %q", args.message, "test message")
 	}
@@ -52,7 +61,10 @@ func TestParseCLIArgs_MessageLong(t *testing.T) {
 }
 
 func TestParseCLIArgs_SessionShort(t *testing.T) {
-	args := parseCLIArgs([]string{"-s", "my-session"}, "")
+	args, err := parseCLIArgs([]string{"-s", "my-session"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "" {
 		t.Errorf("message = %q, want %q", args.message, "")
 	}
@@ -62,7 +74,10 @@ func TestParseCLIArgs_SessionShort(t *testing.T) {
 }
 
 func TestParseCLIArgs_SessionLong(t *testing.T) {
-	args := parseCLIArgs([]string{"--session", "custom-session"}, "")
+	args, err := parseCLIArgs([]string{"--session", "custom-session"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "" {
 		t.Errorf("message = %q, want %q", args.message, "")
 	}
@@ -72,21 +87,30 @@ func TestParseCLIArgs_SessionLong(t *testing.T) {
 }
 
 func TestParseCLIArgs_DebugFlag(t *testing.T) {
-	args := parseCLIArgs([]string{"--debug"}, "")
+	args, err := parseCLIArgs([]string{"--debug"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.debug {
 		t.Error("debug = false, want true")
 	}
 }
 
 func TestParseCLIArgs_DebugShort(t *testing.T) {
-	args := parseCLIArgs([]string{"-d"}, "")
+	args, err := parseCLIArgs([]string{"-d"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.debug {
 		t.Error("debug = false, want true")
 	}
 }
 
 func TestParseCLIArgs_DebugAndVerboseCombined(t *testing.T) {
-	args := parseCLIArgs([]string{"--debug", "--verbose"}, "")
+	args, err := parseCLIArgs([]string{"--debug", "--verbose"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.debug {
 		t.Error("debug = false, want true")
 	}
@@ -96,7 +120,10 @@ func TestParseCLIArgs_DebugAndVerboseCombined(t *testing.T) {
 }
 
 func TestParseCLIArgs_VerboseAndDebugCombined(t *testing.T) {
-	args := parseCLIArgs([]string{"-v", "-d"}, "")
+	args, err := parseCLIArgs([]string{"-v", "-d"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.debug {
 		t.Error("debug = false, want true")
 	}
@@ -106,23 +133,32 @@ func TestParseCLIArgs_VerboseAndDebugCombined(t *testing.T) {
 }
 
 func TestParseCLIArgs_VerboseFlag(t *testing.T) {
-	args := parseCLIArgs([]string{"--verbose"}, "")
+	args, err := parseCLIArgs([]string{"--verbose"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.verbose {
 		t.Error("verbose = false, want true")
 	}
 }
 
 func TestParseCLIArgs_VerboseShort(t *testing.T) {
-	args := parseCLIArgs([]string{"-v"}, "")
+	args, err := parseCLIArgs([]string{"-v"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.verbose {
 		t.Error("verbose = false, want true")
 	}
 }
 
 func TestParseCLIArgs_AllFlags(t *testing.T) {
-	args := parseCLIArgs([]string{
+	args, err := parseCLIArgs([]string{
 		"-d", "-v", "-m", "hello", "-s", "test-sess",
 	}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "hello" {
 		t.Errorf("message = %q, want %q", args.message, "hello")
 	}
@@ -137,42 +173,108 @@ func TestParseCLIArgs_AllFlags(t *testing.T) {
 	}
 }
 
-func TestParseCLIArgs_UnknownFlagIgnored(t *testing.T) {
-	args := parseCLIArgs([]string{
-		"--unknown", "value", "-m", "test",
-	}, "")
-	if args.message != "test" {
-		t.Errorf("message = %q, want %q", args.message, "test")
+func TestParseCLIArgs_UnknownFlagRejected(t *testing.T) {
+	// M2: an unrecognised flag must be a usage error, not silently
+	// ignored (the old behaviour ran the message anyway).
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "long flag", args: []string{"--bogus", "-m", "hi"}, want: `unknown flag "--bogus" for lele agent`},
+		{name: "long flag with equals", args: []string{"--bogus=42", "-m", "hi"}, want: `unknown flag "--bogus" for lele agent`},
+		{name: "short flag", args: []string{"-z", "-m", "hi"}, want: `unknown flag "-z" for lele agent`},
+		{name: "typo of --model", args: []string{"--modle", "x", "-m", "hi"}, want: `unknown flag "--modle" for lele agent`},
+		{name: "typo of --session", args: []string{"--sesssion", "x", "-m", "hi"}, want: `unknown flag "--sesssion" for lele agent`},
+		{name: "unknown flag after a valid one", args: []string{"-m", "hi", "--bogus"}, want: `unknown flag "--bogus" for lele agent`},
+		{name: "combined short flags are not recognised", args: []string{"-dv", "-m", "hi"}, want: `unknown flag "-dv" for lele agent`},
 	}
-	if args.sessionKey != "cli:default" {
-		t.Errorf("session = %q, want %q", args.sessionKey, "cli:default")
-	}
-	if args.debug {
-		t.Error("debug = true, want false")
-	}
-	if args.verbose {
-		t.Error("verbose = true, want false")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := parseCLIArgs(tt.args, ""); err == nil {
+				t.Fatalf("parseCLIArgs(%v) error = nil, want %q", tt.args, tt.want)
+			} else if err.Error() != tt.want {
+				t.Errorf("parseCLIArgs(%v) error = %q, want %q", tt.args, err.Error(), tt.want)
+			}
+		})
 	}
 }
 
 func TestParseCLIArgs_MessageMissingValue(t *testing.T) {
-	args := parseCLIArgs([]string{"-m"}, "")
-	if args.message != "" {
-		t.Errorf("message = %q, want empty (no value to consume)", args.message)
+	// M2: `agent -m` / `--message` with no following argument is a
+	// usage error, not interactive mode.
+	for _, args := range [][]string{{"-m"}, {"--message"}} {
+		if _, err := parseCLIArgs(args, ""); err == nil {
+			t.Errorf("parseCLIArgs(%v) error = nil, want a missing-value error", args)
+		} else if !strings.Contains(err.Error(), "requires a value") {
+			t.Errorf("parseCLIArgs(%v) error = %q, want a 'requires a value' error", args, err.Error())
+		}
 	}
 }
 
 func TestParseCLIArgs_SessionMissingValue(t *testing.T) {
-	args := parseCLIArgs([]string{"-s"}, "")
-	if args.sessionKey != "cli:default" {
-		t.Errorf("session = %q, want default (no value to consume)", args.sessionKey)
+	if _, err := parseCLIArgs([]string{"-s"}, ""); err == nil {
+		t.Fatal("parseCLIArgs([-s]) error = nil, want a missing-value error")
+	} else if !strings.Contains(err.Error(), "-s requires a value") {
+		t.Errorf("parseCLIArgs([-s]) error = %q, want a '-s requires a value' error", err.Error())
+	}
+}
+
+func TestParseCLIArgs_ValueFlagMissingValue(t *testing.T) {
+	// Every value-taking flag, not just -m/-s, errors at end of args.
+	for _, args := range [][]string{
+		{"--session"}, {"--agent"}, {"--model"}, {"--path"}, {"--cwd"}, {"-c"}, {"--config-dir"},
+	} {
+		if _, err := parseCLIArgs(args, ""); err == nil {
+			t.Errorf("parseCLIArgs(%v) error = nil, want a missing-value error", args)
+		} else if !strings.Contains(err.Error(), "requires a value") {
+			t.Errorf("parseCLIArgs(%v) error = %q, want a 'requires a value' error", args, err.Error())
+		}
+	}
+}
+
+func TestParseCLIArgs_RecognisedFlagsStillParse(t *testing.T) {
+	// M2 guard: rejecting unknown flags must not break valid flags,
+	// their values, or a message/session in either order.
+	args, err := parseCLIArgs([]string{"-m", "hi", "-s", "x"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
+	if args.message != "hi" || args.sessionKey != "x" {
+		t.Errorf("parseCLIArgs(-m hi -s x) = message %q session %q, want %q / %q", args.message, args.sessionKey, "hi", "x")
+	}
+
+	args, err = parseCLIArgs([]string{
+		"--agent", "coder", "--model=anthropic:claude-sonnet", "--path", "/tmp/project",
+		"-m", "run", "--session", "work", "-v", "-d",
+	}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
+	if args.agentID != "coder" || args.model != "anthropic:claude-sonnet" || args.path != "/tmp/project" ||
+		args.message != "run" || args.sessionKey != "work" || !args.verbose || !args.debug {
+		t.Errorf("combined parse = %+v, want agent coder, model anthropic:claude-sonnet, path /tmp/project, message run, session work, verbose+debug", args)
+	}
+
+	// The global -c/--config-dir flag is accepted (main handles it
+	// before dispatch) and does not consume the message.
+	args, err = parseCLIArgs([]string{"-c", "/tmp/cfg", "-m", "hi"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs with -c: %v", err)
+	}
+	if args.message != "hi" {
+		t.Errorf("message = %q, want %q", args.message, "hi")
 	}
 }
 
 func TestParseCLIArgs_MessageWithSession(t *testing.T) {
-	args := parseCLIArgs([]string{
+	args, err := parseCLIArgs([]string{
 		"-m", "query", "-s", "work-session",
 	}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "query" {
 		t.Errorf("message = %q, want %q", args.message, "query")
 	}
@@ -182,9 +284,12 @@ func TestParseCLIArgs_MessageWithSession(t *testing.T) {
 }
 
 func TestParseCLIArgs_SessionWithMessage(t *testing.T) {
-	args := parseCLIArgs([]string{
+	args, err := parseCLIArgs([]string{
 		"-s", "work-session", "-m", "query",
 	}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "query" {
 		t.Errorf("message = %q, want %q", args.message, "query")
 	}
@@ -194,14 +299,20 @@ func TestParseCLIArgs_SessionWithMessage(t *testing.T) {
 }
 
 func TestParseCLIArgs_DebugFlagMultipleTimes(t *testing.T) {
-	args := parseCLIArgs([]string{"--debug", "-d"}, "")
+	args, err := parseCLIArgs([]string{"--debug", "-d"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if !args.debug {
 		t.Error("debug = false, want true")
 	}
 }
 
 func TestParseCLIArgs_OnlyFlagsNoArgs(t *testing.T) {
-	args := parseCLIArgs([]string{"-d", "-s", "cli:default"}, "")
+	args, err := parseCLIArgs([]string{"-d", "-s", "cli:default"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.message != "" {
 		t.Errorf("message = %q, want %q", args.message, "")
 	}
@@ -214,7 +325,10 @@ func TestParseCLIArgs_OnlyFlagsNoArgs(t *testing.T) {
 }
 
 func TestParseCLIArgs_EqualsSyntax(t *testing.T) {
-	args := parseCLIArgs([]string{"--session=574f2fc5-3e50-4415-9e7d-aa70e4d4ab36", "--message=hello"}, "")
+	args, err := parseCLIArgs([]string{"--session=574f2fc5-3e50-4415-9e7d-aa70e4d4ab36", "--message=hello"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.sessionKey != "574f2fc5-3e50-4415-9e7d-aa70e4d4ab36" {
 		t.Errorf("session = %q, want %q", args.sessionKey, "574f2fc5-3e50-4415-9e7d-aa70e4d4ab36")
 	}
@@ -222,7 +336,10 @@ func TestParseCLIArgs_EqualsSyntax(t *testing.T) {
 		t.Errorf("msg = %q, want %q", args.message, "hello")
 	}
 
-	args2 := parseCLIArgs([]string{"-s=test-session", "-m=world"}, "")
+	args2, err := parseCLIArgs([]string{"-s=test-session", "-m=world"}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args2.sessionKey != "test-session" {
 		t.Errorf("session = %q, want %q", args2.sessionKey, "test-session")
 	}
@@ -251,7 +368,10 @@ func TestParseCLIArgs_AgentAndModelAndPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args := parseCLIArgs(tt.args, "")
+			args, err := parseCLIArgs(tt.args, "")
+			if err != nil {
+				t.Fatalf("parseCLIArgs: %v", err)
+			}
 			if args.agentID != tt.wantAgent {
 				t.Errorf("agentID = %q, want %q", args.agentID, tt.wantAgent)
 			}
@@ -269,7 +389,7 @@ func TestParseCLIArgs_AgentAndModelAndPath(t *testing.T) {
 }
 
 func TestParseCLIArgs_AgentModelPathCombined(t *testing.T) {
-	args := parseCLIArgs([]string{
+	args, err := parseCLIArgs([]string{
 		"--agent", "coder",
 		"--model=anthropic:claude-sonnet",
 		"--path", "/tmp/project",
@@ -277,6 +397,9 @@ func TestParseCLIArgs_AgentModelPathCombined(t *testing.T) {
 		"-s", "work",
 		"-v",
 	}, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.agentID != "coder" {
 		t.Errorf("agentID = %q, want %q", args.agentID, "coder")
 	}
@@ -307,7 +430,10 @@ func TestParseCLIArgs_MessageListStaysRunMode(t *testing.T) {
 		if _, _, ok := agentSubcommand(argv); ok {
 			t.Fatalf("agentSubcommand(%v) routed the message to a gateway subcommand", argv)
 		}
-		args := parseCLIArgs(argv, "")
+		args, err := parseCLIArgs(argv, "")
+		if err != nil {
+			t.Fatalf("parseCLIArgs: %v", err)
+		}
 		if args.message != "list" {
 			t.Errorf("parseCLIArgs(%v).message = %q, want %q", argv, args.message, "list")
 		}
@@ -332,7 +458,10 @@ func TestAgentSessionFlagReachesAgentCmd(t *testing.T) {
 			if len(remaining) == 0 || remaining[0] != "agent" {
 				t.Fatalf("parseSessionFlag(%v) left %v, want the agent subcommand first", tt.argv, remaining)
 			}
-			args := parseCLIArgs(remaining[1:], sessionID)
+			args, err := parseCLIArgs(remaining[1:], sessionID)
+			if err != nil {
+				t.Fatalf("parseCLIArgs: %v", err)
+			}
 			if args.sessionKey != "project-a" {
 				t.Errorf("lele agent ran with session %q, want the requested %q", args.sessionKey, "project-a")
 			}
@@ -341,17 +470,26 @@ func TestAgentSessionFlagReachesAgentCmd(t *testing.T) {
 }
 
 func TestParseCLIArgs_DefaultSession(t *testing.T) {
-	args := parseCLIArgs(nil, "project-a")
+	args, err := parseCLIArgs(nil, "project-a")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.sessionKey != "project-a" {
 		t.Errorf("session = %q, want the globally requested %q", args.sessionKey, "project-a")
 	}
 
-	args = parseCLIArgs([]string{"-s", "explicit"}, "project-a")
+	args, err = parseCLIArgs([]string{"-s", "explicit"}, "project-a")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.sessionKey != "explicit" {
 		t.Errorf("session = %q, want the per-command %q", args.sessionKey, "explicit")
 	}
 
-	args = parseCLIArgs(nil, "")
+	args, err = parseCLIArgs(nil, "")
+	if err != nil {
+		t.Fatalf("parseCLIArgs: %v", err)
+	}
 	if args.sessionKey != "cli:default" {
 		t.Errorf("session = %q, want the fallback %q", args.sessionKey, "cli:default")
 	}
@@ -682,6 +820,41 @@ func TestRunAgentCommand_AppliesRunOptions(t *testing.T) {
 				if !strings.Contains(stderr, want) {
 					t.Errorf("stderr is missing %q\nstderr:\n%s", want, stderr)
 				}
+			}
+		})
+	}
+}
+
+func TestRunAgentCommand_UnknownFlagAndMissingValueAreUsageErrors(t *testing.T) {
+	// M2: unknown flags and a valueless -m/--message must fail with
+	// rc != 0 before any session runs (in particular, `-m` alone
+	// must not drop into interactive mode). No config fixture is
+	// needed: parsing happens before loadConfig.
+	tests := []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{name: "unknown long flag", argv: []string{"--bogus", "-m", "/status"}, want: `unknown flag "--bogus" for lele agent`},
+		{name: "unknown long flag with equals", argv: []string{"--bogus=42", "-m", "/status"}, want: `unknown flag "--bogus" for lele agent`},
+		{name: "unknown short flag", argv: []string{"-z", "-m", "/status"}, want: `unknown flag "-z" for lele agent`},
+		{name: "typo of --model", argv: []string{"--modle", "x", "-m", "/status"}, want: `unknown flag "--modle" for lele agent`},
+		{name: "message flag without a value", argv: []string{"-m"}, want: "-m requires a value"},
+		{name: "long message flag without a value", argv: []string{"--message"}, want: "--message requires a value"},
+		{name: "session flag without a value", argv: []string{"-s"}, want: "-s requires a value"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, code := runAgentCommandForTest("", tt.argv...)
+			if code == 0 {
+				t.Fatalf("runAgentCommand(%v) code = 0, want != 0\nstdout:\n%s\nstderr:\n%s", tt.argv, stdout, stderr)
+			}
+			if !strings.Contains(stderr, tt.want) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.want)
+			}
+			if strings.Contains(stdout, "Interactive mode") {
+				t.Errorf("stdout entered interactive mode for %v\nstdout:\n%s", tt.argv, stdout)
 			}
 		})
 	}

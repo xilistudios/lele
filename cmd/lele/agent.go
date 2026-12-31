@@ -32,27 +32,58 @@ type cliRunArgs struct {
 	path       string
 }
 
-func parseCLIArgs(args []string, defaultSession string) cliRunArgs {
+// parseCLIArgs parses the run-mode flags of `lele agent` (the form that
+// takes -m/--message). It returns an error for any flag that is not in
+// the recognised set, and for a value-taking flag left without a value
+// at the end of args, instead of silently ignoring it and falling
+// through to interactive mode. Recognised flags:
+//
+//	-d/--debug, -v/--verbose (boolean)
+//	-m/--message, -s/--session, --agent, --model, --path/--cwd (value)
+//	-c/--config-dir (value; global flag, already handled by main, accepted
+//	here so direct callers do not see a spurious unknown-flag error)
+//
+// Both the bare form (-m value) and the equals form (-m=value) are
+// accepted for every value flag. A lone "-" and bare positional args
+// keep their previous behaviour (ignored); "--" stops flag parsing.
+func parseCLIArgs(args []string, defaultSession string) (cliRunArgs, error) {
 	parsed := cliRunArgs{sessionKey: defaultSession}
 	if parsed.sessionKey == "" {
 		parsed.sessionKey = defaultCLISession
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if strings.HasPrefix(arg, "--session=") {
+		if arg == "--" {
+			// Terminator: the rest are positionals, not flags.
+			return parsed, nil
+		}
+		switch {
+		case strings.HasPrefix(arg, "--session="):
 			parsed.sessionKey = strings.TrimPrefix(arg, "--session=")
 			continue
-		}
-		if strings.HasPrefix(arg, "-s=") {
+		case strings.HasPrefix(arg, "-s="):
 			parsed.sessionKey = strings.TrimPrefix(arg, "-s=")
 			continue
-		}
-		if strings.HasPrefix(arg, "--message=") {
+		case strings.HasPrefix(arg, "--message="):
 			parsed.message = strings.TrimPrefix(arg, "--message=")
 			continue
-		}
-		if strings.HasPrefix(arg, "-m=") {
+		case strings.HasPrefix(arg, "-m="):
 			parsed.message = strings.TrimPrefix(arg, "-m=")
+			continue
+		case strings.HasPrefix(arg, "--agent="):
+			parsed.agentID = strings.TrimPrefix(arg, "--agent=")
+			continue
+		case strings.HasPrefix(arg, "--model="):
+			parsed.model = strings.TrimPrefix(arg, "--model=")
+			continue
+		case strings.HasPrefix(arg, "--path="):
+			parsed.path = strings.TrimPrefix(arg, "--path=")
+			continue
+		case strings.HasPrefix(arg, "--cwd="):
+			parsed.path = strings.TrimPrefix(arg, "--cwd=")
+			continue
+		case strings.HasPrefix(arg, "--config-dir="), strings.HasPrefix(arg, "-c="):
+			// Global flag handled by main before dispatch; accept and ignore.
 			continue
 		}
 		switch arg {
@@ -61,44 +92,69 @@ func parseCLIArgs(args []string, defaultSession string) cliRunArgs {
 		case "--verbose", "-v":
 			parsed.verbose = true
 		case "-m", "--message":
-			if i+1 < len(args) {
-				parsed.message = args[i+1]
-				i++
+			value, err := flagValue(args, &i, arg)
+			if err != nil {
+				return parsed, err
 			}
+			parsed.message = value
 		case "-s", "--session":
-			if i+1 < len(args) {
-				parsed.sessionKey = args[i+1]
-				i++
+			value, err := flagValue(args, &i, arg)
+			if err != nil {
+				return parsed, err
 			}
+			parsed.sessionKey = value
 		case "--agent":
-			if i+1 < len(args) {
-				parsed.agentID = args[i+1]
-				i++
+			value, err := flagValue(args, &i, arg)
+			if err != nil {
+				return parsed, err
 			}
+			parsed.agentID = value
 		case "--model":
-			if i+1 < len(args) {
-				parsed.model = args[i+1]
-				i++
+			value, err := flagValue(args, &i, arg)
+			if err != nil {
+				return parsed, err
 			}
+			parsed.model = value
 		case "--path", "--cwd":
-			if i+1 < len(args) {
-				parsed.path = args[i+1]
-				i++
+			value, err := flagValue(args, &i, arg)
+			if err != nil {
+				return parsed, err
+			}
+			parsed.path = value
+		case "-c", "--config-dir":
+			// Global flag handled by main before dispatch; accept and
+			// ignore, but still require its value like any other flag.
+			if _, err := flagValue(args, &i, arg); err != nil {
+				return parsed, err
 			}
 		default:
-			switch {
-			case strings.HasPrefix(arg, "--agent="):
-				parsed.agentID = strings.TrimPrefix(arg, "--agent=")
-			case strings.HasPrefix(arg, "--model="):
-				parsed.model = strings.TrimPrefix(arg, "--model=")
-			case strings.HasPrefix(arg, "--path="):
-				parsed.path = strings.TrimPrefix(arg, "--path=")
-			case strings.HasPrefix(arg, "--cwd="):
-				parsed.path = strings.TrimPrefix(arg, "--cwd=")
+			if strings.HasPrefix(arg, "-") && arg != "-" {
+				return parsed, fmt.Errorf("unknown flag %q for lele agent", unknownFlagName(arg))
 			}
+			// Bare positional args are ignored, as before.
 		}
 	}
-	return parsed
+	return parsed, nil
+}
+
+// flagValue consumes the argument following the flag at *i and advances
+// *i to it. It reports an error when the flag is the last argument, so
+// a missing value is a usage error instead of a silent fall-through.
+func flagValue(args []string, i *int, flag string) (string, error) {
+	if *i+1 >= len(args) {
+		return "", fmt.Errorf("%s requires a value", flag)
+	}
+	*i++
+	return args[*i], nil
+}
+
+// unknownFlagName reports the flag part of an unrecognised argument,
+// dropping any "=value" suffix so "--bogus=42" is reported as "--bogus".
+func unknownFlagName(arg string) string {
+	if idx := strings.Index(arg, "="); idx >= 0 {
+		return arg[:idx]
+	}
+	return arg
 }
 
 func availableAgentIDs(cfg *config.Config) []string {
@@ -204,11 +260,16 @@ func runAgentCommand(sessionID string, argv []string, out, errOut io.Writer) int
 	if name, rest, ok := agentSubcommand(argv); ok {
 		return agentControlMain(name, rest, sessionID, out, errOut)
 	}
+	parsed, err := parseCLIArgs(argv, sessionID)
+	if err != nil {
+		fmt.Fprintf(errOut, "Error: %v\n", err)
+		return 1
+	}
 	if err := anchorConfigDir(); err != nil {
 		fmt.Fprintf(errOut, "Error: %v\n", err)
 		return 1
 	}
-	return runAgentSession(parseCLIArgs(argv, sessionID), out, errOut)
+	return runAgentSession(parsed, out, errOut)
 }
 
 func runAgentSession(args cliRunArgs, out, errOut io.Writer) int {
