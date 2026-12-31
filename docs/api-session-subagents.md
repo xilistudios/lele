@@ -112,7 +112,8 @@ Returned when the `sessionKey` path parameter resolves to an empty value.
   "code": "session_forbidden"
 }
 ```
-Returned when the token is valid but the session ownership check fails.
+Returned when the token is valid but the client is unknown to the `AuthManager` (revoked
+while its socket or token cache was still live). Sessions are not scoped per client.
 
 #### 500 Internal Server Error
 ```json

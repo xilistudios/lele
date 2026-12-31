@@ -371,8 +371,8 @@ Session properties are accessed via sub-resource paths:
 #### Agent Control
 
 Operator endpoints backing `lele agent list|stop|feedback|ask`. All of them require
-`Authorization: Bearer <token>`, validate session ownership (`403 session_forbidden`
-for a foreign session) and answer with the shared error envelope
+`Authorization: Bearer <token>`, serve any session to any paired client (`403 session_forbidden`
+only for a caller the AuthManager no longer knows) and answer with the shared error envelope
 `{"code": "...", "message": "...", "error": "..."}` (the human-readable text is
 repeated in `message` and `error`).
 
@@ -1730,7 +1730,10 @@ Accepted session key forms include:
 - `native:<client_id>:<timestamp-or-suffix>`
 - `subagent:<task_id>` for subagent-related flows
 
-Clients may only access session keys that belong to their own namespace.
+Any paired client may read and drive any session key of the runtime: the runtime is single-user,
+so sessions are routing labels, not per-client namespaces. Session creation is the exception — a new
+key must be a bare UUID or `native:<caller_client_id>:<suffix>`, so a client cannot pre-claim a key
+another client already uses.
 
 ## Security Notes
 
@@ -1738,7 +1741,8 @@ Clients may only access session keys that belong to their own namespace.
 - CORS is restricted to configured origins
 - uploads are size-limited and cleaned up periodically
 - WebSocket access requires a valid token (via Authorization header or query param)
-- session ownership is validated on both REST and WebSocket paths
+- REST and WebSocket paths reject unknown callers, then serve every session to any paired client
+  (the runtime is single-user: sessions are not security domains)
 - request bodies are limited to 1MB
 - WebSocket messages use protocol versioning for forward compatibility
 
