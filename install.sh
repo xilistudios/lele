@@ -4,6 +4,10 @@
 #   curl -fsSL https://raw.githubusercontent.com/xilistudios/lele/main/install.sh | sh
 #   curl -fsSL ... | sh -s -- --version v0.2.0
 #   curl -fsSL ... | sh -s -- --prefix /usr/local
+#   curl -fsSL ... | sh -s -- --allow-unsigned   # only for releases with no .sig
+# A release whose signature (.sig) is missing is refused by default
+# (fail-closed); --allow-unsigned or LELE_ALLOW_UNSIGNED=1 opts out
+# explicitly and installs on the sha256 checksum alone.
 set -eu
 
 REPO="xilistudios/lele"
@@ -181,10 +185,17 @@ latest_version() {
 
 VERSION=""
 PREFIX=""
+# ALLOW_UNSIGNED opts out of the fail-closed refusal of unsigned releases
+# (missing .sig). Set by --allow-unsigned or by LELE_ALLOW_UNSIGNED=1/true/yes.
+ALLOW_UNSIGNED=""
+case "${LELE_ALLOW_UNSIGNED:-}" in
+  1|true|TRUE|True|yes|YES|Yes) ALLOW_UNSIGNED=1 ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --version|-v)   VERSION="$2"; shift 2 ;;
     --prefix|-p)    PREFIX="$2"; shift 2 ;;
+    --allow-unsigned) ALLOW_UNSIGNED=1; shift ;;
     --help|-h)
       cat <<EOF
 Lele Installer
@@ -192,6 +203,10 @@ Lele Installer
 Options:
   --version, -v   Install a specific version (e.g. v0.2.0)
   --prefix,  -p   Installation prefix (default: ~/.local)
+  --allow-unsigned
+                  Install a release with no signature (.sig) on the sha256
+                  checksum alone. By default a missing signature is refused
+                  (fail-closed); LELE_ALLOW_UNSIGNED=1 is equivalent.
   --help,    -h   Show this help
 
 The binary is placed in <prefix>/bin/lele.
@@ -262,7 +277,18 @@ case "$signature_status" in
     fi
     ;;
   2)
-    log "Warning: this release is not signed, skipping signature verification."
+    # Missing signature (HTTP 404/410): fail closed by default. A release
+    # that was never signed must not be installed silently; only an
+    # explicit --allow-unsigned / LELE_ALLOW_UNSIGNED=1 opts out, and even
+    # then the sha256 checksum below is still enforced. A present-but-
+    # invalid signature (case 0 above) and transport failures (case *)
+    # remain fatal regardless of this flag.
+    if [ "$ALLOW_UNSIGNED" = "1" ]; then
+      log "Warning: this release is not signed, skipping signature verification (--allow-unsigned)."
+      log "The sha256 checksum is still enforced; prefer a signed release."
+    else
+      err "Release signature not found (${SIGNATURE_URL}). Refusing to install an unsigned release. Use --allow-unsigned to override."
+    fi
     ;;
   *)
     err "Could not download the release signature (network or server error).

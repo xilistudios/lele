@@ -48,6 +48,11 @@ type installOptions struct {
 	tamper bool
 
 	transportFailure string
+
+	// extraArgs are appended to the install.sh invocation (after
+	// --version/--prefix); extraEnv entries replace/extend harness.env.
+	extraArgs []string
+	extraEnv  []string
 }
 
 type installHarness struct {
@@ -57,6 +62,7 @@ type installHarness struct {
 	prefixDir string
 	logPath   string
 	env       []string
+	extraArgs []string
 }
 
 func newInstallHarness(t *testing.T, opts installOptions) *installHarness {
@@ -132,6 +138,8 @@ func newInstallHarness(t *testing.T, opts installOptions) *installHarness {
 		"LELE_TEST_CURL_LOG=" + harness.logPath,
 		"LELE_TEST_CURL_TRANSPORT_FAIL=" + opts.transportFailure,
 	}
+	harness.env = append(harness.env, opts.extraEnv...)
+	harness.extraArgs = opts.extraArgs
 	return harness
 }
 
@@ -396,7 +404,8 @@ exit 1
 func (h *installHarness) run(t *testing.T) (stdout, stderr string, err error) {
 	t.Helper()
 
-	cmd := exec.Command(h.script, "--version", testReleaseTag, "--prefix", h.prefixDir)
+	args := append([]string{"--version", testReleaseTag, "--prefix", h.prefixDir}, h.extraArgs...)
+	cmd := exec.Command(h.script, args...)
 	cmd.Env = h.env
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
@@ -565,7 +574,8 @@ func TestInstallSh_DowngradesUnverifiableSignatureWhenOpenSSLIsIncapable(t *test
 	}
 }
 
-func TestInstallSh_InstallsUnsignedReleaseWithWarning(t *testing.T) {
+// M1: a missing .sig must fail closed by default, matching pkg/update.
+func TestInstallSh_RejectsUnsignedReleaseByDefault(t *testing.T) {
 	harness := newInstallHarness(t, installOptions{
 		hashTool:  true,
 		openSSL:   openSSLReal,
@@ -573,14 +583,82 @@ func TestInstallSh_InstallsUnsignedReleaseWithWarning(t *testing.T) {
 	})
 
 	stdout, stderr, err := harness.run(t)
+	if err == nil {
+		t.Fatalf("install.sh installed an unsigned release without --allow-unsigned\nstdout: %s", stdout)
+	}
+	if !strings.Contains(stderr, "Release signature not found") {
+		t.Errorf("stderr = %q, want a missing-signature error", stderr)
+	}
+	if !strings.Contains(stderr, "Refusing to install an unsigned release") {
+		t.Errorf("stderr = %q, want a fail-closed refusal", stderr)
+	}
+	if !strings.Contains(stderr, "--allow-unsigned") {
+		t.Errorf("stderr = %q, want the --allow-unsigned override named", stderr)
+	}
+	if _, statErr := os.Stat(harness.installedBinary(t)); statErr == nil {
+		t.Error("install.sh installed an unsigned release without --allow-unsigned")
+	}
+}
+
+func TestInstallSh_InstallsUnsignedReleaseWithAllowUnsignedFlag(t *testing.T) {
+	harness := newInstallHarness(t, installOptions{
+		hashTool:  true,
+		openSSL:   openSSLReal,
+		signature: signatureAbsent,
+		extraArgs: []string{"--allow-unsigned"},
+	})
+
+	stdout, stderr, err := harness.run(t)
 	if err != nil {
-		t.Fatalf("install.sh rejected an unsigned legacy release: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+		t.Fatalf("install.sh rejected an unsigned release with --allow-unsigned: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
 	if !strings.Contains(stdout, "not signed") {
 		t.Errorf("stdout = %q, want a warning that the release is not signed", stdout)
 	}
 	if _, statErr := os.Stat(harness.installedBinary(t)); statErr != nil {
 		t.Errorf("binary was not installed: %v", statErr)
+	}
+}
+
+func TestInstallSh_InstallsUnsignedReleaseWithAllowUnsignedEnv(t *testing.T) {
+	harness := newInstallHarness(t, installOptions{
+		hashTool:  true,
+		openSSL:   openSSLReal,
+		signature: signatureAbsent,
+		extraEnv:  []string{"LELE_ALLOW_UNSIGNED=1"},
+	})
+
+	stdout, stderr, err := harness.run(t)
+	if err != nil {
+		t.Fatalf("install.sh rejected an unsigned release with LELE_ALLOW_UNSIGNED=1: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "not signed") {
+		t.Errorf("stdout = %q, want a warning that the release is not signed", stdout)
+	}
+	if _, statErr := os.Stat(harness.installedBinary(t)); statErr != nil {
+		t.Errorf("binary was not installed: %v", statErr)
+	}
+}
+
+// --allow-unsigned only covers a *missing* signature; a present-but-invalid
+// signature stays fatal.
+func TestInstallSh_AllowUnsignedDoesNotAcceptInvalidSignature(t *testing.T) {
+	harness := newInstallHarness(t, installOptions{
+		hashTool:  true,
+		openSSL:   openSSLReal,
+		signature: signatureInvalid,
+		extraArgs: []string{"--allow-unsigned"},
+	})
+
+	stdout, stderr, err := harness.run(t)
+	if err == nil {
+		t.Fatalf("install.sh installed a release with a bad signature despite --allow-unsigned\nstdout: %s", stdout)
+	}
+	if !strings.Contains(stderr, "Release signature verification failed") {
+		t.Errorf("stderr = %q, want a signature failure message", stderr)
+	}
+	if _, statErr := os.Stat(harness.installedBinary(t)); statErr == nil {
+		t.Error("install.sh installed a release whose signature did not verify")
 	}
 }
 

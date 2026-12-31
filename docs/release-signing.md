@@ -90,16 +90,20 @@ is checked.
 ### `install.sh`
 
 The installer establishes authenticity and integrity **before** it downloads the
-archive (same order as `pkg/update`), and it is fail-closed on integrity,
-best-effort on authenticity:
+archive (same order as `pkg/update`), and it is fail-closed on integrity and
+on a missing signature, best-effort on authenticity only when a signature is
+present but cannot be verified locally (no capable OpenSSL):
 
 1. `lele_<ver>_checksums.txt` is downloaded.
 2. `lele_<ver>_checksums.txt.sig` is downloaded, with the request outcome
-   classified: a **404/410** means the release predates signing (warning, keep
-   going); a **transport failure** (DNS, connection, TLS, timeout, server error)
-   is retried twice and then fatal — `Could not download the release signature
-   (network or server error).` Authenticity is never silently downgraded because
-   the network flaked.
+   classified: a **404/410** (no signature published) is **fatal** —
+   `Release signature not found (...). Refusing to install an unsigned release.
+   Use --allow-unsigned to override.` — unless the operator opts out explicitly
+   with `--allow-unsigned` or `LELE_ALLOW_UNSIGNED=1`; a **transport failure**
+   (DNS, connection, TLS, timeout, server error) is retried twice and then
+   fatal — `Could not download the release signature (network or server error).`
+   Authenticity is never silently downgraded because the network flaked or
+   because a release predates signing.
 3. The signature is verified against each pinned key in turn.
 4. Only then is the archive downloaded, its SHA-256 compared with the now-trusted
    checksums file, and the binary extracted.
@@ -123,8 +127,11 @@ best-effort on authenticity:
     missing entirely. `openssl` is not made mandatory so a minimal container can
     still install, and the authenticated path for those hosts is
     `lele update` (which uses the pinned key, no openssl needed).
-- **No signature published** (releases published before this scheme) → warning,
-  install proceeds. This is what makes the transition below work.
+- **No signature published** (releases published before this scheme) → fatal
+  by default (`Release signature not found ... Refusing to install an unsigned
+  release.`). With `--allow-unsigned` / `LELE_ALLOW_UNSIGNED=1` it installs
+  with a loud warning on the checksum alone. A present-but-invalid signature
+  stays fatal even with `--allow-unsigned`.
 
 `install.ps1` (Windows) verifies the SHA-256 checksum of the archive against the
 release `checksums.txt`, but it does not verify the ed25519 signature: it never
@@ -146,8 +153,8 @@ signature check there is tracked separately.
   supported by the update path; the failure mode is now explicit instead of
   silently downgrading to an unverifiable artifact.
 - **Recovery**: a client that must move to a pre-signing release has to reinstall
-  it by hand (`install.sh --version <tag>`, which accepts unsigned releases with
-  a warning).
+  it by hand with an explicit opt-out (`install.sh --version <tag> --allow-unsigned`,
+  or `LELE_ALLOW_UNSIGNED=1`); the checksum is still enforced.
 
 ## Key management
 
