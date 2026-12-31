@@ -48,6 +48,7 @@ func TestClassifyError_StatusCodes(t *testing.T) {
 		{402, FailoverBilling},
 		{408, FailoverTimeout},
 		{429, FailoverRateLimit},
+		{404, FailoverModelNotFound},
 		{400, FailoverFormat},
 		{500, FailoverTimeout},
 		{502, FailoverTimeout},
@@ -213,6 +214,61 @@ func TestClassifyError_FormatPatterns(t *testing.T) {
 	}
 }
 
+// Regression A1: a permanent model_not_found / unknown-model error must be
+// terminal, not retriable with backoff. Before the fix a 404 fell through
+// classifyByStatus (""), no message pattern matched, and ClassifyError
+// returned FailoverUnknown (retriable, ShouldBackoff), so
+// FallbackChain.executeWithRetry looped indefinitely.
+func TestClassifyError_ModelNotFoundIsTerminal(t *testing.T) {
+	plain := []string{
+		"API error: status: 404 model_not_found: The model nonexistent-xyz-123 does not exist",
+		"model_not_found",
+		"model not found",
+		"no provider available for model muse",
+		"no provider available for model nonexistent-xyz-123",
+		"unknown model nonexistent-xyz-123",
+		"The model `nonexistent-xyz-123` does not exist",
+		"model nonexistent-xyz-123 does not exist",
+	}
+	for _, msg := range plain {
+		err := errors.New(msg)
+		result := ClassifyError(err, "openai", "nonexistent-xyz-123")
+		if result == nil {
+			t.Errorf("pattern %q: expected non-nil", msg)
+			continue
+		}
+		if result.Reason != FailoverModelNotFound {
+			t.Errorf("pattern %q: reason = %q, want %q", msg, result.Reason, FailoverModelNotFound)
+		}
+		if !result.IsTerminal() {
+			t.Errorf("pattern %q: IsTerminal() = false, want true", msg)
+		}
+		if result.IsRetriable() {
+			t.Errorf("pattern %q: IsRetriable() = true, want false", msg)
+		}
+		if result.ShouldBackoff() {
+			t.Errorf("pattern %q: ShouldBackoff() = true, want false", msg)
+		}
+		if IsRetriableError(err) {
+			t.Errorf("pattern %q: IsRetriableError() = true, want false", msg)
+		}
+	}
+
+	// Structured (HTTPStatus) path: a 404 must win over the body, as a
+	// mapped status does for 400/429.
+	structured := ClassifyError(&stubAPIError{status: 404, body: "model_not_found"}, "openai", "gpt-4o")
+	if structured == nil {
+		t.Fatal("structured 404: expected non-nil")
+	}
+	if structured.Reason != FailoverModelNotFound {
+		t.Errorf("structured 404: reason = %q, want %q", structured.Reason, FailoverModelNotFound)
+	}
+	if !structured.IsTerminal() || structured.IsRetriable() || structured.ShouldBackoff() {
+		t.Errorf("structured 404: terminal=%v retriable=%v backoff=%v, want true/false/false",
+			structured.IsTerminal(), structured.IsRetriable(), structured.ShouldBackoff())
+	}
+}
+
 func TestClassifyError_ImageDimensionError(t *testing.T) {
 	err := errors.New("image dimensions exceed max allowed 2048x2048")
 	result := ClassifyError(err, "openai", "gpt-4o")
@@ -309,6 +365,7 @@ func TestFailoverError_IsRetriable(t *testing.T) {
 		{FailoverTimeout, true},
 		{FailoverOverloaded, true},
 		{FailoverFormat, false},
+		{FailoverModelNotFound, false},
 		{FailoverUnknown, true},
 	}
 
@@ -574,6 +631,7 @@ func TestFailoverError_ShouldBackoff(t *testing.T) {
 		{FailoverAuth, false},
 		{FailoverBilling, false},
 		{FailoverFormat, false},
+		{FailoverModelNotFound, false},
 	}
 
 	for _, tt := range cases {
@@ -592,6 +650,7 @@ func TestFailoverError_IsTerminal(t *testing.T) {
 		{FailoverAuth, true},
 		{FailoverBilling, true},
 		{FailoverFormat, true},
+		{FailoverModelNotFound, true},
 		{FailoverTimeout, false},
 		{FailoverRateLimit, false},
 		{FailoverOverloaded, false},
@@ -750,22 +809,27 @@ func TestClassifyError_Structured_BadGatewayIsTimeout(t *testing.T) {
 	}
 }
 
-func TestClassifyError_Structured_UnmappedStatusIsTransientNotFormat(t *testing.T) {
+func TestClassifyError_Structured_404IsModelNotFoundTerminal(t *testing.T) {
+	// A1: 404 is now a mapped status (model_not_found), not an unmapped
+	// transient. The mapped status wins over the body, as for 400/429.
 	result := ClassifyError(&stubAPIError{status: 404, body: "no route for this deployment"}, "openai", "gpt-4o")
 	if result == nil {
 		t.Fatal("expected non-nil")
 	}
-	if result.Reason != FailoverUnknown {
-		t.Errorf("reason = %q, want %q", result.Reason, FailoverUnknown)
-	}
-	if result.Reason == FailoverFormat {
-		t.Error("unmapped status must not be classified as format")
+	if result.Reason != FailoverModelNotFound {
+		t.Errorf("reason = %q, want %q", result.Reason, FailoverModelNotFound)
 	}
 	if result.Status != 404 {
 		t.Errorf("Status = %d, want 404", result.Status)
 	}
-	if !result.IsRetriable() {
-		t.Error("FailoverUnknown must stay retriable")
+	if !result.IsTerminal() || result.IsRetriable() || result.ShouldBackoff() {
+		t.Errorf("404: terminal=%v retriable=%v backoff=%v, want true/false/false",
+			result.IsTerminal(), result.IsRetriable(), result.ShouldBackoff())
+	}
+	// A genuinely unmapped status still falls through to Unknown/transient.
+	unmapped := ClassifyError(&stubAPIError{status: 418, body: "teapot"}, "openai", "gpt-4o")
+	if unmapped == nil || unmapped.Reason != FailoverUnknown || !unmapped.IsRetriable() {
+		t.Errorf("418: got %+v, want FailoverUnknown retriable", unmapped)
 	}
 }
 
@@ -811,7 +875,7 @@ func TestClassifyError_Structured_UnmappedStatusFallsBackToBodyPatterns(t *testi
 		want   FailoverReason
 	}{
 		{"409 format body", 409, "invalid request format", FailoverFormat},
-		{"404 quota body", 404, "exceeded your current quota", FailoverRateLimit},
+		{"404 quota body is still model_not_found (mapped status wins)", 404, "exceeded your current quota", FailoverModelNotFound},
 		{"413 overflow body", 413, "prompt is too long: 250000 tokens > 200000 maximum", FailoverFormat},
 		{"418 nothing matches", 418, "teapot", FailoverUnknown},
 	}

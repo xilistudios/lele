@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,37 @@ func TestProcessDirectWithActiveGoalPinsSideDeliveryLimitation(t *testing.T) {
 	}
 	if notice.Channel != "cli" || notice.ChatID != "direct" {
 		t.Errorf("side delivery went to Channel=%q ChatID=%q, want cli/direct (ProcessDirect's synthetic coordinates)", notice.Channel, notice.ChatID)
+	}
+}
+
+// Regression A1: a permanent model_not_found failure must surface from
+// ProcessDirect as an error (so cmd/lele prints it and exits non-zero),
+// not be swallowed as a (text, nil) result, and must not be retried.
+func TestProcessDirect_ModelNotFoundPropagatesErrorAndDoesNotRetry(t *testing.T) {
+	al, _ := newDirectTestLoop(t, "unused")
+	agent := al.registry.GetDefaultAgent()
+	if agent == nil {
+		t.Fatal("No default agent found")
+	}
+	provider := &llmRunnerMockLLMProvider{
+		err: errors.New("API error: status: 404 model_not_found: The model nonexistent-xyz-123 does not exist"),
+	}
+	agent.Provider = provider
+	if impl, ok := al.llmRunner.(*llmRunnerImpl); ok {
+		impl.retryWait = instantRetryWait
+	}
+
+	resp, err := al.providable.ProcessDirect(context.Background(), "hello", "cli:default")
+	if err == nil {
+		t.Fatalf("ProcessDirect returned (%q, nil), want a non-nil error so the CLI exits non-zero", resp)
+	}
+	if resp != "" {
+		t.Errorf("resp = %q, want \"\" on error", resp)
+	}
+	if !strings.Contains(err.Error(), "model_not_found") && !strings.Contains(err.Error(), "404") {
+		t.Errorf("err = %v, want it to carry the model_not_found/404 detail", err)
+	}
+	if provider.callCount != 1 {
+		t.Errorf("provider calls = %d, want 1 (permanent error must not be retried)", provider.callCount)
 	}
 }

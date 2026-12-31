@@ -149,6 +149,9 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 				errMsg = errMsg[:3997] + "..."
 			}
 			mp.persistLLMFailure(agent, sessionKey, errMsg, err, &msg)
+			if !sendResponse {
+				return "", err
+			}
 			return errMsg, nil
 		}
 		mp.al.clearTurnState(sessionKey, msg.DedupeID)
@@ -189,6 +192,14 @@ func (mp *messageProcessorImpl) processMessageWith(ctx context.Context, msg bus.
 			errMsg = errMsg[:3997] + "..."
 		}
 		mp.persistLLMFailure(agent, sessionKey, errMsg, err, &msg)
+		if !sendResponse {
+			// ProcessDirect (CLI): the caller prints the error and
+			// exits non-zero. Swallowing it here as (errMsg, nil)
+			// made `lele agent -m ...` print the failure but exit 0.
+			// Channel turns (sendResponse=true) keep the legacy
+			// (errMsg, nil) + bus-delivery contract.
+			return "", err
+		}
 		return errMsg, nil
 	}
 	mp.al.clearTurnState(sessionKey, msg.DedupeID)

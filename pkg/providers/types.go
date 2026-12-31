@@ -54,13 +54,14 @@ func CloseProvider(p LLMProvider) {
 type FailoverReason string
 
 const (
-	FailoverAuth       FailoverReason = "auth"
-	FailoverRateLimit  FailoverReason = "rate_limit"
-	FailoverBilling    FailoverReason = "billing"
-	FailoverTimeout    FailoverReason = "timeout"
-	FailoverFormat     FailoverReason = "format"
-	FailoverOverloaded FailoverReason = "overloaded"
-	FailoverUnknown    FailoverReason = "unknown"
+	FailoverAuth          FailoverReason = "auth"
+	FailoverRateLimit     FailoverReason = "rate_limit"
+	FailoverBilling       FailoverReason = "billing"
+	FailoverTimeout       FailoverReason = "timeout"
+	FailoverFormat        FailoverReason = "format"
+	FailoverOverloaded    FailoverReason = "overloaded"
+	FailoverModelNotFound FailoverReason = "model_not_found"
+	FailoverUnknown       FailoverReason = "unknown"
 )
 
 type FailoverError struct {
@@ -91,7 +92,7 @@ func (e *FailoverError) IsRetriable() bool {
 
 func (e *FailoverError) IsTerminal() bool {
 	switch e.Reason {
-	case FailoverAuth, FailoverBilling, FailoverFormat:
+	case FailoverAuth, FailoverBilling, FailoverFormat, FailoverModelNotFound:
 		return true
 	}
 	return false
