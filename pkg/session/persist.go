@@ -344,7 +344,9 @@ func (sm *SessionManager) saveDeleteLastUnlocked(key string) error {
 		return nil
 	}
 
-	session.lastPersistedSeq = len(session.Messages) - 1
+	if maxPersisted := session.deleteFromSeq - session.firstInMemorySeq - 1; maxPersisted < session.lastPersistedSeq {
+		session.lastPersistedSeq = maxPersisted
+	}
 	session.lastMsgDeleted = false
 	session.deleteFromSeq = 0
 	session.metaDirty = false
