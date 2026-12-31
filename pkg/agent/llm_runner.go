@@ -745,6 +745,13 @@ func (lr *llmRunnerImpl) runLLMIteration(ctx context.Context, agent *AgentInstan
 
 		agent.Sessions.AddFullMessage(opts.SessionKey, assistantMsg)
 
+		if saveErr := agent.Sessions.Save(opts.SessionKey); saveErr != nil {
+			logger.WarnCF("agent", "Failed to save assistant tool-call message to disk", map[string]interface{}{
+				"session_key": opts.SessionKey,
+				"error":       saveErr.Error(),
+			})
+		}
+
 		executor := newToolExecutor(lr.al)
 
 		lr.al.writeTurnMarker(opts.SessionKey, turnPhaseToolsRun, iteration, nil)
@@ -809,6 +816,13 @@ func (lr *llmRunnerImpl) runLLMIteration(ctx context.Context, agent *AgentInstan
 		for _, ctxMsg := range allContextMsgs {
 			messages = append(messages, ctxMsg)
 			agent.Sessions.AddFullMessage(opts.SessionKey, ctxMsg)
+		}
+
+		if saveErr := agent.Sessions.Save(opts.SessionKey); saveErr != nil {
+			logger.WarnCF("agent", "Failed to save tool results to disk", map[string]interface{}{
+				"session_key": opts.SessionKey,
+				"error":       saveErr.Error(),
+			})
 		}
 
 		if execErr != nil {
