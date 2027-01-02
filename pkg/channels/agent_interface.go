@@ -84,6 +84,7 @@ type AgentProvidable interface {
 	HasStreamedContent(sessionKey string) bool
 	GetInProgressAssistant(sessionKey string) *providers.Message
 	GetInProgressTool(sessionKey string) *session.InProgressTool
+	LastLLMRetry(sessionKey string) (*WSLLMRetryPayload, bool)
 
 	GetBackgroundExecs(includeCompleted bool) []BackgroundExecInfo
 	GetBackgroundExecOutput(id string, tail int) (output string, status string, elapsedMs int64, err error)
