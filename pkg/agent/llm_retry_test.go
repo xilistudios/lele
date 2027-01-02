@@ -98,3 +98,63 @@ func eventSummaries(outbound []bus.OutboundMessage) []string {
 	}
 	return out
 }
+
+func TestPublishLLMRetryRemembersLastNotice(t *testing.T) {
+	al := &AgentLoop{bus: bus.NewMessageBus()}
+
+	if _, ok := al.LastLLMRetry("native:s1"); ok {
+		t.Fatal("no notice was published, want no remembered retry")
+	}
+
+	al.publishLLMRetry("native:s1", "native", "client-1", llmRetryNotice{
+		Attempt: 1, Max: 3, Wait: time.Second, Provider: "nanogpt", Model: "m1",
+		Err: errors.New("429 Too Many Requests"),
+	})
+	payload, ok := al.LastLLMRetry("native:s1")
+	if !ok || payload == nil {
+		t.Fatalf("LastLLMRetry() = %v, %v, want the published notice", payload, ok)
+	}
+	if payload.Attempt != 1 || payload.MaxAttempts != 3 || payload.WaitMS != 1000 ||
+		payload.Error != "429 Too Many Requests" || payload.Provider != "nanogpt" || payload.Model != "m1" ||
+		payload.SessionKey != "native:s1" {
+		t.Errorf("remembered payload = %+v, want the published notice formatted", payload)
+	}
+
+	al.publishLLMRetry("native:s1", "native", "client-1", llmRetryNotice{
+		Attempt: 2, Max: 3, Wait: 2 * time.Second, Err: errors.New("503 Service Unavailable"),
+	})
+	payload, ok = al.LastLLMRetry("native:s1")
+	if !ok || payload.Attempt != 2 || payload.Error != "503 Service Unavailable" {
+		t.Errorf("second notice = %+v, %v, want the latest attempt remembered", payload, ok)
+	}
+
+	al.publishLLMRetry("native:other", "cli", "client-1", llmRetryNotice{Attempt: 1, Max: 1})
+	if _, ok := al.LastLLMRetry("native:other"); ok {
+		t.Error("internal-channel notice was remembered, want it skipped")
+	}
+
+	al.clearLLMRetry("native:s1")
+	if _, ok := al.LastLLMRetry("native:s1"); ok {
+		t.Error("notice still remembered after clearLLMRetry")
+	}
+}
+
+func TestLLMRetryClearedWhenTurnEnds(t *testing.T) {
+	provider := &scriptedTurnProvider{answer: "unused", failure: errors.New("429 Too Many Requests")}
+	provider.fails()
+
+	al, msgBus := newLLMFailureLoop(t, provider)
+	al.fallback = providers.NewFallbackChain(providers.NewCooldownTracker()).
+		WithRetryConfig(2, time.Millisecond)
+
+	startLoop(t, al)
+	msg := spooledMessage()
+	outbound := runOneTurn(t, msgBus, msg)
+
+	if len(retryNotices(outbound)) == 0 {
+		t.Fatalf("setup failed: no retry notices were published: %+v", eventSummaries(outbound))
+	}
+	if _, ok := al.LastLLMRetry(al.ResolveSessionKey(msg.SessionKey)); ok {
+		t.Error("retry notice still remembered after the turn ended, want it cleared so a reload does not resurrect it")
+	}
+}

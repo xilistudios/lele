@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../../lib/types'
 import { restoreInProgressAssistant, stopAllStreaming } from '../streamingOps'
 import { finalizeStreamingAssistantsForSession } from '../streamingOpsLocal'
+import { restoreLLMRetryStatus } from './llm'
 import { restoreInProgressTool } from './tools'
 import type { ClientEvent, InProgressMessage, MessageEventContext } from './types'
 
@@ -71,5 +72,6 @@ export function handleSubscribeAck(ctx: MessageEventContext, data: Record<string
 
   if (ackProcessing && ackSessionKey) {
     restoreInProgressTool(ctx, ackSessionKey, data.in_progress_tool as Record<string, unknown>)
+    restoreLLMRetryStatus(ctx, data, ackSessionKey)
   }
 }

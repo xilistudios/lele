@@ -454,7 +454,7 @@ func (lc *llmCaller) executeWithRetry(
 				"retry": retry,
 			})
 			waitTime := time.Duration(retry+1) * 2 * time.Second
-			lc.al.publishLLMRetry(opts.channel, opts.chatID, llmRetryNotice{
+			lc.al.publishLLMRetry(opts.sessionKey, opts.channel, opts.chatID, llmRetryNotice{
 				Attempt: retry + 1,
 				Max:     MaxLLMRetries + 1,
 				Wait:    waitTime,

@@ -62,6 +62,8 @@ type AgentLoop struct {
 
 	midTurnNotices sync.Map
 
+	lastLLMRetries sync.Map
+
 	inProgressTools sync.Map
 
 	messageProcessor   messageProcessor
@@ -725,6 +727,7 @@ func (al *AgentLoop) isSessionProcessing(sessionKey string) bool {
 }
 
 func (al *AgentLoop) publishTurnEnd(m bus.InboundMessage) {
+	al.clearLLMRetry(m.SessionKey)
 	if m.Channel == "" || constants.IsInternalChannel(m.Channel) {
 		return
 	}

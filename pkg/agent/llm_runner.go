@@ -611,7 +611,7 @@ func (lr *llmRunnerImpl) runLLMIteration(ctx context.Context, agent *AgentInstan
 					"waiting":   backoff.String(),
 					"error":     err.Error(),
 				})
-			lr.al.publishLLMRetry(opts.Channel, opts.ChatID, llmRetryNotice{
+			lr.al.publishLLMRetry(opts.SessionKey, opts.Channel, opts.ChatID, llmRetryNotice{
 				Attempt: transientAttempt + 1,
 				Max:     transientLLMRetries,
 				Wait:    backoff,

@@ -1031,6 +1031,10 @@ func (ap *agentProvidableImpl) GetInProgressTool(sessionKey string) *session.InP
 	return ap.al.GetInProgressTool(sessionKey)
 }
 
+func (ap *agentProvidableImpl) LastLLMRetry(sessionKey string) (*channels.WSLLMRetryPayload, bool) {
+	return ap.al.LastLLMRetry(sessionKey)
+}
+
 func (ap *agentProvidableImpl) GetBackgroundExecs(includeCompleted bool) []channels.BackgroundExecInfo {
 	if ap.al.toolCoordinator == nil {
 		return nil

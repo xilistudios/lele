@@ -30,6 +30,7 @@ import {
   sessionKeysLooselyMatch,
   snapshotToGroupInfo,
 } from './helpers'
+import { restoreLLMRetryStatus } from './llm'
 import { restoreInProgressTool } from './tools'
 import type { ClientEvent, InProgressMessage, MessageEventContext } from './types'
 
@@ -40,6 +41,7 @@ export function handleWelcome(ctx: MessageEventContext, data: Record<string, unk
   }
   if (processing && sessionKey) {
     ctx.addProcessingSession(sessionKey)
+    restoreLLMRetryStatus(ctx, data, sessionKey)
   }
 
   ctx.clearStreamMetrics()

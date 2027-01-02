@@ -613,6 +613,7 @@ func (n *NativeChannel) handleWSSubscribe(client *WSClient, data json.RawMessage
 			ackData["in_progress_messages"] = catchup
 		}
 		n.addInProgressTool(ackData, sessionKey, processing)
+		n.addLLMRetry(ackData, sessionKey, processing)
 	}
 
 	if err := client.Send(marshalWithID("subscribe.ack", ackData, eventID)); err != nil {
@@ -803,6 +804,15 @@ func (n *NativeChannel) inProgressToolPayload(sessionKey string, processing bool
 	return payload
 }
 
+func (n *NativeChannel) addLLMRetry(data map[string]interface{}, sessionKey string, processing bool) {
+	if !processing || n.agentLoop == nil {
+		return
+	}
+	if payload, ok := n.agentLoop.LastLLMRetry(sessionKey); ok && payload != nil {
+		data["llm_retry"] = payload
+	}
+}
+
 func (n *NativeChannel) addInProgressTool(data map[string]interface{}, sessionKey string, processing bool) {
 	if payload := n.inProgressToolPayload(sessionKey, processing); payload != nil {
 		data["in_progress_tool"] = payload
@@ -850,6 +860,7 @@ func (n *NativeChannel) sendWelcome(client *WSClient) {
 		"groups_enabled":       groupsEnabled,
 	}
 	n.addInProgressTool(welcomeData, client.SessionKey, processing)
+	n.addLLMRetry(welcomeData, client.SessionKey, processing)
 
 	if err := client.Send(mustMarshal(WSMessage{
 		Version: WSProtocolVersion,
@@ -913,6 +924,7 @@ func (n *NativeChannel) sendReconnected(client *WSClient, buffered []json.RawMes
 		"groups_enabled":       groupsEnabled,
 	}
 	n.addInProgressTool(reconnectedData, client.SessionKey, processing)
+	n.addLLMRetry(reconnectedData, client.SessionKey, processing)
 
 	if err := client.Send(mustMarshal(WSMessage{
 		Version: WSProtocolVersion,

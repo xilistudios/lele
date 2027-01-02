@@ -1152,6 +1152,7 @@ export type ClientEvent =
         processing?: boolean
         groups_enabled?: boolean
         in_progress_tool?: ToolStatus & { tool_call_id?: string }
+        llm_retry?: LLMRetryStatus & { session_key?: string }
       }
     }
   | { event: 'message.ack'; data: { message_id: string; session_key: string } }
@@ -1216,6 +1217,7 @@ export type ClientEvent =
         session_key: string
         processing?: boolean
         in_progress_tool?: ToolStatus & { tool_call_id?: string }
+        llm_retry?: LLMRetryStatus & { session_key?: string }
       }
     }
   | { event: 'unsubscribe.ack'; data: { session_key: string } }

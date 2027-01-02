@@ -46,6 +46,7 @@ type nativeTestAgentLoop struct {
 	sessionSubagents   map[string][]SubagentTaskInfo
 	processing         map[string]bool
 	inProgressTools    map[string]*session.InProgressTool
+	lastLLMRetry       *WSLLMRetryPayload
 
 	inProgress   map[string]*providers.Message
 	inProgressMu sync.Mutex
@@ -665,6 +666,13 @@ func (m *nativeTestAgentLoop) setInProgressAssistant(sessionKey string, msg prov
 		m.inProgress = make(map[string]*providers.Message)
 	}
 	m.inProgress[sessionKey] = &msg
+}
+
+func (m *nativeTestAgentLoop) LastLLMRetry(sessionKey string) (*WSLLMRetryPayload, bool) {
+	if m.lastLLMRetry == nil {
+		return nil, false
+	}
+	return m.lastLLMRetry, true
 }
 
 func (m *nativeTestAgentLoop) GetInProgressTool(sessionKey string) *session.InProgressTool {

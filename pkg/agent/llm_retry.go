@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/xilistudios/lele/pkg/bus"
+	"github.com/xilistudios/lele/pkg/channels"
 	"github.com/xilistudios/lele/pkg/constants"
 	"github.com/xilistudios/lele/pkg/providers"
 )
@@ -24,7 +25,7 @@ type llmRetryNotice struct {
 	Err      error
 }
 
-func (al *AgentLoop) publishLLMRetry(channel, chatID string, notice llmRetryNotice) {
+func (al *AgentLoop) publishLLMRetry(sessionKey, channel, chatID string, notice llmRetryNotice) {
 	if al == nil || al.bus == nil {
 		return
 	}
@@ -33,6 +34,10 @@ func (al *AgentLoop) publishLLMRetry(channel, chatID string, notice llmRetryNoti
 	}
 	if constants.IsInternalChannel(channel) {
 		return
+	}
+
+	if sessionKey != "" {
+		al.lastLLMRetries.Store(sessionKey, notice)
 	}
 
 	errText := ""
@@ -55,13 +60,46 @@ func (al *AgentLoop) publishLLMRetry(channel, chatID string, notice llmRetryNoti
 	})
 }
 
+func (al *AgentLoop) LastLLMRetry(sessionKey string) (*channels.WSLLMRetryPayload, bool) {
+	if al == nil || sessionKey == "" {
+		return nil, false
+	}
+	raw, ok := al.lastLLMRetries.Load(sessionKey)
+	if !ok {
+		return nil, false
+	}
+	notice, ok := raw.(llmRetryNotice)
+	if !ok {
+		return nil, false
+	}
+	payload := &channels.WSLLMRetryPayload{
+		SessionKey:  sessionKey,
+		Attempt:     notice.Attempt,
+		MaxAttempts: notice.Max,
+		WaitMS:      notice.Wait.Milliseconds(),
+		Provider:    notice.Provider,
+		Model:       notice.Model,
+	}
+	if notice.Err != nil {
+		payload.Error = truncateRunes(singleLine(notice.Err.Error()), llmRetryErrorRunes)
+	}
+	return payload, true
+}
+
+func (al *AgentLoop) clearLLMRetry(sessionKey string) {
+	if al == nil || sessionKey == "" {
+		return
+	}
+	al.lastLLMRetries.Delete(sessionKey)
+}
+
 func singleLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
 func (lc *llmCaller) retryObserver(opts llmCallOptions) func(providers.RetryNotice) {
 	return func(n providers.RetryNotice) {
-		lc.al.publishLLMRetry(opts.channel, opts.chatID, llmRetryNotice{
+		lc.al.publishLLMRetry(opts.sessionKey, opts.channel, opts.chatID, llmRetryNotice{
 			Attempt:  n.Attempt,
 			Max:      n.Max,
 			Wait:     n.Wait,
