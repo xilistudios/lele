@@ -1,25 +1,22 @@
 import type { ChatMessage } from '../lib/types'
 
 export function computeAssistantInsertIndex(current: ChatMessage[]): number {
-  const lastUserRevIdx = [...current].reverse().findIndex((m) => m.role === 'user')
   const lastAsstRevIdx = [...current].reverse().findIndex((m) => m.role === 'assistant')
-  const lastUserPos = lastUserRevIdx >= 0 ? current.length - 1 - lastUserRevIdx : -1
-  const lastAsstPos = lastAsstRevIdx >= 0 ? current.length - 1 - lastAsstRevIdx : -1
-
-  if (lastUserPos > lastAsstPos) {
-    return lastUserPos + 1
+  if (lastAsstRevIdx < 0) {
+    const firstUserIdx = current.findIndex((m) => m.role === 'user')
+    return firstUserIdx >= 0 ? firstUserIdx + 1 : current.length
   }
 
-  if (lastAsstPos >= 0) {
-    let insertIdx = lastAsstPos + 1
-    while (insertIdx < current.length && current[insertIdx].role === 'tool') {
-      insertIdx++
-    }
-    return insertIdx
+  const lastAsstPos = current.length - 1 - lastAsstRevIdx
+  let insertIdx = lastAsstPos + 1
+  while (insertIdx < current.length && current[insertIdx].role === 'tool') {
+    insertIdx++
   }
-
-  const firstToolIdx = current.findIndex((m) => m.role === 'tool')
-  return firstToolIdx >= 0 ? firstToolIdx : current.length
+  if (insertIdx === lastAsstPos + 1) {
+    const nextUserIdx = current.findIndex((m, i) => i > lastAsstPos && m.role === 'user')
+    if (nextUserIdx >= 0) return nextUserIdx + 1
+  }
+  return insertIdx
 }
 
 export function computeToolInsertIndex(current: ChatMessage[]): number {

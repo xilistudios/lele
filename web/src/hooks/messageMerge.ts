@@ -1,6 +1,7 @@
 import { isHiddenFromChat, parseSystemNotice } from '../lib/chatMessageBuilder'
 import { assistantMessageIdentity, attachmentIdentityKeys } from '../lib/messageIdentity'
 import type { ChatMessage } from '../lib/types'
+import { computeAssistantInsertIndex, computeToolInsertIndex } from './messageInsertion'
 
 type AssistantEntry = {
   msg: ChatMessage
@@ -301,13 +302,15 @@ export function findUnclaimedBaseUserForStaleBubble(
   return -1
 }
 
-function filterStreamingLeftovers(
+type StreamingDecision = { msg: ChatMessage; keep: boolean; baseIndex?: number }
+
+function decideStreamingLeftovers(
   streamingMessages: ChatMessage[],
   index: StreamingIndex,
   baseMessages: ChatMessage[],
   filteredBase: ChatMessage[],
   consumedToolIds: Set<string>,
-): ChatMessage[] {
+): StreamingDecision[] {
   const baseUserCount = baseMessages.filter((m) => m.role === 'user' && !m.optimistic).length
   const usedAssistantIds = new Set(index.assistants.filter((e) => e.used).map((e) => e.msg.id))
 
@@ -326,15 +329,23 @@ function filterStreamingLeftovers(
 
   const claimed = new Set<number>()
 
-  const kept = streamingMessages.filter((msg) => {
+  const decisions: StreamingDecision[] = []
+  for (const msg of streamingMessages) {
     if (msg.role === 'user') {
-      if (!msg.optimistic) return true
+      if (!msg.optimistic) {
+        decisions.push({ msg, keep: true })
+        continue
+      }
       const confirmIdx = findConfirmingBaseUserIndex(msg, baseMessages, baseUserCount, claimed)
       if (confirmIdx !== -1) {
         claimed.add(confirmIdx)
-        return false
+        decisions.push({ msg, keep: false, baseIndex: confirmIdx })
+        continue
       }
-      if (msg.failed) return true
+      if (msg.failed) {
+        decisions.push({ msg, keep: true })
+        continue
+      }
       const bubblePos = bubblePositions.get(msg.id) ?? -1
       const futureReserved = bubblePos >= 0 ? suffixReserved[bubblePos] : EMPTY_CLAIMS
       const staleIdx = findUnclaimedBaseUserForStaleBubble(
@@ -346,43 +357,130 @@ function filterStreamingLeftovers(
       )
       if (staleIdx !== -1) {
         claimed.add(staleIdx)
-        return false
+        decisions.push({ msg, keep: false, baseIndex: staleIdx })
+        continue
       }
-      if (hasRowPastSendPosition(msg, baseMessages, futureReserved)) return false
+      if (hasRowPastSendPosition(msg, baseMessages, futureReserved)) {
+        decisions.push({ msg, keep: false })
+        continue
+      }
       if (
         baseUserCount === 0 &&
         (msg.optimisticBaseCount ?? 0) === 0 &&
         !msg.optimisticAnchorId &&
         baseMessages.some((bm) => bm.role === 'assistant')
       ) {
-        return false
+        decisions.push({ msg, keep: false })
+        continue
       }
-      return true
+      decisions.push({ msg, keep: true })
+      continue
     }
 
     if (msg.role === 'assistant') {
-      if (usedAssistantIds.has(msg.id)) return false
-      if (!msg.streaming && msg.content.trim() === '' && !msg.reasoningContent) {
-        return hasAttachments(msg)
+      if (usedAssistantIds.has(msg.id)) {
+        decisions.push({ msg, keep: false })
+        continue
       }
-      return true
+      if (!msg.streaming && msg.content.trim() === '' && !msg.reasoningContent) {
+        decisions.push({ msg, keep: hasAttachments(msg) })
+        continue
+      }
+      decisions.push({ msg, keep: true })
+      continue
     }
 
     if (msg.role === 'tool') {
-      if (msg.toolCallId && consumedToolIds.has(msg.toolCallId)) return false
+      if (msg.toolCallId && consumedToolIds.has(msg.toolCallId)) {
+        decisions.push({ msg, keep: false })
+        continue
+      }
       if (msg.toolCallId) {
         const confirmed = filteredBase.some(
           (bm) => bm.role === 'tool' && bm.toolCallId === msg.toolCallId,
         )
-        if (confirmed) return false
+        if (confirmed) {
+          decisions.push({ msg, keep: false })
+          continue
+        }
       }
-      return true
+      decisions.push({ msg, keep: true })
+      continue
     }
 
-    return true
-  })
+    decisions.push({ msg, keep: true })
+  }
 
-  return kept
+  return decisions
+}
+
+function renderKey(msg: ChatMessage): string {
+  return msg.stableId ?? msg.id
+}
+
+function optimisticInsertIndex(msg: ChatMessage, merged: ChatMessage[]): number {
+  let anchorIdx = -1
+  if (typeof msg.optimisticAnchorId === 'string' && msg.optimisticAnchorId.length > 0) {
+    anchorIdx = merged.findIndex((m) => m.id === msg.optimisticAnchorId)
+  }
+  if (anchorIdx < 0 && (msg.optimisticBaseCount ?? 0) > 0) {
+    let ordinal = 0
+    for (let i = 0; i < merged.length; i++) {
+      if (merged[i].role !== 'user' || merged[i].optimistic) continue
+      if (ordinal === (msg.optimisticBaseCount ?? 0) - 1) {
+        anchorIdx = i
+        break
+      }
+      ordinal++
+    }
+  }
+  if (anchorIdx < 0) return -1
+  for (let i = anchorIdx + 1; i < merged.length; i++) {
+    if (merged[i].role === 'user' && !merged[i].optimistic) return -1
+  }
+  let insertIdx = anchorIdx + 1
+  while (
+    insertIdx < merged.length &&
+    (merged[insertIdx].role === 'assistant' || merged[insertIdx].role === 'tool')
+  ) {
+    insertIdx++
+  }
+  return insertIdx
+}
+
+function interleaveStreamingLeftovers(
+  filteredBase: ChatMessage[],
+  decisions: StreamingDecision[],
+): ChatMessage[] {
+  const merged = [...filteredBase]
+  let anchor: ChatMessage | undefined
+  for (const { msg, keep, baseIndex } of decisions) {
+    if (!keep) {
+      if (baseIndex !== undefined) {
+        anchor = filteredBase[baseIndex]
+      } else {
+        const twin = merged.find((m) => renderKey(m) === renderKey(msg))
+        if (twin) anchor = twin
+      }
+      continue
+    }
+    let insertIdx: number
+    if (msg.role === 'assistant') {
+      insertIdx = computeAssistantInsertIndex(merged)
+    } else if (msg.role === 'tool') {
+      insertIdx = computeToolInsertIndex(merged)
+    } else if (anchor) {
+      insertIdx = merged.indexOf(anchor) + 1
+    } else if (msg.role === 'user' && msg.optimistic) {
+      const anchored = optimisticInsertIndex(msg, merged)
+      insertIdx = anchored >= 0 ? anchored : merged.length
+    } else {
+      insertIdx = merged.length
+    }
+    merged.splice(insertIdx, 0, msg)
+    anchor = msg
+  }
+  return merged
 }
 
 export function enforceUniqueRenderKeys(messages: ChatMessage[]): ChatMessage[] {
@@ -413,7 +511,7 @@ export function mergeMessages(
   const index = indexStreaming(streamingMessages)
   const { filteredBase, consumedToolIds } = buildFilteredBase(baseMessages, index)
 
-  const filteredStreaming = filterStreamingLeftovers(
+  const decisions = decideStreamingLeftovers(
     streamingMessages,
     index,
     baseMessages,
@@ -421,5 +519,5 @@ export function mergeMessages(
     consumedToolIds,
   )
 
-  return enforceUniqueRenderKeys([...filteredBase, ...filteredStreaming])
+  return enforceUniqueRenderKeys(interleaveStreamingLeftovers(filteredBase, decisions))
 }
