@@ -61,6 +61,33 @@ describe('computeAssistantInsertIndex (re-exported from messageInsertion)', () =
     ]
     expect(computeAssistantInsertIndex(current)).toBe(2)
   })
+
+  test('inserts after the tool chain, not after a user queued during tool execution', () => {
+    const current = [
+      msg('u1', 'user', 'first'),
+      msg('a1', 'assistant', 'working', { streaming: false }),
+      msg('t1', 'tool', '', { toolName: 'exec', toolStatus: 'executing' }),
+      msg('u2', 'user', 'second', { optimistic: true }),
+    ]
+    expect(computeAssistantInsertIndex(current)).toBe(3)
+  })
+
+  test('inserts after the first user when no assistant exists yet', () => {
+    const current = [
+      msg('u1', 'user', 'first', { optimistic: true }),
+      msg('u2', 'user', 'second', { optimistic: true }),
+    ]
+    expect(computeAssistantInsertIndex(current)).toBe(1)
+  })
+
+  test('inserts after the first user following the last assistant, not the last user', () => {
+    const current = [
+      msg('a1', 'assistant', 'first', { streaming: false }),
+      msg('u2', 'user', 'second', { optimistic: true }),
+      msg('u3', 'user', 'third', { optimistic: true }),
+    ]
+    expect(computeAssistantInsertIndex(current)).toBe(2)
+  })
 })
 
 describe('migrateRestoreId', () => {
