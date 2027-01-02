@@ -727,7 +727,6 @@ func (al *AgentLoop) isSessionProcessing(sessionKey string) bool {
 }
 
 func (al *AgentLoop) publishTurnEnd(m bus.InboundMessage) {
-	al.clearLLMRetry(m.SessionKey)
 	if m.Channel == "" || constants.IsInternalChannel(m.Channel) {
 		return
 	}

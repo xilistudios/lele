@@ -64,7 +64,11 @@ func (al *AgentLoop) LastLLMRetry(sessionKey string) (*channels.WSLLMRetryPayloa
 	if al == nil || sessionKey == "" {
 		return nil, false
 	}
-	raw, ok := al.lastLLMRetries.Load(sessionKey)
+	resolvedKey := al.ResolveSessionKey(sessionKey)
+	raw, ok := al.lastLLMRetries.Load(resolvedKey)
+	if !ok && resolvedKey != sessionKey {
+		raw, ok = al.lastLLMRetries.Load(sessionKey)
+	}
 	if !ok {
 		return nil, false
 	}
@@ -90,6 +94,7 @@ func (al *AgentLoop) clearLLMRetry(sessionKey string) {
 	if al == nil || sessionKey == "" {
 		return
 	}
+	al.lastLLMRetries.Delete(al.ResolveSessionKey(sessionKey))
 	al.lastLLMRetries.Delete(sessionKey)
 }
 
