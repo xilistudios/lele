@@ -359,14 +359,29 @@ func (lc *llmCaller) call(opts llmCallOptions) (*providers.LLMResponse, error) {
 	if opts.streamOnChunk != nil {
 		if sp, ok := callProvider.(providers.StreamingLLMProvider); ok {
 			state := &streamingState{}
+			onChunk := state.onChunk(opts.streamOnChunk)
+			var onReasoning func(reasoningChunk string)
+			if delegate := state.onReasoning(opts.streamOnReason); delegate != nil {
+				onReasoning = func(reasoningChunk string) {
+					if reasoningChunk != "" {
+						lc.al.clearLLMRetry(opts.sessionKey)
+					}
+					delegate(reasoningChunk)
+				}
+			}
 			response, err := sp.ChatStream(
 				opts.ctx,
 				opts.messages,
 				opts.toolDefs,
 				apiModel,
 				llmOptions,
-				state.onChunk(opts.streamOnChunk),
-				state.onReasoning(opts.streamOnReason),
+				func(chunk string, done bool) {
+					if chunk != "" {
+						lc.al.clearLLMRetry(opts.sessionKey)
+					}
+					onChunk(chunk, done)
+				},
+				onReasoning,
 			)
 			shouldFallback := err != nil && !state.chunked && len(opts.candidates) > 0 && lc.al.fallback != nil
 			if !shouldFallback {
@@ -435,6 +450,7 @@ func (lc *llmCaller) executeWithRetry(
 		opts.messages = currentMessages
 		response, err = lc.call(opts)
 		if err == nil {
+			lc.al.clearLLMRetry(opts.sessionKey)
 			return response, currentMessages, nil
 		}
 

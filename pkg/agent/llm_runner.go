@@ -83,6 +83,7 @@ func (lr *llmRunnerImpl) runAgentLoop(ctx context.Context, agent *AgentInstance,
 			return "", ctx.Err()
 		}
 	}
+	defer lr.al.clearLLMRetry(opts.SessionKey)
 
 	noticeQueue := lr.al.activateMidTurnNotices(opts.SessionKey)
 	defer func() {
